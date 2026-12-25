@@ -32,6 +32,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/sources"
+	"github.com/jvoss/bgpexplorer/internal/sso"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
 )
 
@@ -50,7 +51,7 @@ type env struct {
 func setup(t *testing.T) *env {
 	t.Helper()
 	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, keys: map[auth.Role]string{}}
-	cfg := api.Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
+	cfg := api.Config{Proxy: &sso.Proxy{UserHeader: "X-Remote-User", GroupsHeader: "X-Remote-Groups", From: []netip.Prefix{netip.MustParsePrefix("10.8.0.1/32")}}, Roles: sso.Roles{Viewers: []string{"noc"}, Admins: []string{"net-admins"}}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
 	box, err := alert.NewBox(strings.Repeat("k", 32))
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
@@ -143,7 +144,7 @@ func TestSessions(t *testing.T) {
 	ck := map[string]string{"Cookie": c.Name + "=" + c.Value}
 
 	w = e.do(&req{method: "GET", path: "/api/v1/auth/me", header: ck})
-	assert.JSONEq(t, `{"name":"viewer","role":"viewer"}`, w.Body.String())
+	assert.JSONEq(t, `{"name":"viewer","role":"viewer","via":"session"}`, w.Body.String())
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 
 	change := func(old, next string) int {
@@ -214,7 +215,7 @@ func TestEveryOperationIsAuthorized(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, []string{"login"}, open)
+	assert.ElementsMatch(t, []string{"login", "auth-options"}, open)
 	for _, h := range []string{"Bearer bgpx_nope", "Bearer nope", "Basic YTpi"} {
 		assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Authorization": h}}).Code)
 	}

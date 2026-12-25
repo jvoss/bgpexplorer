@@ -1,8 +1,10 @@
 CREATE TABLE users (
     id            bigserial PRIMARY KEY,
     username      text NOT NULL UNIQUE CHECK (username = lower(username)),
-    password_hash text NOT NULL,
-    role          text NOT NULL CHECK (role IN ('viewer', 'operator', 'admin')),
+    password_hash text NOT NULL, -- Empty for people of an identity provider.
+    subject       text UNIQUE,   -- Who they are to the provider.
+    groups        text[] NOT NULL DEFAULT '{}', -- What the provider said at the last sign-in.
+    role          text NOT NULL CHECK (role IN ('limited', 'viewer', 'operator', 'admin')),
     disabled      boolean NOT NULL DEFAULT false,
     created_at    timestamptz NOT NULL DEFAULT now(),
     last_login_at timestamptz
@@ -242,6 +244,27 @@ CREATE TABLE lookup_policy (
     updated_by    text NOT NULL,
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- What guests and the groups of an identity provider may do. The rule with the
+-- highest role wins; among limited ones, the first.
+CREATE TABLE access_rules (
+    id              bigserial PRIMARY KEY,
+    name            text NOT NULL UNIQUE,
+    enabled         boolean NOT NULL,
+    guests          boolean NOT NULL,
+    groups          text[] NOT NULL DEFAULT '{}',
+    role            text NOT NULL CHECK (role IN ('limited', 'viewer', 'operator', 'admin')),
+    global_table    boolean NOT NULL DEFAULT false,
+    private_ranges  boolean NOT NULL DEFAULT false,
+    ranges          cidr[] NOT NULL DEFAULT '{}',
+    vrfs            bigint[] NOT NULL DEFAULT '{}',
+    search          boolean NOT NULL DEFAULT false,
+    history         boolean NOT NULL DEFAULT false,
+    updated_by      text NOT NULL,
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    CHECK (NOT guests OR role = 'limited')
+);
+CREATE UNIQUE INDEX access_rules_guests ON access_rules (guests) WHERE guests;
 
 -- Every status change of an anomaly, for alert rules to follow.
 CREATE TABLE anomaly_events (

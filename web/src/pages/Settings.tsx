@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
-import { call, client, type Me } from "../lib/api";
+import { call, client } from "../lib/api";
 import { ago, stamp } from "../lib/format";
-import { meQuery, useCan } from "../lib/session";
+import { meQuery, useAccess, useCan } from "../lib/session";
+import { AccessRules } from "./Access";
 import { Confirm, Dialog, Empty, errorText, Load, Notice, SelectField, Status, Table, TextField } from "../ui/base";
 
+type Role = "viewer" | "operator" | "admin";
 const ROLES = [
   ["viewer", "Viewer, can look at everything"],
   ["operator", "Operator, can also edit VRFs, rules and anomalies"],
@@ -173,7 +175,7 @@ function Keys() {
 function UserForm({ user, onClose }: { user?: { id: number; username: string }; onClose: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<Me["role"]>("viewer");
+  const [role, setRole] = useState<Role>("viewer");
   const queries = useQueryClient();
   const save = useMutation({
     mutationFn: async () => {
@@ -230,7 +232,7 @@ function Users() {
   const queries = useQueryClient();
   const users = useQuery({ queryKey: ["users"], queryFn: () => call(client.GET("/api/v1/users")) });
   const update = useMutation({
-    mutationFn: ({ id, role, disabled }: { id: number; role: Me["role"]; disabled: boolean }) =>
+    mutationFn: ({ id, role, disabled }: { id: number; role: Role; disabled: boolean }) =>
       call(client.PATCH("/api/v1/users/{id}", { params: { path: { id } }, body: { role, disabled } })),
     onSuccess: () => queries.invalidateQueries({ queryKey: ["users"] }),
   });
@@ -256,20 +258,21 @@ function Users() {
               { head: "Username", cell: (u) => u.username },
               {
                 head: "Role",
-                cell: (u) => (
-                  <select
-                    aria-label={`Role of ${u.username}`}
-                    value={u.role}
-                    disabled={u.username === me.data?.name}
-                    onChange={(e) =>
-                      update.mutate({ id: u.id, role: e.target.value as Me["role"], disabled: u.disabled })
-                    }
-                  >
-                    {ROLES.map(([r]) => (
-                      <option key={r}>{r}</option>
-                    ))}
-                  </select>
-                ),
+                cell: (u) =>
+                  u.sso ? (
+                    <span title={u.groups.join(", ")}>{u.role}, from single sign-on</span>
+                  ) : (
+                    <select
+                      aria-label={`Role of ${u.username}`}
+                      value={u.role}
+                      disabled={u.username === me.data?.name}
+                      onChange={(e) => update.mutate({ id: u.id, role: e.target.value as Role, disabled: u.disabled })}
+                    >
+                      {ROLES.map(([r]) => (
+                        <option key={r}>{r}</option>
+                      ))}
+                    </select>
+                  ),
               },
               {
                 head: "State",
@@ -281,14 +284,22 @@ function Users() {
                 head: "Actions",
                 cell: (u) => (
                   <span className="actions start">
-                    <button type="button" className="link" onClick={() => setForm(u)}>
-                      Set password
-                    </button>
+                    {!u.sso && (
+                      <button type="button" className="link" onClick={() => setForm(u)}>
+                        Set password
+                      </button>
+                    )}
                     {u.username !== me.data?.name && (
                       <button
                         type="button"
                         className="link"
-                        onClick={() => update.mutate({ id: u.id, role: u.role, disabled: !u.disabled })}
+                        onClick={() =>
+                          update.mutate({
+                            id: u.id,
+                            role: u.role === "limited" ? "viewer" : u.role,
+                            disabled: !u.disabled,
+                          })
+                        }
                       >
                         {u.disabled ? "Enable" : "Disable"}
                       </button>
@@ -335,20 +346,32 @@ function Audit() {
 export function Settings() {
   const me = useQuery(meQuery);
   const admin = useCan("admin");
+  const { full, vrfs, global } = useAccess();
   return (
     <>
       <div className="head">
         <h1>{me.data?.name}</h1>
         <p>
-          Role: {me.data?.role}. <Link to="/reference">API reference</Link>
+          Role: {me.data?.role}. {full && <Link to="/reference">API reference</Link>}
         </p>
       </div>
-      <section>
-        <h2>Password</h2>
-        <Password />
-      </section>
+      {!full && (
+        <p>
+          Your access covers{" "}
+          {[global ? "the global table" : "", ...vrfs.map((v) => `VRF ${v}`)].filter(Boolean).join(", ")}.
+        </p>
+      )}
+      {me.data?.via === "session" ? (
+        <section>
+          <h2>Password</h2>
+          <Password />
+        </section>
+      ) : (
+        <p>You signed in through your identity provider, which keeps your password and groups.</p>
+      )}
       {admin && (
         <>
+          <AccessRules />
           <Keys />
           <Users />
           <Audit />

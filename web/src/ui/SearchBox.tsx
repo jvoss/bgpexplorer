@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type KeyboardEvent, type SubmitEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { call, client, query, type Suggestion } from "../lib/api";
 import { answer, wordAt } from "../lib/scope";
+import { useAccess } from "../lib/session";
 import { Icon } from "./Icon";
 
 const KINDS: Record<Suggestion["kind"], string> = {
@@ -41,6 +42,7 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
   const [active, setActive] = useState(-1);
   const navigate = useNavigate();
   const { at } = useSearch({ strict: false });
+  const { full } = useAccess();
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -51,7 +53,7 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
     queryKey: ["suggest", asked],
     queryFn: () => call(client.GET("/api/v1/search/suggestions", { params: { query: query({ q: asked }) } })),
     placeholderData: keepPreviousData,
-    enabled: open,
+    enabled: open && full,
     staleTime: 60_000,
   });
   const options = (found.data?.items ?? []).filter((o) => o.term !== word);

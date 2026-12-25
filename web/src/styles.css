@@ -201,13 +201,15 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
-button.primary {
+button.primary,
+a.button.primary {
   background: var(--link);
   border-color: var(--link);
   color: var(--link-ink);
   font-weight: 600;
 }
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+a.button.primary:hover {
   background: color-mix(in srgb, var(--link) 85%, var(--ink));
 }
 button.danger {
@@ -267,6 +269,24 @@ fieldset {
 fieldset.kinds {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+}
+.stack {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tags li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
 }
 .check {
   display: inline-flex;
@@ -803,6 +823,7 @@ textarea {
 .ranges {
   max-width: 34rem;
 }
+.field textarea,
 .ranges textarea {
   width: 100%;
 }
@@ -1258,6 +1279,9 @@ dialog form {
   min-height: 100vh;
   place-content: center;
   padding: 1rem;
+}
+.login a.button {
+  justify-content: center;
 }
 .login form {
   width: min(22rem, 100%);

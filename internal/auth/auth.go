@@ -24,6 +24,8 @@ type Role string
 
 // Roles.
 const (
+	Guest    Role = "guest"    // Did not sign in. Sees what an access rule opens.
+	Limited  Role = "limited"  // Signed in, but sees only what an access rule opens.
 	Viewer   Role = "viewer"   // Reads routes, history, analytics and anomalies.
 	Operator Role = "operator" // Also edits the VRF catalog and handles anomalies.
 	Admin    Role = "admin"    // Also manages users, keys and collectors.
@@ -31,8 +33,8 @@ const (
 
 var order = []Role{Viewer, Operator, Admin}
 
-// Allows reports whether r includes the access of need. Unknown roles get
-// nothing.
+// Allows reports whether r includes the access of need. Guests, limited
+// accounts and unknown roles get nothing.
 func (r Role) Allows(need Role) bool {
 	have, want := slices.Index(order, r), slices.Index(order, need)
 	return have >= 0 && want >= 0 && have >= want
@@ -55,7 +57,9 @@ var (
 type Principal struct {
 	Name   string // Unique across users and keys.
 	Role   Role
-	UserID int64 // Zero for API keys.
+	UserID int64    // Zero unless there is an account.
+	Groups []string // At the identity provider.
+	Via    string   // How they were recognized: session, sso, proxy, key or guest.
 }
 
 // Service authenticates against the metadata store.
@@ -137,7 +141,7 @@ func (s *Service) CheckPassword(ctx context.Context, username, password string) 
 		return metastore.User{}, err
 	}
 	encoded := u.PasswordHash
-	if err != nil {
+	if err != nil || u.SSO {
 		encoded = s.decoy
 	}
 	release, serr := s.slot(ctx)
@@ -145,7 +149,7 @@ func (s *Service) CheckPassword(ctx context.Context, username, password string) 
 		return metastore.User{}, serr
 	}
 	defer release()
-	if ok := verify(password, encoded); !ok || err != nil || u.Disabled {
+	if ok := verify(password, encoded); !ok || err != nil || u.Disabled || u.SSO {
 		return metastore.User{}, ErrDenied
 	}
 	return u, nil
@@ -172,6 +176,19 @@ func (s *Service) Login(ctx context.Context, username, password string) (metasto
 	return u, token, s.meta.CreateSession(ctx, u.ID, digest(token), time.Now().Add(SessionLifetime))
 }
 
+// LoginSSO opens a session for somebody the identity provider vouches for.
+func (s *Service) LoginSSO(ctx context.Context, subject, name, role string, groups []string) (metastore.User, string, error) {
+	u, err := s.meta.SaveSSOUser(ctx, subject, name, role, groups)
+	if err != nil {
+		return u, "", err
+	}
+	if u.Disabled {
+		return u, "", ErrDenied
+	}
+	token := newToken()
+	return u, token, s.meta.CreateSession(ctx, u.ID, digest(token), time.Now().Add(SessionLifetime))
+}
+
 // Logout ends a session.
 func (s *Service) Logout(ctx context.Context, token string) error {
 	return s.meta.DeleteSession(ctx, digest(token))
@@ -183,7 +200,11 @@ func (s *Service) Session(ctx context.Context, token string) (Principal, error) 
 	if err != nil {
 		return Principal{}, err
 	}
-	return Principal{Name: u.Username, Role: Role(u.Role), UserID: u.ID}, nil
+	via := "session"
+	if u.SSO {
+		via = "sso"
+	}
+	return Principal{Name: u.Username, Role: Role(u.Role), UserID: u.ID, Groups: u.Groups, Via: via}, nil
 }
 
 // Key resolves an API key.
@@ -195,7 +216,7 @@ func (s *Service) Key(ctx context.Context, key string) (Principal, error) {
 	if err != nil {
 		return Principal{}, err
 	}
-	return Principal{Name: fmt.Sprintf("key:%d:%s", k.ID, k.Name), Role: Role(k.Role)}, nil
+	return Principal{Name: fmt.Sprintf("key:%d:%s", k.ID, k.Name), Role: Role(k.Role), Via: "key"}, nil
 }
 
 // CreateKey issues an API key. The secret is returned once and not stored.

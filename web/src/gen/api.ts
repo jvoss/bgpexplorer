@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+  "/api/v1/access-rules": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What guests and groups may do
+     * @description Requires the admin role.
+     */
+    get: operations["access-rules"];
+    put?: never;
+    /**
+     * Open something to guests or groups
+     * @description Requires the admin role.
+     */
+    post: operations["create-access-rule"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/access-rules/groups": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Groups that the identity provider has named so far
+     * @description Requires the admin role.
+     */
+    get: operations["known-groups"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/access-rules/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change an access rule
+     * @description Requires the admin role.
+     */
+    put: operations["update-access-rule"];
+    post?: never;
+    /**
+     * Delete an access rule
+     * @description Requires the admin role.
+     */
+    delete: operations["delete-access-rule"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/alerts/destinations": {
     parameters: {
       query?: never;
@@ -557,6 +625,23 @@ export interface paths {
      * @description Requires the viewer role.
      */
     get: operations["me"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Ways to sign in */
+    get: operations["auth-options"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1467,6 +1552,55 @@ export interface components {
       last?: number;
       name: string;
     };
+    AccessRule: {
+      enabled: boolean;
+      /** @description See the global table, which is the internet as the routers know it */
+      global: boolean;
+      /** @description Groups of the identity provider. * means everyone who signs in there */
+      groups: string[];
+      /** @description Applies to whoever did not sign in */
+      guests: boolean;
+      /** @description See changes, and routes at a past time */
+      history: boolean;
+      /** Format: int64 */
+      id: number;
+      name: string;
+      /** @description Also see private and reserved addresses in the global table */
+      private: boolean;
+      /** @description See only these ranges of the global table. Empty means all */
+      ranges: string[];
+      /** @enum {string} */
+      role: "limited" | "viewer" | "operator" | "admin";
+      /** @description Search and browse, not only look up one address */
+      search: boolean;
+      /** Format: date-time */
+      updated_at: string;
+      updated_by: string;
+      /** @description See the routes that these VRFs import */
+      vrfs: number[];
+    };
+    AccessRuleInput: {
+      enabled: boolean;
+      /** @description See the global table */
+      global: boolean;
+      /** @description Groups of the identity provider. * means everyone who signs in there */
+      groups: string[];
+      /** @description Applies to whoever did not sign in. There can be one such rule */
+      guests: boolean;
+      /** @description See changes, and routes at a past time */
+      history: boolean;
+      name: string;
+      /** @description Also see private and reserved addresses in the global table */
+      private: boolean;
+      /** @description See only these ranges of the global table. Empty means all */
+      ranges: string[];
+      /** @enum {string} */
+      role: "limited" | "viewer" | "operator" | "admin";
+      /** @description Search and browse, not only look up one address */
+      search: boolean;
+      /** @description See the routes that these VRFs import */
+      vrfs: number[];
+    };
     AlertDestination: {
       /** Format: date-time */
       created_at: string;
@@ -1865,11 +1999,20 @@ export interface components {
       updated_at?: string;
       updated_by?: string;
     };
+    Limits: {
+      global: boolean;
+      history: boolean;
+      search: boolean;
+      vrfs: string[];
+    };
     ListAPIKey: {
       items: components["schemas"]["APIKey"][];
     };
     ListASName: {
       items: components["schemas"]["ASName"][];
+    };
+    ListAccessRule: {
+      items: components["schemas"]["AccessRule"][];
     };
     ListAlertDestination: {
       items: components["schemas"]["AlertDestination"][];
@@ -1940,6 +2083,9 @@ export interface components {
     ListSourceAnswer: {
       items: components["schemas"]["SourceAnswer"][];
     };
+    ListString: {
+      items: string[];
+    };
     ListSuggestion: {
       items: components["schemas"]["Suggestion"][];
     };
@@ -1993,9 +2139,16 @@ export interface components {
       time: string;
     };
     Me: {
+      /** @description Set for guests and limited accounts */
+      limits?: components["schemas"]["Limits"];
       name: string;
       /** @enum {string} */
-      role: "viewer" | "operator" | "admin";
+      role: "guest" | "limited" | "viewer" | "operator" | "admin";
+      /**
+       * @description How the caller was recognized
+       * @enum {string}
+       */
+      via: "session" | "sso" | "proxy" | "key" | "guest";
     };
     MeasureRequest: {
       /** @enum {string} */
@@ -2307,6 +2460,14 @@ export interface components {
       key: components["schemas"]["APIKey"];
       /** @description Shown once. Store it now */
       secret: string;
+    };
+    Options: {
+      /** @description Whether accounts with a password can sign in */
+      password: boolean;
+      /** @description Whether some pages open without signing in */
+      public: boolean;
+      /** @description Name of the identity provider, when there is one */
+      sso?: string;
     };
     Origin: {
       /** Format: int32 */
@@ -2770,8 +2931,11 @@ export interface components {
     };
     "Update-userRequest": {
       disabled: boolean;
-      /** @enum {string} */
-      role: "viewer" | "operator" | "admin";
+      /**
+       * @description Ignored for people of an identity provider, whose groups decide
+       * @enum {string}
+       */
+      role: "limited" | "viewer" | "operator" | "admin";
     };
     UpdatesOut: {
       items: components["schemas"]["PublicUpdate"][];
@@ -2782,12 +2946,16 @@ export interface components {
       /** Format: date-time */
       created_at: string;
       disabled: boolean;
+      /** @description What the identity provider said at the last sign-in */
+      groups: string[];
       /** Format: int64 */
       id: number;
       /** Format: date-time */
       last_login_at?: string;
       /** @enum {string} */
-      role: "viewer" | "operator" | "admin";
+      role: "limited" | "viewer" | "operator" | "admin";
+      /** @description Signs in through the identity provider, which also decides the role */
+      sso: boolean;
       username: string;
     };
     VRF: {
@@ -2892,6 +3060,323 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  "access-rules": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListAccessRule"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-access-rule": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRuleInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRule"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "known-groups": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListString"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "update-access-rule": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AccessRuleInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AccessRule"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-access-rule": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
   "alert-destinations": {
     parameters: {
       query?: never;
@@ -5065,6 +5550,44 @@ export interface operations {
         };
         content: {
           "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "auth-options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Options"];
         };
       };
       /** @description Too Many Requests */

@@ -5,6 +5,7 @@ import { call, client, type Found as Destination, query, type Route } from "../l
 import { familyName, viewName } from "../lib/bgp";
 import { ago, count, plural } from "../lib/format";
 import { timed } from "../lib/live";
+import { useAccess } from "../lib/session";
 import { type PageOf, useServerPages } from "../lib/rows";
 import { ASPath, RouteLink } from "../ui/route";
 import { Choice, Empty, Load, Table } from "../ui/base";
@@ -53,6 +54,7 @@ export function SearchHelp() {
 export function Search() {
   const { q = "", by = "destination", at } = useSearch({ from: "/search" });
   const navigate = useNavigate({ from: "/search" });
+  const { full } = useAccess();
   const totals = useQuery({
     queryKey: ["count", q, at],
     queryFn: () => call(client.GET("/api/v1/routes/count", { params: { query: query({ q, at }) } })),
@@ -68,22 +70,24 @@ export function Search() {
             `${plural(totals.data.destinations, "destination")}, ${plural(totals.data.paths, "path")}`}
         </p>
       </div>
-      <div className="filters">
-        <Choice
-          label="Show"
-          value={by}
-          options={[
-            ["destination", "Destinations"],
-            ["path", "Every path"],
-          ]}
-          onChange={(v) => void navigate({ search: (s) => query({ ...s, by: v === "path" ? v : undefined }) })}
-        />
-        <Link className="button" to="/changes" search={query({ q })}>
-          Watch changes
-        </Link>
-      </div>
+      {full && (
+        <div className="filters">
+          <Choice
+            label="Show"
+            value={by}
+            options={[
+              ["destination", "Destinations"],
+              ["path", "Every path"],
+            ]}
+            onChange={(v) => void navigate({ search: (s) => query({ ...s, by: v === "path" ? v : undefined }) })}
+          />
+          <Link className="button" to="/changes" search={query({ q })}>
+            Watch changes
+          </Link>
+        </div>
+      )}
       <SearchHelp />
-      {by === "path" ? <ByPath key={q} q={q} at={at} /> : <ByDestination key={q} q={q} at={at} />}
+      {by === "path" && full ? <ByPath key={q} q={q} at={at} /> : <ByDestination key={q} q={q} at={at} />}
     </>
   );
 }

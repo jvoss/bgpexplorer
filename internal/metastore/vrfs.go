@@ -66,6 +66,11 @@ func (s *Store) VRFsWithTargets(ctx context.Context, rts []string) ([]VRF, error
 	return collect[VRF](ctx, s, vrfSelect+" WHERE v.id IN (SELECT vrf_id FROM vrf_targets WHERE rt = ANY($1)) GROUP BY v.id ORDER BY v.name", rts)
 }
 
+// VRFsByID returns the entries with these IDs. Deleted ones are missing.
+func (s *Store) VRFsByID(ctx context.Context, ids []int64) ([]VRF, error) {
+	return collect[VRF](ctx, s, vrfSelect+" WHERE v.id = ANY($1) GROUP BY v.id ORDER BY v.name", ids)
+}
+
 // KnownTargets returns every route target in the catalog.
 func (s *Store) KnownTargets(ctx context.Context) (map[string]bool, error) {
 	type row struct {

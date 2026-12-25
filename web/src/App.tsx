@@ -1,15 +1,17 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ApiError } from "./lib/api";
-import { meQuery } from "./lib/session";
+import { meQuery, signInReason } from "./lib/session";
 import { Login } from "./pages/Login";
 import { makeRouter } from "./router";
 import { Load } from "./ui/base";
 
 export function makeClient(): QueryClient {
-  // A session can end while the page is open. Any refusal brings back sign-in.
+  // A session can end, and access can change, while the page is open. Any
+  // refusal asks again who this is, which brings back sign-in when needed.
   const onError = (e: unknown) => {
-    if (e instanceof ApiError && e.status === 401) void client.resetQueries({ queryKey: ["me"] });
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403))
+      void client.invalidateQueries({ queryKey: ["me"] });
   };
   const client = new QueryClient({
     queryCache: new QueryCache({ onError: (e, q) => q.queryKey[0] !== "me" && onError(e) }),
@@ -24,6 +26,7 @@ export function makeClient(): QueryClient {
 function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
   const me = useQuery(meQuery);
   if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
+  if (me.data?.role === "guest" && signInReason() !== null) return <Login />;
   return <Load of={me}>{() => <RouterProvider router={router} />}</Load>;
 }
 

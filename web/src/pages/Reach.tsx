@@ -7,6 +7,7 @@ import { kindsQuery } from "../lib/queries";
 import { exitHelp, exitName, familyName, RPKI, summarize, routeName, byEgress, neighbors } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
 import { timed } from "../lib/live";
+import { useAccess } from "../lib/session";
 import { Choice, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
@@ -21,7 +22,10 @@ import { type Span, Timeline } from "../ui/Timeline";
 const FEW = 12;
 
 export function Reach() {
-  const { address, vrf, family, nlri, rd, location, router, at } = useSearch({ from: "/reach" });
+  const { address, vrf: asked, family, nlri, rd, location, router, at } = useSearch({ from: "/reach" });
+  const access = useAccess();
+  // Whoever sees a single VRF does not have to name it.
+  const vrf = asked ?? (access.global || address === undefined || access.vrfs.length > 1 ? undefined : access.vrfs[0]);
   const target: Destination = address === undefined ? { family, nlri, rd } : { address, vrf };
   const known = address !== undefined || nlri !== undefined;
   const reach = useQuery({
@@ -29,7 +33,7 @@ export function Reach() {
     queryFn: () =>
       call(client.GET("/api/v1/routes/routers", { params: { query: query({ ...target, location, at }) } })),
     placeholderData: keepPreviousData,
-    enabled: known,
+    enabled: known && (address === undefined || access.global || vrf !== undefined),
     ...timed(at),
   });
   if (!known) return <Empty title="Search for an address or a prefix to start" />;
@@ -44,16 +48,37 @@ export function Reach() {
           {location !== undefined && `, from ${location}`}
         </p>
       </div>
-      <Load of={reach}>{(f) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} />}</Load>
-      {vrf === undefined && rd === undefined && (family === undefined || family.endsWith("-unicast")) && (
-        <Outside
-          resource={address ?? nlri ?? ""}
-          origins={
-            at === undefined ? [...new Set((reach.data?.paths ?? []).flatMap((p) => p.route.origin_as ?? []))] : []
-          }
-        />
+      {(address === undefined || access.global || vrf !== undefined) && (
+        <Load of={reach}>{(f) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} />}</Load>
       )}
-      {address !== undefined && vrf === undefined && <InVPNs address={address} at={at} />}
+      {address !== undefined && !access.global && vrf === undefined && (
+        <section>
+          <h2>Look it up in a VRF</h2>
+          <ul className="tags">
+            {access.vrfs.map((v) => (
+              <li key={v}>
+                <Link to="/reach" search={query({ address, vrf: v, at })}>
+                  {v}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {access.full &&
+        vrf === undefined &&
+        rd === undefined &&
+        (family === undefined || family.endsWith("-unicast")) && (
+          <Outside
+            resource={address ?? nlri ?? ""}
+            origins={
+              at === undefined ? [...new Set((reach.data?.paths ?? []).flatMap((p) => p.route.origin_as ?? []))] : []
+            }
+          />
+        )}
+      {address !== undefined && vrf === undefined && access.search && (access.full || access.vrfs.length > 0) && (
+        <InVPNs address={address} at={at} />
+      )}
     </>
   );
 }
@@ -70,6 +95,7 @@ function Answer({
   at: string | undefined;
 }) {
   const navigate = useNavigate({ from: "/reach" });
+  const { history } = useAccess();
   const [group, setGroup] = useState<"exit" | "egress">("exit");
   const shownAs = group === "egress" ? byEgress(of) : of;
   const color = useExitColors(shownAs.exits);
@@ -97,7 +123,7 @@ function Answer({
           </Status>
         </p>
       )}
-      <History route={origin} at={at} />
+      {history && <History route={origin} at={at} />}
       {routed && (
         <div className="split">
           <div>
@@ -256,11 +282,13 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
 
 function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at: string | undefined }) {
   const as = useASLabels(neighbors(of.exits));
-  const kinds = useQuery(kindsQuery);
+  const { full } = useAccess();
+  const kinds = useQuery({ ...kindsQuery, enabled: full });
   const rpki = kinds.data?.items.find((k) => k.kind === "rpki-invalid")?.enabled !== false;
   const route = of.paths[0]?.route;
   const key = { family: route?.family ?? "", nlri: route?.nlri ?? "", rd: route?.rd, at };
   const detail = useQuery({
+    enabled: full,
     queryKey: ["detail", key],
     queryFn: () =>
       call(

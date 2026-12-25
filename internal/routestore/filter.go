@@ -55,6 +55,9 @@ type Filter struct {
 	// Skip leaves out views that another collector already covers.
 	Skip []View
 
+	// Scope confines the query, whatever the other fields say. Nil does not.
+	Scope *Scope
+
 	At time.Time // Zero means now.
 }
 
@@ -141,6 +144,9 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 
 	has := func(cond string) { content = append(content, cond) }
+	if f.Scope != nil {
+		has(f.Scope.condition(q))
+	}
 	if f.ESI != "" {
 		has("esi = " + q.str(f.ESI))
 	}

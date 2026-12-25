@@ -25,6 +25,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/search"
 	"github.com/jvoss/bgpexplorer/internal/sources"
+	"github.com/jvoss/bgpexplorer/internal/sso"
 	"github.com/jvoss/bgpexplorer/internal/version"
 )
 
@@ -35,6 +36,12 @@ type Config struct {
 	// PlainHTTP serves cookies without the Secure attribute, for development
 	// without TLS.
 	PlainHTTP bool
+	// SSO may be nil. NoPasswords leaves it as the only way in.
+	SSO         *sso.Provider
+	Roles       sso.Roles // Groups with a role, besides the access rules.
+	NoPasswords bool
+	// Proxy may be nil.
+	Proxy *sso.Proxy
 }
 
 const (
@@ -127,6 +134,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	api := humago.New(mux, c)
 	api.UseMiddleware(s.observe, s.authorize(api))
 	s.registerAuth(api)
+	s.registerAccess(api, mux)
 	s.registerRoutes(api)
 	s.registerStream(api)
 	s.registerVRFs(api)
@@ -169,6 +177,8 @@ type ctxKey int
 const (
 	principalKey ctxKey = iota
 	addressKey
+	peerKey
+	scopeKey
 )
 
 func caller(ctx context.Context) auth.Principal {
@@ -205,6 +215,21 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			return
 		}
 		p, err := s.principal(c)
+		if errors.Is(err, metastore.ErrNotFound) && c.Header("Authorization") == "" {
+			p, err = auth.Principal{Name: "guest:" + address(ctx), Role: auth.Guest, Via: "guest"}, nil
+		}
+		if err == nil && p.Via != "session" && p.Via != "key" {
+			var v *scope
+			if p, v, err = s.settle(ctx, p); v != nil {
+				switch {
+				case v.permits(c):
+					need = p.Role
+					c = huma.WithValue(c, scopeKey, v)
+				case p.Via == "guest":
+					err = metastore.ErrNotFound // Signing in may help.
+				}
+			}
+		}
 		if err != nil {
 			if !errors.Is(err, metastore.ErrNotFound) {
 				s.log.Error("could not authenticate", "error", err)
@@ -220,8 +245,8 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			fail(c, http.StatusUnauthorized, "Sign in or send a valid API key.")
 			return
 		}
-		if !p.Role.Allows(need) {
-			fail(c, http.StatusForbidden, "This needs the "+string(need)+" role.")
+		if p.Role != need && !p.Role.Allows(need) {
+			fail(c, http.StatusForbidden, "Your access does not include this. It needs the "+string(need)+" role.")
 			return
 		}
 		if !s.requests.Allow(p.Name) {
@@ -239,6 +264,18 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			return
 		}
 		defer s.inFlight.leave(slot)
+		if p.Role == auth.Guest {
+			slot, limit := "guests", maxGuests
+			if c.Operation().OperationID == streamID {
+				slot, limit = "stream:guests", maxGuestStreams
+			}
+			if !s.inFlight.enter(slot, limit) {
+				c.SetHeader("Retry-After", "2")
+				fail(c, http.StatusTooManyRequests, "Many people are looking right now. Try again in a moment.")
+				return
+			}
+			defer s.inFlight.leave(slot)
+		}
 		next(huma.WithValue(c, principalKey, p))
 	}
 }
@@ -265,6 +302,17 @@ func (s *Server) principal(c huma.Context) (auth.Principal, error) {
 			return auth.Principal{}, metastore.ErrNotFound
 		}
 		return s.auth.Key(c.Context(), strings.TrimSpace(key))
+	}
+	peer, _ := c.Context().Value(peerKey).(string)
+	if at, err := netip.ParseAddrPort(peer); err == nil {
+		id, named, err := s.cfg.Proxy.Identify(at.Addr(), c.Header)
+		if err != nil {
+			s.log.Warn("the proxy named somebody without access", "error", err)
+			return auth.Principal{}, metastore.ErrNotFound
+		}
+		if named {
+			return auth.Principal{Name: "sso:" + id.Name, Groups: id.Groups, Via: "proxy"}, nil
+		}
 	}
 	t := s.token(c)
 	if t == "" {
@@ -391,7 +439,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		if r.URL.Path == streamURL {
 			limit = streamLife + time.Minute
 		}
-		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), addressKey, s.clientIP(r)), limit)
+		ctx, cancel := context.WithTimeout(context.WithValue(context.WithValue(r.Context(), addressKey, s.clientIP(r)), peerKey, r.RemoteAddr), limit)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

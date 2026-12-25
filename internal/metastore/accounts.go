@@ -9,18 +9,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// User is a local account.
+// User is an account.
 type User struct {
 	ID           int64      `db:"id" json:"id"`
 	Username     string     `db:"username" json:"username"`
 	PasswordHash string     `db:"password_hash" json:"-"`
-	Role         string     `db:"role" json:"role" enum:"viewer,operator,admin"`
+	Role         string     `db:"role" json:"role" enum:"limited,viewer,operator,admin"`
 	Disabled     bool       `db:"disabled" json:"disabled"`
+	SSO          bool       `db:"sso" json:"sso" doc:"Signs in through the identity provider, which also decides the role"`
+	Groups       []string   `db:"groups" json:"groups" doc:"What the identity provider said at the last sign-in"`
 	CreatedAt    time.Time  `db:"created_at" json:"created_at"`
 	LastLoginAt  *time.Time `db:"last_login_at" json:"last_login_at,omitempty"`
 }
 
-const userColumns = "id, username, password_hash, role, disabled, created_at, last_login_at"
+const userColumns = "id, username, password_hash, role, disabled, subject IS NOT NULL AS sso, groups, created_at, last_login_at"
 
 // Users lists accounts.
 func (s *Store) Users(ctx context.Context) ([]User, error) {
@@ -37,17 +39,37 @@ func (s *Store) CreateUser(ctx context.Context, name, hash, role string) (User, 
 	return one[User](ctx, s, "INSERT INTO users (username, password_hash, role) VALUES (lower($1), $2, $3) RETURNING "+userColumns, name, hash, role)
 }
 
-// ErrLastAdmin protects against locking everyone out.
+// SaveSSOUser adds or updates the account of somebody the identity provider
+// vouches for. A name that another account has gives ErrConflict: the provider
+// must not take over accounts that were made here.
+func (s *Store) SaveSSOUser(ctx context.Context, subject, name, role string, groups []string) (User, error) {
+	return one[User](ctx, s, `INSERT INTO users (username, password_hash, role, subject, groups) VALUES (lower($2), '', $3, $1, $4)
+		ON CONFLICT (subject) DO UPDATE SET username = excluded.username, role = excluded.role, groups = excluded.groups RETURNING `+userColumns, subject, name, role, nonNil(groups))
+}
+
+// KnownGroups lists the groups that people had when they signed in.
+func (s *Store) KnownGroups(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, "SELECT DISTINCT unnest(groups) AS g FROM users ORDER BY g LIMIT 1000")
+	if err != nil {
+		return nil, wrap("list groups", err)
+	}
+	gs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return gs, wrap("list groups", err)
+}
+
+// ErrLastAdmin protects against locking everyone out. Administrators of an
+// identity provider do not count, because it can be down.
 var ErrLastAdmin = fmt.Errorf("%w: at least one enabled administrator must remain", ErrConflict)
 
-// UpdateUser changes a role or disables an account, ending its sessions.
+// UpdateUser changes a role or disables an account, ending its sessions. The
+// role of people of an identity provider follows from their groups.
 func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled bool) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		// Serializes concurrent demotions, which could each see another admin.
 		if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return wrap("lock users", err)
 		}
-		tag, err := tx.Exec(ctx, "UPDATE users SET role = $2, disabled = $3 WHERE id = $1", id, role, disabled)
+		tag, err := tx.Exec(ctx, "UPDATE users SET role = CASE WHEN subject IS NULL AND $2 <> 'limited' THEN $2 ELSE role END, disabled = $3 WHERE id = $1", id, role, disabled)
 		if err != nil {
 			return wrap("update user", err)
 		}
@@ -55,7 +77,7 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled 
 			return ErrNotFound
 		}
 		var admins int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE role = 'admin' AND NOT disabled").Scan(&admins); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM users WHERE role = 'admin' AND NOT disabled AND subject IS NULL").Scan(&admins); err != nil {
 			return wrap("count administrators", err)
 		}
 		if admins == 0 {

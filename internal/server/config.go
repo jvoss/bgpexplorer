@@ -15,6 +15,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
+	"github.com/jvoss/bgpexplorer/internal/sso"
 )
 
 // Parts of the server that can run in separate processes.
@@ -48,6 +49,11 @@ type Config struct {
 	RPKIRefresh   time.Duration
 	ASNamesSource string
 	Detect        detect.Config
+
+	SSO         *sso.Config // Nil without a provider.
+	ProxyAuth   *sso.Proxy
+	SSORoles    sso.Roles
+	NoPasswords bool
 
 	SecretKey    string // Encrypts alert destinations.
 	WebhookAllow []netip.Prefix
@@ -124,6 +130,30 @@ func (r *reader) prefixes(key string) []netip.Prefix {
 	return out
 }
 
+// sso reads the ways to sign in besides local accounts.
+func (r *reader) sso(c *Config) {
+	fault := func(err error) {
+		if err != nil {
+			r.errs = append(r.errs, err)
+		}
+	}
+	c.SSORoles = sso.Roles{Viewers: r.list("SSO_VIEWERS", ""), Operators: r.list("SSO_OPERATORS", ""), Admins: r.list("SSO_ADMINS", "")}
+	if issuer := r.str("OIDC_ISSUER", ""); issuer != "" {
+		c.SSO = &sso.Config{Issuer: issuer, ClientID: r.str("OIDC_CLIENT_ID", ""), ClientSecret: r.str("OIDC_CLIENT_SECRET", ""), PublicURL: r.str("PUBLIC_URL", ""),
+			Label: r.str("OIDC_NAME", "single sign-on"), Scopes: r.list("OIDC_SCOPES", "profile,email,groups"),
+			NameClaim: r.str("OIDC_NAME_CLAIM", "preferred_username"), GroupsClaim: r.str("OIDC_GROUPS_CLAIM", "groups")}
+		fault(c.SSO.Check())
+	}
+	if h := r.str("PROXY_AUTH_USER_HEADER", ""); h != "" {
+		c.ProxyAuth = &sso.Proxy{UserHeader: h, GroupsHeader: r.str("PROXY_AUTH_GROUPS_HEADER", ""), From: r.prefixes("PROXY_AUTH_FROM")}
+		fault(c.ProxyAuth.Check())
+	}
+	c.NoPasswords = r.flag("DISABLE_PASSWORD_LOGIN")
+	if c.NoPasswords && c.SSO == nil && c.ProxyAuth == nil {
+		fault(errors.New("BGPX_DISABLE_PASSWORD_LOGIN needs another way to sign in: set BGPX_OIDC_ISSUER or BGPX_PROXY_AUTH_USER_HEADER"))
+	}
+}
+
 // LoadConfig reads and checks the environment.
 func LoadConfig(get func(string) string) (*Config, error) {
 	r := &reader{get: get}
@@ -171,6 +201,7 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		Brokers: r.list("KAFKA_BROKERS", ""), TLS: r.flag("KAFKA_TLS"),
 		Username: r.str("KAFKA_USERNAME", ""), Password: r.str("KAFKA_PASSWORD", ""), Mechanism: r.str("KAFKA_MECHANISM", ""),
 	}
+	r.sso(c)
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		r.errs = append(r.errs, errors.New("BGPX_TLS_CERT and BGPX_TLS_KEY belong together"))
 	}

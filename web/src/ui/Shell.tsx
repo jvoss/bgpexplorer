@@ -6,8 +6,8 @@ import { fromInput, plural, short, stamp, toInput } from "../lib/format";
 import { LiveProvider, useLive } from "../lib/live";
 import { overviewQuery } from "../lib/queries";
 import { asSearch } from "../lib/scope";
-import { meQuery } from "../lib/session";
-import { Notice, Status } from "./base";
+import { type Access, meQuery, SIGN_IN, useAccess } from "../lib/session";
+import { Empty, Notice, Status } from "./base";
 import { Icon, type IconName } from "./Icon";
 import { Mascot } from "./Mascot";
 import { SearchBox } from "./SearchBox";
@@ -32,6 +32,10 @@ const SECTIONS: [to: string, name: string, icon: IconName][][] = [
   ],
   [["/reference", "API reference", "code"]],
 ];
+
+/** Whether a page has something to show to people with limited access. */
+const opensTo = (path: string, a: Access): boolean =>
+  a.full || path === "/" || path === "/reach" || (path === "/search" && a.search) || (path === "/settings" && !a.guest);
 
 function TimeControl({ at }: { at: string | undefined }) {
   const navigate = useNavigate();
@@ -97,7 +101,8 @@ function Pulse() {
 
 function Rail({ onLeave }: { onLeave: () => void }) {
   const me = useQuery(meQuery);
-  const overview = useQuery(overviewQuery);
+  const access = useAccess();
+  const overview = useQuery({ ...overviewQuery, enabled: access.full });
   const queries = useQueryClient();
   const anomalies = (overview.data?.open_anomalies ?? []).reduce((n, a) => n + a.count, 0);
   const badges: Record<string, [number, string]> = {
@@ -118,41 +123,52 @@ function Rail({ onLeave }: { onLeave: () => void }) {
       <nav aria-label="Sections">
         {SECTIONS.map((group) => (
           <ul key={group[0]?.[0]}>
-            {group.map(([to, name, icon]) => {
-              const [n, what] = badges[to] ?? [0, ""];
-              return (
-                <li key={to}>
-                  <Link
-                    to={to}
-                    activeOptions={{ exact: to === "/" }}
-                    activeProps={{ "aria-current": "page" }}
-                    onClick={onLeave}
-                  >
-                    <Icon name={icon} />
-                    {name}
-                    {n > 0 && (
-                      <span className="badge">
-                        <span aria-hidden="true">{short(n)}</span>
-                        <span className="sr">, {what}</span>
-                      </span>
-                    )}
-                  </Link>
-                </li>
-              );
-            })}
+            {group
+              .filter(([to]) => opensTo(to, access))
+              .map(([to, name, icon]) => {
+                const [n, what] = badges[to] ?? [0, ""];
+                return (
+                  <li key={to}>
+                    <Link
+                      to={to}
+                      activeOptions={{ exact: to === "/" }}
+                      activeProps={{ "aria-current": "page" }}
+                      onClick={onLeave}
+                    >
+                      <Icon name={icon} />
+                      {name}
+                      {n > 0 && (
+                        <span className="badge">
+                          <span aria-hidden="true">{short(n)}</span>
+                          <span className="sr">, {what}</span>
+                        </span>
+                      )}
+                    </Link>
+                  </li>
+                );
+              })}
           </ul>
         ))}
       </nav>
       <div className="rail-foot">
         <Pulse />
         <div className="account">
-          <Link to="/settings" activeProps={{ "aria-current": "page" }} onClick={onLeave}>
-            <Icon name="person" />
-            {me.data?.name ?? "Account"}
-          </Link>
-          <button type="button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
-            <Icon name="leave" />
-          </button>
+          {access.guest ? (
+            <a href={SIGN_IN}>
+              <Icon name="person" />
+              Sign in
+            </a>
+          ) : (
+            <Link to="/settings" activeProps={{ "aria-current": "page" }} onClick={onLeave}>
+              <Icon name="person" />
+              {me.data?.name ?? "Account"}
+            </Link>
+          )}
+          {(me.data?.via === "session" || me.data?.via === "sso") && (
+            <button type="button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
+              <Icon name="leave" />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -166,7 +182,8 @@ export function Shell() {
   const s = useSearch({ strict: false });
   const path = useLocation({ select: (l) => l.pathname });
   const [menu, setMenu] = useState(false);
-  const overview = useQuery(overviewQuery);
+  const access = useAccess();
+  const overview = useQuery({ ...overviewQuery, enabled: access.full });
   const text = path === "/reach" ? (s.address === undefined ? (s.nlri ?? "") : asSearch(s)) : (s.q ?? "");
   return (
     <LiveProvider watch={s.address ?? s.nlri ?? ""}>
@@ -194,7 +211,7 @@ export function Shell() {
               <Icon name="menu" />
             </button>
             {path !== "/" && <SearchBox key={text} initial={text} />}
-            {TIMED.includes(path) && <TimeControl at={s.at} />}
+            {TIMED.includes(path) && access.history && <TimeControl at={s.at} />}
           </header>
           {overview.data?.degraded.includes("routes") === true && (
             <Notice tone="warning">
@@ -203,7 +220,17 @@ export function Shell() {
             </Notice>
           )}
           <main id="main" tabIndex={-1}>
-            <Outlet />
+            {opensTo(path, access) ? (
+              <Outlet />
+            ) : (
+              <Empty title="Your access does not include this page">
+                {access.guest ? (
+                  <a href={SIGN_IN}>Sign in to see more</a>
+                ) : (
+                  <p>Ask an administrator to open it for you.</p>
+                )}
+              </Empty>
+            )}
           </main>
         </div>
       </div>

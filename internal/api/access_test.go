@@ -1,0 +1,245 @@
+package api_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/auth"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/testdb"
+)
+
+func TestPublicView(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	now := time.Now()
+	const v4 = "ipv4-unicast"
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.1.0.0/16", testdb.Path("65001 7777", 65001, 7777))
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "30.0.0.0/8")
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "0.0.0.0/0")
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "10.66.0.0/16")
+	e.feed.Announce(now.Add(-time.Hour), "ipv6-unicast", "", "2001:db8:20::/48")
+	e.feed.Announce(now.Add(-time.Hour), "ipv6-unicast", "", "fd66::/48")
+	e.feed.Announce(now.Add(-time.Hour), "vpnv4", "65000:66", "20.66.0.0/16", testdb.Targets("65000:66"))
+	// A VRF that a router reports over BMP looks like the global table.
+	global := e.feed.Peer
+	e.feed.Peer = &pb.Peer{Id: "p9", Source: "bmp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.9", Asn: 65000, SessionId: 1, Rib: "loc-rib", Distinguisher: "65000:66"}
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.67.0.0/16")
+	e.feed.Peer = global
+	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "SECRET", Import: []string{"65000:66"}, Export: []string{}}}))
+	require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: now, SessionID: 1}))
+
+	ask := func(path string) (int, string) {
+		w := e.do(&req{method: "GET", path: "/api/v1" + path})
+		return w.Code, w.Body.String()
+	}
+	id := 0
+	set := func(v map[string]any) {
+		for k, x := range map[string]any{"name": "guests", "enabled": true, "guests": true, "groups": []string{}, "role": "limited", "global": true, "private": false, "vrfs": []int{}} {
+			if _, ok := v[k]; !ok {
+				v[k] = x
+			}
+		}
+		method, path := "POST", "/access-rules"
+		if id > 0 {
+			method, path = "PUT", fmt.Sprintf("/access-rules/%d", id)
+		}
+		w := e.as(auth.Admin, method, path, v)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var r struct{ ID int }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r))
+		id = r.ID
+	}
+	code, _ := ask("/routes/routers?address=20.1.2.3")
+	assert.Equal(t, 401, code, "closed until somebody opens it")
+	_, body := ask("/auth/options")
+	assert.JSONEq(t, `{"password":true,"public":false}`, body)
+	assert.Equal(t, 403, e.as(auth.Operator, "GET", "/access-rules", nil).Code)
+
+	set(map[string]any{"enabled": true, "search": false, "history": false, "ranges": []string{}})
+	_, body = ask("/auth/me")
+	assert.Contains(t, body, `"role":"guest"`)
+	code, body = ask("/routes/routers?address=20.1.2.3")
+	assert.Equal(t, 200, code, body)
+	assert.Contains(t, body, "20.1.0.0/16")
+	for path, want := range map[string]int{
+		"/routes/destinations": 401, "/routes/history": 401, "/routes/routers?address=20.1.2.3&at=2026-01-01T00:00:00Z": 401,
+		"/routes/routers?address=10.66.0.1": 403, "/routes/routers?address=::ffff:10.66.0.1": 403, "/routes/routers?address=fd66::1": 403,
+		"/routes/routers?address=20.66.0.1&vrf=SECRET": 403, "/routes/router?address=20.66.0.1&vrf=SECRET&router=rr1": 403,
+	} {
+		code, body = ask(path)
+		assert.Equal(t, want, code, "%s: %s", path, body)
+	}
+
+	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{}})
+	// Whatever a guest asks, nothing internal comes back.
+	from := now.Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	for _, path := range []string{
+		"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=within:0.0.0.0/0", "/routes/destinations?q=within:::/0", "/routes/destinations?q=table:vpn",
+		"/routes/destinations?q=rt:65000:66", "/routes/destinations?q=rd:65000:66", "/routes/destinations?q=nlri:10.66.0.0/16", "/routes/destinations?family=vpnv4", "/routes/destinations?q=vrf:SECRET",
+		"/routes/destinations?q=router:10.0.0.9", "/routes/history?from=" + from, "/routes/history?nlri=10.66.0.0/16&from=" + from, "/routes/history?nlri=20.66.0.0/16&rd=65000:66&from=" + from,
+		"/routes/history?marks=5&nlri=20.67.0.0/16&from=" + from, "/routes/routers?family=vpnv4&nlri=20.66.0.0/16&rd=65000:66", "/routes/routers?family=ipv4-unicast&nlri=10.66.0.0/16",
+		"/routes/router?family=ipv4-unicast&nlri=20.67.0.0/16&router=rr1", "/routes/routers?address=20.67.0.1", "/routes/destinations?at=" + from,
+	} {
+		_, body = ask(path)
+		for _, secret := range []string{"10.66.", "20.66.", "20.67.", "fd66", "65000:66", "SECRET is"} {
+			assert.NotContains(t, body, secret, path)
+		}
+	}
+	var n struct{ Paths int }
+	_, body = ask("/routes/count")
+	require.NoError(t, json.Unmarshal([]byte(body), &n))
+	assert.Equal(t, 4, n.Paths)
+	_, body = ask("/routes/destinations")
+	for _, want := range []string{"20.1.0.0/16", "0.0.0.0/0", "2001:db8:20::/48"} {
+		assert.Contains(t, body, want)
+	}
+
+	// Only what is on the list opens, and nothing that writes.
+	_, doc := ask("/openapi.json")
+	var spec struct {
+		Paths map[string]map[string]struct{ OperationID string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(doc), &spec))
+	open := []string{}
+	for path, ops := range spec.Paths {
+		for method, op := range ops {
+			if op.OperationID == "stream" {
+				continue // It would not end.
+			}
+			p := strings.ReplaceAll(strings.ReplaceAll(path, "{id}", "1"), "{by}", "vni")
+			if w := e.do(&req{method: strings.ToUpper(method), path: p, from: "192.0.2.77"}); w.Code != 401 {
+				open = append(open, op.OperationID)
+			}
+		}
+	}
+	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "me", "as-names", "router-views", "router-view", "search-destinations", "count-routes", "route-history"}, open)
+
+	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{"20.0.0.0/8"}})
+	_, body = ask("/routes/destinations")
+	assert.Contains(t, body, "20.1.0.0/16")
+	assert.NotContains(t, body, "30.0.0.0/8")
+	code, _ = ask("/routes/routers?address=30.0.0.1")
+	assert.Equal(t, 403, code)
+	set(map[string]any{"private": true, "search": true, "history": false, "ranges": []string{}})
+	_, body = ask("/routes/destinations")
+	assert.Contains(t, body, "10.66.0.0/16", "private addresses can be opened")
+	assert.NotContains(t, body, "20.67.0.0/16")
+	for name, v := range map[string]map[string]any{
+		"mapped range": {"ranges": []string{"::ffff:1.0.0.0/104"}}, "guests with a role": {"role": "viewer"}, "guests and groups": {"groups": []string{"a"}},
+		"nobody": {"guests": false}, "nothing": {"global": false},
+	} {
+		full := map[string]any{"name": name, "enabled": true, "guests": true, "groups": []string{}, "role": "limited", "global": true, "private": false, "vrfs": []int{}, "search": true, "history": true, "ranges": []string{}}
+		for k, x := range v {
+			full[k] = x
+		}
+		assert.Equal(t, 422, e.as(auth.Admin, "POST", "/access-rules", full).Code, name)
+	}
+	// Credentials that do not work are an error, not a guest.
+	assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Authorization": "Bearer nonsense"}}).Code)
+}
+
+func TestProxyAuth(t *testing.T) {
+	e := setup(t)
+	as := func(from, method, path string, h map[string]string) int {
+		return e.do(&req{method: method, path: "/api/v1" + path, from: from, header: h}).Code
+	}
+	h := map[string]string{"X-Remote-User": "ada", "X-Remote-Groups": "net-admins"}
+	assert.Equal(t, 200, as("10.8.0.1", "GET", "/users", h))
+	assert.Equal(t, 401, as("10.8.0.2", "GET", "/users", h), "only the proxy may name people")
+	assert.Equal(t, 401, as("10.9.0.1", "GET", "/users", map[string]string{"X-Remote-User": "ada", "X-Remote-Groups": "net-admins", "X-Forwarded-For": "10.8.0.1"}))
+	h["X-Remote-Groups"] = "noc"
+	assert.Equal(t, 403, as("10.8.0.1", "GET", "/users", h))
+	h["X-Remote-Groups"] = "sales"
+	assert.Equal(t, 401, as("10.8.0.1", "GET", "/peers", h))
+	h["X-Remote-Groups"], h["Sec-Fetch-Site"] = "net-admins", "cross-site"
+	assert.Equal(t, 403, as("10.8.0.1", "DELETE", "/monitors/1", h), "other sites cannot use the proxy's session")
+}
+
+func TestSSOAccounts(t *testing.T) {
+	e := setup(t)
+	svc := auth.New(e.meta)
+	_, _, err := svc.LoginSSO(t.Context(), "idp\n1", "admin", "viewer", nil)
+	require.ErrorIs(t, err, metastore.ErrConflict, "the provider cannot take over a local account")
+	u, token, err := svc.LoginSSO(t.Context(), "idp\n1", "ada", "viewer", []string{"noc"})
+	require.NoError(t, err)
+	assert.True(t, u.SSO)
+	p, err := svc.Session(t.Context(), token)
+	require.NoError(t, err)
+	assert.Equal(t, "sso", p.Via)
+	u, _, err = svc.LoginSSO(t.Context(), "idp\n1", "ada.l", "operator", []string{"noc", "lab"})
+	require.NoError(t, err)
+	assert.Equal(t, "operator", u.Role, "the provider decides at each sign-in")
+	for _, pw := range []string{"", password} {
+		_, _, err = svc.Login(t.Context(), "ada.l", pw)
+		require.ErrorIs(t, err, auth.ErrDenied)
+	}
+	require.NoError(t, e.meta.UpdateUser(t.Context(), u.ID, "operator", true))
+	_, _, err = svc.LoginSSO(t.Context(), "idp\n1", "ada.l", "operator", []string{"noc", "lab"})
+	require.ErrorIs(t, err, auth.ErrDenied)
+	assert.Equal(t, 404, e.do(&req{method: "GET", path: "/api/v1/auth/sso/start"}).Code)
+	assert.Equal(t, 404, e.do(&req{method: "GET", path: "/api/v1/auth/sso/callback?code=x&state=y"}).Code)
+}
+
+// Groups of an identity provider can be limited to what is theirs.
+func TestGroupAccess(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	at := time.Now().Add(-time.Hour)
+	e.feed.Announce(at, "ipv4-unicast", "", "20.1.0.0/16")
+	e.feed.Announce(at, "vpnv4", "65000:1", "10.1.0.0/16", testdb.Targets("65000:1"))
+	e.feed.Announce(at, "vpnv4", "65000:2", "10.2.0.0/16", testdb.Targets("65000:2"))
+	require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: at, SessionID: 1}))
+	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "ACME", Import: []string{"65000:1"}, Export: []string{}}, {Name: "OTHER", Import: []string{"65000:2"}, Export: []string{}}}))
+	acme, err := e.meta.VRFByName(t.Context(), "ACME")
+	require.NoError(t, err)
+	rule := func(name, role string, groups []string, vrfs []int64) metastore.AccessRule {
+		r, err := e.meta.SaveAccessRule(t.Context(), &metastore.AccessRule{Name: name, Enabled: true, Groups: groups, Role: role, VRFs: vrfs, Search: true, UpdatedBy: "t"})
+		require.NoError(t, err)
+		return r
+	}
+	customer := rule("customer", "limited", []string{"acme"}, []int64{acme.ID})
+	rule("engineers", "operator", []string{"eng"}, nil)
+
+	svc := auth.New(e.meta)
+	_, token, err := svc.LoginSSO(t.Context(), "idp\n7", "wile", "limited", []string{"acme"})
+	require.NoError(t, err)
+	ask := func(path string) (int, string) {
+		w := e.do(&req{method: "GET", path: "/api/v1" + path, header: map[string]string{"Cookie": "__Host-bgpx_session=" + token}})
+		return w.Code, w.Body.String()
+	}
+	_, body := ask("/auth/me")
+	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false}}`, body)
+	for _, path := range []string{"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=vrf:ACME", "/routes/routers?address=10.1.0.1&vrf=acme"} {
+		code, body := ask(path)
+		assert.Equal(t, 200, code, body)
+		assert.Contains(t, body, "10.1.0.0/16", path)
+		assert.NotContains(t, body, "10.2.0.0", path)
+		assert.NotContains(t, body, "20.1.0.0", path)
+	}
+	for path, want := range map[string]int{"/routes/routers?address=10.2.0.1&vrf=OTHER": 403, "/routes/routers?address=20.1.0.1": 403, "/routes/destinations?q=vrf:OTHER": 422,
+		"/vrfs": 403, "/peers": 403, "/anomalies": 403, "/routes/history": 403, "/analytics/egress?family=ipv4-unicast": 403, "/routes/detail?family=vpnv4&nlri=10.2.0.0/16": 403} {
+		code, body := ask(path)
+		assert.Equal(t, want, code, "%s: %s", path, body)
+	}
+
+	// A change of the rules counts at once.
+	customer.Groups = []string{"nobody"}
+	_, err = e.meta.SaveAccessRule(t.Context(), &customer)
+	require.NoError(t, err)
+	code, _ := ask("/auth/me")
+	assert.Equal(t, 401, code)
+	rule("all", "viewer", []string{"*"}, nil)
+	code, _ = ask("/peers")
+	assert.Equal(t, 200, code)
+	assert.Contains(t, e.as(auth.Admin, "GET", "/access-rules/groups", nil).Body.String(), "acme")
+	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
+}

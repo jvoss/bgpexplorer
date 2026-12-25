@@ -30,8 +30,18 @@ func items[T any](v []T) *out[list[T]] {
 type empty struct{}
 
 type me struct {
-	Name string    `json:"name"`
-	Role auth.Role `json:"role" enum:"viewer,operator,admin"`
+	Name   string    `json:"name"`
+	Role   auth.Role `json:"role" enum:"guest,limited,viewer,operator,admin"`
+	Via    string    `json:"via" enum:"session,sso,proxy,key,guest" doc:"How the caller was recognized"`
+	Limits *Limits   `json:"limits,omitempty" doc:"Set for guests and limited accounts"`
+}
+
+// Limits is what an access rule opens.
+type Limits struct {
+	Global  bool     `json:"global"`
+	VRFs    []string `json:"vrfs"`
+	Search  bool     `json:"search"`
+	History bool     `json:"history"`
 }
 
 type sessionOut struct {
@@ -53,7 +63,11 @@ func (s *Server) registerAuth(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/auth/me", "me", "Who is signed in", "Account",
 		func(ctx context.Context, _ *empty) (*out[me], error) {
 			p := caller(ctx)
-			return &out[me]{me{p.Name, p.Role}}, nil
+			m := me{Name: p.Name, Role: p.Role, Via: p.Via}
+			if v := scoped(ctx); v != nil {
+				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History}
+			}
+			return &out[me]{m}, nil
 		})
 	add(api, auth.Viewer, http.MethodPut, "/auth/password", "change-password", "Change your password", "Account", s.changePassword)
 }
@@ -66,6 +80,9 @@ type loginIn struct {
 }
 
 func (s *Server) login(ctx context.Context, in *loginIn) (*sessionOut, error) {
+	if s.cfg.NoPasswords {
+		return nil, huma.Error403Forbidden("Signing in with a password is turned off here.")
+	}
 	name := strings.ToLower(strings.TrimSpace(in.Body.Username))
 	// Throttling by address and account together would let a botnet guess one
 	// account; by account alone it would let anyone lock it. So the account
@@ -89,7 +106,7 @@ func (s *Server) login(ctx context.Context, in *loginIn) (*sessionOut, error) {
 	if err := s.meta.Audit(ctx, u.Username, "login", "", address(ctx), nil); err != nil {
 		s.log.Error("could not write audit log", "error", err)
 	}
-	return &sessionOut{SetCookie: s.cookie(token, int(auth.SessionLifetime/time.Second)), Body: me{u.Username, auth.Role(u.Role)}}, nil
+	return &sessionOut{SetCookie: s.cookie(token, int(auth.SessionLifetime/time.Second)), Body: me{Name: u.Username, Role: auth.Role(u.Role), Via: "session"}}, nil
 }
 
 type cookieIn struct {
@@ -117,8 +134,8 @@ type passwordIn struct {
 
 func (s *Server) changePassword(ctx context.Context, in *passwordIn) (*endOut, error) {
 	p := caller(ctx)
-	if p.UserID == 0 {
-		return nil, huma.Error403Forbidden("API keys have no password.")
+	if p.Via != "session" {
+		return nil, huma.Error403Forbidden("This account has no password here.")
 	}
 	if s.logins.Exhausted("password:" + p.Name) {
 		return nil, huma.Error429TooManyRequests("Too many failed attempts. Wait a few minutes and try again.")

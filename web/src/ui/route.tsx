@@ -7,6 +7,7 @@ import { communityHelp, evpnType, familyName, ORIGINS, RIBS, routeName, viewName
 import { stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
+import { useAccess } from "../lib/session";
 import { Table } from "./base";
 
 /** Links to the view of how every router reaches a route. */
@@ -28,6 +29,8 @@ export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" 
 }
 
 export function Find({ q, children }: { q: string; children: ReactNode }) {
+  const { search } = useAccess();
+  if (!search) return <>{children}</>;
   return (
     <Link to="/search" search={{ q }}>
       {children}
@@ -104,7 +107,9 @@ export function nextHopOwner(hop: string, peers: Peer[]): string | undefined {
 
 /** A route target and the VRFs that use it. */
 function Target({ rt }: { rt: string }) {
+  const { full } = useAccess();
   const found = useQuery({
+    enabled: full,
     queryKey: ["target", rt],
     queryFn: () => call(client.GET("/api/v1/route-targets", { params: { query: { q: rt, limit: 5 } } })),
   });
@@ -127,7 +132,8 @@ function Target({ rt }: { rt: string }) {
 
 /** Explains every attribute of one route, and how it reached the collector. */
 export function Anatomy({ route: r }: { route: Route }) {
-  const peers = useQuery(peersQuery);
+  const { full } = useAccess();
+  const peers = useQuery({ ...peersQuery, enabled: full });
   const owner = nextHopOwner(r.next_hop, peers.data?.items ?? []);
   const direct = r.source === "bgp";
   const extended = r.ext_communities.filter((c) => !c.startsWith("rt:"));

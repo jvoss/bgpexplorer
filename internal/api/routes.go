@@ -64,7 +64,7 @@ func (s *Server) standbys(ctx context.Context, at time.Time) ([]routestore.View,
 }
 
 func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter, error) {
-	f, err := search.Parse(in.Q, search.Catalog(ctx, s.meta))
+	f, err := search.Parse(in.Q, s.catalog(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +74,7 @@ func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter
 		}
 		f.Families = []string{in.Family}
 	}
+	confine(ctx, f)
 	return f, nil
 }
 
@@ -577,6 +578,18 @@ func (s *Server) history(ctx context.Context, in *historyIn) (*out[historyOut], 
 }
 
 func (s *Server) viewFilter(ctx context.Context, in *ViewsInput) (*routestore.Filter, error) {
+	if v := scoped(ctx); v != nil && in.VRF != "" && v.vrf(in.VRF) == nil {
+		return nil, huma.Error403Forbidden("Your access does not include this VRF.")
+	}
+	f, err := s.anyViewFilter(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	confine(ctx, f)
+	return f, mayLookUp(f, in.VRF)
+}
+
+func (s *Server) anyViewFilter(ctx context.Context, in *ViewsInput) (*routestore.Filter, error) {
 	if in.NLRI != "" {
 		if in.Family == "" || in.Address != "" {
 			return nil, huma.Error422UnprocessableEntity("Send either an address, or a family and an nlri.")

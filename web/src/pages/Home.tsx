@@ -5,6 +5,8 @@ import { familyName, kindName } from "../lib/bgp";
 import { ago, bytes, clock, count, day, plural } from "../lib/format";
 import { Load, Status, Table } from "../ui/base";
 import { overviewQuery } from "../lib/queries";
+import { term } from "../lib/scope";
+import { useAccess } from "../lib/session";
 import { Lines } from "../ui/Chart";
 import { SearchBox } from "../ui/SearchBox";
 import { tone } from "./Anomalies";
@@ -20,6 +22,42 @@ const EXAMPLES = [
 const RANK = ["critical", "warning", "info"];
 
 export function Home() {
+  const { full } = useAccess();
+  return full ? <Overview /> : <Lookup />;
+}
+
+/** The start page for people who see only a part. */
+function Lookup() {
+  const { global, vrfs, search } = useAccess();
+  return (
+    <section className="ask">
+      <h1>Where does it go?</h1>
+      <p>Enter an IP address or a prefix to see how the routers reach it and where the traffic leaves.</p>
+      <SearchBox large />
+      <ul className="examples">
+        {global && (
+          <li>
+            <span className="addr">1.1.1.1</span> <span className="hint">in the global table</span>
+          </li>
+        )}
+        {vrfs.slice(0, 20).map((v) => (
+          <li key={v}>
+            {search ? (
+              <Link to="/search" search={{ q: term("vrf", v) }}>
+                {term("vrf", v)}
+              </Link>
+            ) : (
+              <span className="addr">{term("vrf", v)} 10.1.2.3</span>
+            )}{" "}
+            <span className="hint">{search ? "every route of this VRF" : "an address in this VRF"}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Overview() {
   const overview = useQuery(overviewQuery);
   const churn = useQuery({
     queryKey: ["churn", "home"],

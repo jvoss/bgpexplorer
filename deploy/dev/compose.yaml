@@ -84,7 +84,7 @@ services:
     image: bgpx-sim:dev
     depends_on: [collector-1, collector-2, server]
     network_mode: service:network
-    environment: { SIM_USER: admin, SIM_PASSWORD: "${PASSWORD:-demo password 1}" }
+    environment: { SIM_USER: admin, SIM_PASSWORD: "${PASSWORD:-explorethelab}" }
     command:
       - -bgp=127.0.0.1:179
       - -bgp2=127.0.0.1:1179

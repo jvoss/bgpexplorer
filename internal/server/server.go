@@ -28,6 +28,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/sources"
+	"github.com/jvoss/bgpexplorer/internal/sso"
 )
 
 // Migrate brings both databases to the current schema.
@@ -135,7 +136,11 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 			obs.Keep(ctx, log, "health", func(ctx context.Context) { health.Run(ctx, hub, reg, log) })
 			return nil
 		})
-		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
+		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles}
+		if c.SSO != nil {
+			ac.SSO = sso.New(c.SSO)
+		}
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, Closing: ctx.Done()}, ac, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)

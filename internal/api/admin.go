@@ -63,7 +63,7 @@ func (s *Server) createUser(ctx context.Context, in *struct {
 func (s *Server) updateUser(ctx context.Context, in *struct {
 	IDInput
 	Body struct {
-		Role     string `json:"role" enum:"viewer,operator,admin"`
+		Role     string `json:"role" enum:"limited,viewer,operator,admin" doc:"Ignored for people of an identity provider, whose groups decide"`
 		Disabled bool   `json:"disabled"`
 	}
 }) (*empty, error) {
@@ -87,6 +87,9 @@ func (s *Server) resetPassword(ctx context.Context, in *struct {
 	for i := range us {
 		if us[i].ID != in.ID {
 			continue
+		}
+		if us[i].SSO {
+			return nil, huma.Error409Conflict("This account signs in through the identity provider and has no password here.")
 		}
 		h, err := s.auth.HashPassword(ctx, us[i].Username, in.Body.Password)
 		if err != nil {
