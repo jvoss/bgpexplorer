@@ -555,7 +555,7 @@ export function CollectorList({ children }: { children: ReactNode }) {
     <section>
       <div className="head">
         <h1>Collectors</h1>
-        <p>The machines that your routers send routes to. They can stand anywhere, and call this server.</p>
+        <p>Your routers send their routes to these. They can stand anywhere.</p>
         {admin && j !== undefined && (
           <>
             <button type="button" onClick={() => show({ do: "rules" })}>
