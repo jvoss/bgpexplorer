@@ -39,6 +39,7 @@ services:
     env_file: [{ path: config/server.env, required: false }]
     environment:
       BGPX_PUBLIC_URL: "${PUBLIC_URL:-https://${SITE}}"
+      BGPX_COLLECTOR_ADDRESS: "${COLLECTOR_ADDRESS:-${SITE}:${INGEST_PORT:-7443}}" # As collectors reach it. Set it in .env.
       BGPX_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8 # Only "web" can reach port 8080.
       BGPX_POSTGRES_DSN_FILE: /run/secrets/postgres_dsn
       BGPX_CLICKHOUSE_DSN_FILE: /run/secrets/clickhouse_dsn

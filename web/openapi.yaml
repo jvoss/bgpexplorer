@@ -1609,8 +1609,11 @@ components:
       additionalProperties: false
       properties:
         address:
-          description: Where collectors reach this server, with the port
+          description: Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set
           type: string
+        address_guessed:
+          description: BGPX_COLLECTOR_ADDRESS is not set
+          type: boolean
         codes:
           description: Codes that were not used yet
           items:
@@ -1641,12 +1644,12 @@ components:
           description: A new server key would help
           type: boolean
       required:
+        - address
         - image
         - requests
         - codes
         - enabled
         - ranges
-        - address
         - fingerprint
       type: object
     KeyList:
@@ -4357,10 +4360,6 @@ components:
     Set-collector-joiningRequest:
       additionalProperties: false
       properties:
-        address:
-          description: Such as bgp.example.net:7443
-          maxLength: 260
-          type: string
         enabled:
           type: boolean
         ranges:

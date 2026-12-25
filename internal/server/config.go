@@ -4,8 +4,11 @@ package server
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,18 +56,20 @@ type Config struct {
 	UnassignedSources []string // Lists of address space that nobody was given.
 	Detect            detect.Config
 
-	SSO          *sso.Config // Nil without a provider.
-	ProxyAuth    *sso.Proxy
-	SSORoles     sso.Roles
-	NoPasswords  bool
-	LastingKeys  bool // Allows API keys that never expire.
-	PersonalKeys bool
-	NoMCP        bool
-	Image        string // Of the collector, for the command that the interface shows.
-	KeyPauseDays int    // After which personal keys of an identity provider's people pause. Zero never pauses them.
-	Settings     []api.Setting
-	AuditDays    int
-	UnusedDays   int // After which accounts of an identity provider are forgotten.
+	SSO              *sso.Config // Nil without a provider.
+	ProxyAuth        *sso.Proxy
+	SSORoles         sso.Roles
+	NoPasswords      bool
+	LastingKeys      bool // Allows API keys that never expire.
+	PersonalKeys     bool
+	NoMCP            bool
+	CollectorAddress string // Where collectors reach the server.
+	AddressGuessed   bool   // It was worked out from the address of the site.
+	Image            string // Of the collector, for the command that the interface shows.
+	KeyPauseDays     int    // After which personal keys of an identity provider's people pause. Zero never pauses them.
+	Settings         []api.Setting
+	AuditDays        int
+	UnusedDays       int // After which accounts of an identity provider are forgotten.
 
 	SecretKey    string // Encrypts alert destinations.
 	WebhookAllow []netip.Prefix
@@ -115,6 +120,35 @@ func (r *reader) need(key string) string {
 		r.errs = append(r.errs, fmt.Errorf("BGPX_%s is required", key))
 	}
 	return v
+}
+
+// The address becomes part of a command that people paste into a shell.
+var hostPort = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})$`)
+
+// collectorAddress is one address for the whole site. Without the setting, the
+// name of the web interface is the best guess.
+func (r *reader) collectorAddress(c *Config) {
+	c.CollectorAddress = r.str("COLLECTOR_ADDRESS", "")
+	if c.CollectorAddress != "" {
+		if m := hostPort.FindStringSubmatch(c.CollectorAddress); m == nil || !validPort(m[3]) {
+			r.errs = append(r.errs, errors.New("BGPX_COLLECTOR_ADDRESS must be a name or an IP address with a port, such as bgp.example.net:7443"))
+		}
+		return
+	}
+	c.AddressGuessed = true
+	u, err := url.Parse(r.str("PUBLIC_URL", ""))
+	_, port, perr := net.SplitHostPort(c.IngestListen)
+	if err != nil || perr != nil || u.Hostname() == "" {
+		return
+	}
+	if a := net.JoinHostPort(u.Hostname(), port); hostPort.MatchString(a) {
+		c.CollectorAddress = a
+	}
+}
+
+func validPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n > 0 && n < 65536
 }
 
 func (r *reader) flag(key string) bool {
@@ -236,6 +270,7 @@ func LoadConfig(get func(string) string) (*Config, error) {
 	if strings.ContainsFunc(c.Image, func(x rune) bool { return x <= ' ' || strings.ContainsRune("\"'`$;&|<>()\\", x) }) {
 		r.errs = append(r.errs, errors.New("BGPX_COLLECTOR_IMAGE must be the name of a container image"))
 	}
+	r.collectorAddress(c)
 	c.Kafka = alert.KafkaConfig{
 		Brokers: r.list("KAFKA_BROKERS", ""), TLS: r.flag("KAFKA_TLS"),
 		Username: r.str("KAFKA_USERNAME", ""), Password: r.str("KAFKA_PASSWORD", ""), Mechanism: r.str("KAFKA_MECHANISM", ""),

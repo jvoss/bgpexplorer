@@ -5,7 +5,20 @@ import { call, client, type Collector, type CollectorInput, type CollectorKey, t
 import { ago, stamp } from "../lib/format";
 import { collectorsQuery, joiningQuery } from "../lib/queries";
 import { useCan } from "../lib/session";
-import { Choice, Confirm, Copy, Dialog, Empty, errorText, Load, Notice, Status, Table, TextField } from "../ui/base";
+import {
+  Choice,
+  Confirm,
+  Copy,
+  Dialog,
+  Empty,
+  errorText,
+  Field,
+  Load,
+  Notice,
+  Status,
+  Table,
+  TextField,
+} from "../ui/base";
 
 const words = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean);
 const digits = (n: number | undefined): string => (n === undefined || n === 0 ? "" : String(n));
@@ -232,7 +245,7 @@ type Way = "ask" | "code";
 
 function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]; onClose: () => void }) {
   const [name, setName] = useState("");
-  const [address, setAddress] = useState(joining.address === "" ? `${location.hostname}:7443` : joining.address);
+  const address = joining.address === "" ? `${location.hostname}:7443` : joining.address;
   const [way, setWay] = useState<Way>("ask");
   const [replace, setReplace] = useState(false);
   const [d, setDraft] = useState(draft());
@@ -241,9 +254,8 @@ function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]
   const exists = old !== undefined;
   const make = useMutation({
     mutationFn: async () => {
-      const enabled = joining.enabled || way === "ask";
-      if (enabled !== joining.enabled || address !== joining.address) {
-        await call(client.PUT("/api/v1/collector-joining", { body: { enabled, ranges: joining.ranges, address } }));
+      if (way === "ask" && !joining.enabled) {
+        await call(client.PUT("/api/v1/collector-joining", { body: { enabled: true, ranges: joining.ranges } }));
       }
       if (way === "ask") return command(joining, address, name);
       const body = { id: name, hours: 24, replace: exists && replace, ...input(d) };
@@ -327,13 +339,20 @@ function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]
             }}
           />
         )}
-        <TextField
+        <Field
           label="Address of this server"
-          value={address}
-          onChange={setAddress}
-          required
-          hint="As the collector reaches it, with the port for collectors, which is not the one of this page"
-        />
+          hint={
+            joining.address_guessed === true
+              ? "Worked out from the address of this site. If collectors reach it at another one, set BGPX_COLLECTOR_ADDRESS on the server"
+              : "Set by BGPX_COLLECTOR_ADDRESS on the server"
+          }
+        >
+          {(id) => (
+            <output id={id} className="addr">
+              {address}
+            </output>
+          )}
+        </Field>
         {way === "code" && <Settings of={d} onChange={setDraft} />}
         {way === "ask" && !joining.enabled && (
           <Notice tone="info">
@@ -360,11 +379,9 @@ function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]
 function Rules({ of, onKey, onClose }: { of: Joining; onKey: () => void; onClose: () => void }) {
   const [enabled, setEnabled] = useState(of.enabled);
   const [ranges, setRanges] = useState(of.ranges.join(" "));
-  const [address, setAddress] = useState(of.address);
   const queries = useQueryClient();
   const save = useMutation({
-    mutationFn: () =>
-      call(client.PUT("/api/v1/collector-joining", { body: { enabled, ranges: words(ranges), address } })),
+    mutationFn: () => call(client.PUT("/api/v1/collector-joining", { body: { enabled, ranges: words(ranges) } })),
     onSuccess: async () => {
       await queries.invalidateQueries();
       onClose();
@@ -390,12 +407,6 @@ function Rules({ of, onKey, onClose }: { of: Joining; onKey: () => void; onClose
           value={ranges}
           onChange={setRanges}
           hint="Such as 10.0.0.0/8 192.0.2.7. Left empty, from anywhere"
-        />
-        <TextField
-          label="Address of this server"
-          value={address}
-          onChange={setAddress}
-          hint="As collectors reach it, such as bgp.example.net:7443"
         />
         <details>
           <summary>Key of this server</summary>

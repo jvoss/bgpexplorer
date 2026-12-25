@@ -46,11 +46,9 @@ func TestCollectorsJoin(t *testing.T) {
 		assert.Equal(t, 403, e.as(r, "GET", "/collector-joining", nil).Code)
 	}
 
-	for _, bad := range []string{"bgp.example.net", "bgp.example.net:0", "x:7443; rm -rf /", "$(id):7443", "a b:1", "bgp.example.net:99999"} {
-		admin(422, "PUT", "/collector-joining", m{"enabled": true, "address": bad})
-	}
+	admin(422, "PUT", "/collector-joining", m{"enabled": true, "address": "bgp.example.net:7443"}) // A setting of the server.
 	admin(422, "PUT", "/collector-joining", m{"enabled": true, "ranges": []string{"somewhere"}})
-	admin(204, "PUT", "/collector-joining", m{"enabled": true, "address": "[2001:db8::1]:7443", "ranges": []string{"10.1.2.3/8", "192.0.2.1"}})
+	admin(204, "PUT", "/collector-joining", m{"enabled": true, "ranges": []string{"10.1.2.3/8", "192.0.2.1"}})
 	j = state()
 	assert.True(t, j.Enabled)
 	assert.Equal(t, []string{"10.0.0.0/8", "192.0.2.1/32"}, j.Ranges)

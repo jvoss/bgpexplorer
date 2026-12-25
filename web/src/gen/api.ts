@@ -2906,8 +2906,10 @@ export interface components {
             imported: number;
         };
         JoiningOut: {
-            /** @description Where collectors reach this server, with the port */
+            /** @description Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set */
             address: string;
+            /** @description BGPX_COLLECTOR_ADDRESS is not set */
+            address_guessed?: boolean;
             /** @description Codes that were not used yet */
             codes: components["schemas"]["CollectorCode"][];
             /** @description Whether a collector without a code may ask */
@@ -4121,8 +4123,6 @@ export interface components {
             routers?: string[];
         };
         "Set-collector-joiningRequest": {
-            /** @description Such as bgp.example.net:7443 */
-            address?: string;
             enabled: boolean;
             /** @description Empty means from anywhere */
             ranges?: string[];

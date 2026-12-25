@@ -172,3 +172,26 @@ func TestSecureCookiesBehindProxy(t *testing.T) {
 		assert.Equal(t, plain, c.PlainHTTP, url)
 	}
 }
+
+func TestCollectorAddress(t *testing.T) {
+	for _, x := range []struct {
+		set, site, listen, want string
+		guessed                 bool
+	}{
+		{"collectors.example.net:8443", "https://bgp.example.net", "", "collectors.example.net:8443", false},
+		{"[2001:db8::1]:7443", "", "", "[2001:db8::1]:7443", false},
+		{"", "https://bgp.example.net:444/", "", "bgp.example.net:7443", true},
+		{"", "https://bgp.example.net", ":9000", "bgp.example.net:9000", true},
+		{"", "", "", "", true},
+	} {
+		c, err := server.LoadConfig(env(map[string]string{"BGPX_COLLECTOR_ADDRESS": x.set, "BGPX_PUBLIC_URL": x.site, "BGPX_INGEST_LISTEN": x.listen,
+			"BGPX_CLICKHOUSE_DSN": "clickhouse://x", "BGPX_POSTGRES_DSN": "postgres://x", "BGPX_ROLES": "api"}))
+		require.NoError(t, err)
+		assert.Equal(t, x.want, c.CollectorAddress)
+		assert.Equal(t, x.guessed, c.AddressGuessed)
+	}
+	for _, bad := range []string{"bgp.example.net", "bgp.example.net:0", "x:7443; rm -rf /", "$(id):7443", "a b:1", "bgp.example.net:99999"} {
+		_, err := server.LoadConfig(env(map[string]string{"BGPX_COLLECTOR_ADDRESS": bad}))
+		assert.ErrorContains(t, err, "BGPX_COLLECTOR_ADDRESS", bad)
+	}
+}

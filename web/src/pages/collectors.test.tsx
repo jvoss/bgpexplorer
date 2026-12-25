@@ -26,20 +26,31 @@ const collector = (more: Partial<Collector>): Collector => ({
 describe("collectors", () => {
   test("a command that asks to join", async () => {
     on("PUT /collector-joining", {});
+    on("GET /collector-joining", joining({ address: "bgp.example.net:7443", address_guessed: false }));
     const { user } = await open("/collectors");
     await press(user, "Add collector");
+    expect(screen.queryByRole("textbox", { name: "Address of this server" })).toBeNull();
+    expect(screen.getByText("bgp.example.net:7443")).toBeInTheDocument();
+    expect(screen.getByText(/^Set by BGPX_COLLECTOR_ADDRESS/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show command" })).toBeDisabled();
     await fill(user, "Name", "fra-1");
-    await fill(user, "Address of this server", "bgp.example.net:7443");
     await press(user, "Show command");
     const text = (await screen.findByLabelText("Command")).textContent;
     expect(text).toContain("-e BGPX_SERVER=bgp.example.net:7443");
     expect(text).toContain(`-e BGPX_SERVER_KEY=SHA256:${"A".repeat(43)}`);
     expect(text).toContain("-e BGPX_COLLECTOR_NAME=fra-1");
     expect(text).not.toContain("CODE");
-    expect(last("PUT").body).toEqual({ enabled: true, ranges: [], address: "bgp.example.net:7443" });
+    expect(last("PUT").body).toEqual({ enabled: true, ranges: [] });
     await press(user, "Done");
     await closed();
+  });
+
+  test("says that the address is a guess", async () => {
+    on("GET /collector-joining", joining({ address: "", address_guessed: true }));
+    const { user } = await open("/collectors");
+    await press(user, "Add collector");
+    expect(screen.getByText(`${location.hostname}:7443`)).toBeInTheDocument();
+    expect(screen.getByText(/another one, set BGPX_COLLECTOR_ADDRESS/)).toBeInTheDocument();
   });
 
   test("a one-time code, also for a name that is taken", async () => {

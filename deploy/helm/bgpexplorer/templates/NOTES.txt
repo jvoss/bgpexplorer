@@ -31,6 +31,11 @@ Then add collectors in the web interface, under Collectors.
 networkPolicy.collectorCIDRs is empty, so no collector outside of the cluster can
 connect. List where they are, or "0.0.0.0/0".
 {{- end }}
+{{- if and (ne .Values.ingest.service.type "ClusterIP") (not .Values.settings.BGPX_COLLECTOR_ADDRESS) }}
+
+Set settings.BGPX_COLLECTOR_ADDRESS to the address and port of the service
+{{ $name }}-ingest, as collectors reach it. "Add collector" shows it.
+{{- end }}
 {{- if and .Values.ingress.enabled (not .Values.settings.BGPX_TRUSTED_PROXIES) }}
 
 Set settings.BGPX_TRUSTED_PROXIES to the ranges of your ingress controller.

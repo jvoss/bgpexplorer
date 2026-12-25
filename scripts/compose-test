@@ -47,7 +47,8 @@ site=https://localhost:18443/api/v1
 ask() { curl -fsS -k -b cookies -c cookies -H "Origin: https://localhost:18443" -H 'Content-Type: application/json' "$@"; }
 ask -o /dev/null -d '{"username":"ada","password":"a long password"}' "$site/auth/login"
 joining=$site/collector-joining
-ask -X PUT -d '{"enabled":true,"address":"127.0.0.1:17443"}' "$joining"
+ask -X PUT -d '{"enabled":true}' "$joining"
+[ "$(ask "$joining" | jq -r .address)" = localhost:17443 ]
 key=$(ask "$joining" | jq -r .fingerprint)
 docker run -d --name "$box" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v "$box:/var/lib/bgpx" -e BGPX_SERVER=127.0.0.1:17443 -e BGPX_SERVER_KEY="$key" -e BGPX_COLLECTOR_NAME=fra-1 \

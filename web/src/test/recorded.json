@@ -1780,6 +1780,7 @@
   },
   "GET /collector-joining": {
     "address": "",
+    "address_guessed": true,
     "codes": [],
     "enabled": false,
     "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

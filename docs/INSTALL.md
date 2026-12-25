@@ -108,9 +108,9 @@ Routers connect to a collector, and the collector connects to the server. So the
 server needs no way into the collector's network. The collector has to reach one
 port, 7443, and routes, settings and peers all go over that connection.
 
-1. In the web interface, under **Collectors**, choose **Add collector**. Check the
-   address: it is the one that the collector uses to reach the server, with the port
-   for collectors, not that of the web page.
+1. In the web interface, under **Collectors**, choose **Add collector**. It shows
+   the address of the server that the collector will use. If that is wrong, set
+   `BGPX_COLLECTOR_ADDRESS` on the server.
 2. Run the command that it shows, on any machine with Docker near your routers.
 3. The collector appears as **Waiting for approval**, with a key. Compare that key
    with the one in its log, `docker logs bgpx-collector`. If they are the same, choose

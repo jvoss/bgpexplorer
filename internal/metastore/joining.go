@@ -28,7 +28,6 @@ type CollectorSettings struct {
 type Joining struct {
 	Enabled bool     `db:"enabled" json:"enabled" doc:"Whether a collector without a code may ask"`
 	Ranges  []string `db:"ranges" json:"ranges" doc:"Where they may ask from. Empty means anywhere"`
-	Address string   `db:"address" json:"address" doc:"Where collectors reach this server, with the port"`
 	Key     []byte   `db:"key" json:"-"`
 	// Fingerprint is that of the server's own key.
 	Fingerprint string `db:"fingerprint" json:"fingerprint"`
@@ -78,7 +77,7 @@ var (
 
 // Joining returns how collectors may ask to join.
 func (s *Store) Joining(ctx context.Context) (Joining, error) {
-	return one[Joining](ctx, s, "SELECT enabled, ranges, address, key, fingerprint FROM collector_joining")
+	return one[Joining](ctx, s, "SELECT enabled, ranges, key, fingerprint FROM collector_joining")
 }
 
 // SetJoining changes it, but not the server's key.
@@ -89,7 +88,7 @@ func (s *Store) SetJoining(ctx context.Context, j *Joining) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
 			return wrap("lock joining", err)
 		}
-		if _, err := tx.Exec(ctx, "UPDATE collector_joining SET enabled = $1, ranges = $2, address = $3", j.Enabled, j.Ranges, j.Address); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE collector_joining SET enabled = $1, ranges = $2", j.Enabled, j.Ranges); err != nil {
 			return wrap("store rules", err)
 		}
 		rows, err := tx.Query(ctx, "SELECT fingerprint, remote_addr FROM collector_keys WHERE state = 'waiting'")

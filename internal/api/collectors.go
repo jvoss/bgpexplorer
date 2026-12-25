@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +24,6 @@ import (
 const defaultImage = "ghcr.io/jvoss/bgpx-collector"
 
 const noSecretKey = "Set BGPX_SECRET_KEY on the server first. It protects the key that the server proves itself with." //nolint:gosec // no secret, only its name
-
-// The address becomes part of a command that people paste into a shell.
-var hostPort = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})$`)
 
 func (s *Server) registerCollectors(api huma.API) {
 	const tag = "Collectors"
@@ -164,15 +159,17 @@ func (s *Server) joinFailure(ctx context.Context, err error) error {
 
 type joiningOut struct {
 	metastore.Joining
-	Problem    string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
-	Unreadable bool                      `json:"unreadable,omitempty" doc:"A new server key would help"`
-	Image      string                    `json:"image" doc:"The container image of the collector that fits this server"`
-	Requests   []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
-	Codes      []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
+	Problem        string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
+	Unreadable     bool                      `json:"unreadable,omitempty" doc:"A new server key would help"`
+	Address        string                    `json:"address" doc:"Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set"`
+	AddressGuessed bool                      `json:"address_guessed,omitempty" doc:"BGPX_COLLECTOR_ADDRESS is not set"`
+	Image          string                    `json:"image" doc:"The container image of the collector that fits this server"`
+	Requests       []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
+	Codes          []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
 }
 
 func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error) {
-	o := joiningOut{Image: s.cfg.CollectorImage}
+	o := joiningOut{Image: s.cfg.CollectorImage, Address: s.cfg.CollectorAddress, AddressGuessed: s.cfg.CollectorAddressGuessed}
 	if o.Image == "" {
 		o.Image = defaultImage + ":" + version.Version
 		if version.Version == "dev" {
@@ -207,18 +204,9 @@ func (s *Server) setJoining(ctx context.Context, in *struct {
 	Body struct {
 		Enabled bool     `json:"enabled"`
 		Ranges  []string `json:"ranges,omitempty" maxItems:"200" doc:"Empty means from anywhere"`
-		Address string   `json:"address,omitempty" maxLength:"260" doc:"Such as bgp.example.net:7443"`
 	}
 }) (*empty, error) {
-	j := &metastore.Joining{Enabled: in.Body.Enabled, Ranges: []string{}, Address: strings.TrimSpace(in.Body.Address)}
-	if m := hostPort.FindStringSubmatch(j.Address); j.Address != "" {
-		if m == nil {
-			return nil, huma.Error422UnprocessableEntity("The address must be a name or an IP address with a port, such as bgp.example.net:7443.")
-		}
-		if n, err := strconv.Atoi(m[3]); err != nil || n < 1 || n > 65535 {
-			return nil, huma.Error422UnprocessableEntity("The port must be a number from 1 to 65535.")
-		}
-	}
+	j := &metastore.Joining{Enabled: in.Body.Enabled, Ranges: []string{}}
 	for _, r := range trimmed(in.Body.Ranges) {
 		p, err := netip.ParsePrefix(r)
 		if a, aerr := netip.ParseAddr(r); aerr == nil {
@@ -232,7 +220,7 @@ func (s *Server) setJoining(ctx context.Context, in *struct {
 	if err := s.meta.SetJoining(ctx, j); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	s.audit(ctx, "collector.joining", "", map[string]any{"enabled": j.Enabled, "ranges": j.Ranges, "address": j.Address})
+	s.audit(ctx, "collector.joining", "", map[string]any{"enabled": j.Enabled, "ranges": j.Ranges})
 	return &empty{}, nil
 }
 

@@ -124,7 +124,6 @@ CREATE TABLE collector_joining (
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
     enabled boolean NOT NULL DEFAULT false,
     ranges  text[] NOT NULL DEFAULT '{}', -- Empty means from anywhere.
-    address text NOT NULL DEFAULT '',     -- Where collectors reach the server.
     key     bytea,                        -- Encrypted.
     fingerprint text NOT NULL DEFAULT ''
 );
