@@ -1,0 +1,17 @@
+id: fra-1
+location: Frankfurt
+server:
+  address: ingest.bgpx.svc:7443 # A name in the server's certificate.
+  ca: /etc/bgpx-tls/ca.crt
+  cert: /etc/bgpx-tls/tls.crt
+  key: /etc/bgpx-tls/tls.key
+spool:
+  dir: /var/lib/bgpx
+  max_bytes: 9000000000 # A little less than the volume.
+metrics:
+  listen: 0.0.0.0:9101
+bgp:
+  asn: 64500
+  router_id: 192.0.2.10
+bmp:
+  listen: 0.0.0.0:11019

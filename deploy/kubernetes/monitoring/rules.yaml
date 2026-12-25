@@ -1,0 +1,43 @@
+# Whether bgpexplorer itself works. What happens in the network is reported by its
+# own alerts.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: { name: bgpx }
+spec:
+  groups:
+    - name: bgpexplorer
+      rules:
+        - alert: BgpxDatabaseDown
+          expr: min by (name) (bgpx_dependency_up) == 0
+          for: 3m
+          labels: { severity: critical }
+          annotations: { summary: "{{ $labels.name }} does not answer bgpexplorer" }
+        - alert: BgpxNoLeader
+          expr: (sum(bgpx_leader) or vector(0)) < 1
+          for: 5m
+          labels: { severity: critical }
+          annotations: { summary: "Nothing runs detection, monitors and alerts" }
+        - alert: BgpxCollectorAway
+          expr: max by (collector) (bgpx_collector_connected) == 0
+          for: 5m
+          labels: { severity: critical }
+          annotations: { summary: "Collector {{ $labels.collector }} is not connected" }
+        - alert: BgpxCollectorSpooling
+          expr: bgpx_collector_spool_bytes > 1e9
+          for: 10m
+          labels: { severity: warning }
+          annotations: { summary: "{{ $labels.pod }} cannot deliver its changes and keeps them on disk" }
+        - alert: BgpxRoutesLost
+          expr: increase(bgpx_collector_routes_lost_total[15m]) > 0
+          labels: { severity: critical }
+          annotations: { summary: "{{ $labels.pod }} ran out of spool space and dropped changes" }
+        - alert: BgpxIngestBehind
+          expr: max(bgpx_ingest_lag_seconds) > 120
+          for: 10m
+          labels: { severity: warning }
+          annotations: { summary: "Routes arrive more than two minutes late" }
+        - alert: BgpxAlertsNotDelivered
+          expr: increase(bgpx_alert_deliveries_total{result="failed"}[15m]) > 0
+          for: 15m
+          labels: { severity: warning }
+          annotations: { summary: "Alerts do not reach a destination. See Alerts, Destinations" }

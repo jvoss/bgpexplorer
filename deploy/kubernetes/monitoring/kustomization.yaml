@@ -1,0 +1,5 @@
+# Needs the Prometheus operator: kubectl apply -k deploy/kubernetes/monitoring
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bgpx
+resources: [scrape.yaml, rules.yaml]
