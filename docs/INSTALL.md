@@ -1,7 +1,9 @@
 # Installing
 
 You need PostgreSQL 17, ClickHouse 25.8, one server and at least one collector.
-The images are built from the `Dockerfile`, targets `server` and `collector`.
+Each release has images for amd64 and arm64, `ghcr.io/jvoss/bgpx-server` and
+`ghcr.io/jvoss/bgpx-collector`. The `Dockerfile` builds the same, targets `server`
+and `collector`.
 They run as an unprivileged user without a shell.
 
 ## 1. Certificates for collectors
@@ -103,11 +105,9 @@ The Helm chart is in [deploy/helm/bgpexplorer](../deploy/helm/bgpexplorer).
 - Network policies, disruption budgets, an ingress, autoscaling, and scraping and
   rules for the Prometheus operator.
 
-Bring your own PostgreSQL and ClickHouse, and build and push the two images. A
-small `values.yaml`:
+Bring your own PostgreSQL and ClickHouse. A small `values.yaml`:
 
 ```yaml
-image: { registry: registry.example.net, tag: "0.1.0" }
 publicURL: https://bgp.example.net
 secrets: { existingSecret: bgpx-secrets } # BGPX_POSTGRES_DSN, BGPX_CLICKHOUSE_DSN, BGPX_SECRET_KEY
 ingress: { enabled: true, className: nginx, host: bgp.example.net }
@@ -128,7 +128,7 @@ kubectl -n bgpx create secret generic bgpexplorer-ingest-tls \
   --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/server.crt --from-file=tls.key=pki/server.key
 kubectl -n bgpx create secret generic bgpexplorer-collector-fra-1-tls \
   --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/fra-1.crt --from-file=tls.key=pki/fra-1.key
-helm install bgpexplorer deploy/helm/bgpexplorer -n bgpx -f values.yaml
+helm install bgpexplorer oci://ghcr.io/jvoss/charts/bgpexplorer --version 0.1.0 -n bgpx -f values.yaml
 ```
 
 Or let cert-manager make them: set `certManager.enabled` and name an issuer that
@@ -144,6 +144,40 @@ dedicated nodes. TTL security and MD5 passwords usually need `hostNetwork`.
 
 ## Upgrades
 
+The chart and the images of a release have the same version, and the chart uses
+its own version of the images. So leave `image.tag` empty, and there is one number
+to change. Renovate can do that:
+
+- **Argo CD** with `repoURL: ghcr.io/jvoss/charts`, `chart: bgpexplorer` and
+  `targetRevision: 0.1.0`, or **Flux** with an `OCIRepository` or a
+  `HelmRepository` of the type `oci`. Renovate does not look at these files until
+  you say where they are:
+
+  ```json
+  {
+    "argocd": { "managerFilePatterns": ["/^apps/.+\\.ya?ml$/"] },
+    "flux": { "managerFilePatterns": ["/^clusters/.+\\.ya?ml$/"] }
+  }
+  ```
+- **A chart of yours** that lists it under `dependencies` with
+  `repository: oci://ghcr.io/jvoss/charts`. Renovate finds it by itself.
+- **Collectors on hosts of their own**, with the compose file in
+  [deploy/collector](../deploy/collector). Renovate finds that too. Merge the
+  server first.
+
 Upgrade the server first, then the collectors. Collectors keep what they receive
 on disk meanwhile. `bgpx-server migrate` updates the tables without starting,
 for example as a job before a rollout.
+
+## Releasing
+
+For maintainers. Publish a release on GitHub with a tag such as `v1.2.3`, on a
+commit of `main` that passed CI and Security. The workflow builds the images and
+the chart, and puts them into the registry of GitHub. A tag such as `v1.2.3-rc.1`
+does not move `latest`. The notes of the release are what Renovate shows people.
+In a public repository, `gh attestation verify` proves that an image or chart
+came from this workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/jvoss/bgpx-server:1.2.3 --repo jvoss/bgpexplorer
+```

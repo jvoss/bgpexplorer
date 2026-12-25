@@ -1,0 +1,103 @@
+name: Release
+# Publish a release on GitHub with a tag such as v1.2.3. This puts the images and
+# the Helm chart, all with the version 1.2.3, into the registry of GitHub.
+on:
+  release: { types: [published] }
+permissions: {}
+concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false }
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read }
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      stable: ${{ steps.version.outputs.stable }}
+    steps:
+      - id: version
+        name: The tag is a version
+        env: { TAG: "${{ github.event.release.tag_name }}" }
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Name the tag like v1.2.3 or v1.2.3-rc.1, not $TAG"; exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          [[ $TAG == *-* ]] && stable=false || stable=true
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+      - name: CI and Security passed for this commit
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for w in ci.yaml security.yaml; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$w/runs?head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+            [ "$n" -gt 0 ] || { echo "::error::$w has not passed for $GITHUB_SHA. Wait for it, then run this again"; exit 1; }
+          done
+
+  images:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    strategy: { matrix: { target: [server, collector] } }
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/bgpx-${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      # The labels tell Renovate where the release notes are.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ needs.check.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.check.outputs.stable }}
+          labels: |
+            org.opencontainers.image.title=bgpx-${{ matrix.target }}
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.check.outputs.version }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Sign where it came from
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-name: "${{ env.IMAGE }}", subject-digest: "${{ steps.build.outputs.digest }}", push-to-registry: true }
+
+  # After the images, so that nobody is offered a chart without them.
+  chart:
+    needs: [check, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      CHARTS: ghcr.io/${{ github.repository_owner }}/charts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Also signs in Helm, which reads the same file.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - id: push
+        run: |
+          helm package deploy/helm/bgpexplorer --version "$VERSION" --app-version "$VERSION"
+          helm push "bgpexplorer-$VERSION.tgz" "oci://$CHARTS" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: *//p' push.log)
+          [ -n "$digest" ]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign where it came from
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-name: "${{ env.CHARTS }}/bgpexplorer", subject-digest: "${{ steps.push.outputs.digest }}", push-to-registry: true }

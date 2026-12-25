@@ -20,7 +20,7 @@ databases also hold BGP passwords, tokens and people's names.
 | Leaking plans to outside sources | Nothing is asked unless a source is on, private addresses never unless allowed, and ranges can restrict it further |
 | Script injection | A strict content security policy without inline scripts, no outside resources |
 | Secrets in the database | BGP passwords, tokens and webhook secrets are encrypted with `BGPX_SECRET_KEY`. They are never returned |
-| Supply chain | Few dependencies, locked versions, distroless images, actions pinned by hash |
+| Supply chain | Few dependencies, locked versions, distroless images with a list of contents, signed origin of releases, actions pinned by hash |
 
 ## What you have to do
 

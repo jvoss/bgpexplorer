@@ -9,7 +9,7 @@
 name: bgpx-collector
 services:
   collector:
-    image: ${BGPX_IMAGE:-bgpx-collector:latest}
+    image: ghcr.io/jvoss/bgpx-collector:0.1.0 # Not newer than the server.
     network_mode: host
     restart: unless-stopped
     read_only: true
