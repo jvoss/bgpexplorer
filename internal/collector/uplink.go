@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/status"
 
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/join"
 )
 
 const (
@@ -35,6 +38,31 @@ type Uplink struct {
 	metrics *Metrics
 	log     *slog.Logger
 	manage  func(*pb.Config) *pb.ConfigStatus
+	admit   func(context.Context) error
+
+	mu   sync.Mutex
+	send func(*pb.StreamRequest) error // Nil while not connected.
+}
+
+// OnConnect sets what has to succeed before each connection. If it returns
+// join.ErrDenied, Run ends with it.
+func (u *Uplink) OnConnect(f func(context.Context) error) { u.admit = f }
+
+// Report tells the server about a change, if it is there. When it comes back,
+// it asks anyway.
+func (u *Uplink) Report(s *pb.ConfigStatus) {
+	u.mu.Lock()
+	send := u.send
+	u.mu.Unlock()
+	if send != nil {
+		_ = send(&pb.StreamRequest{Body: &pb.StreamRequest_ConfigStatus{ConfigStatus: s}})
+	}
+}
+
+func (u *Uplink) use(send func(*pb.StreamRequest) error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.send = send
 }
 
 // OnConfig sets what applies a configuration from the server.
@@ -59,8 +87,18 @@ func (u *Uplink) Run(ctx context.Context) error {
 	client := pb.NewCollectorServiceClient(conn)
 	backoff := minBackoff
 	for {
-		progress, err := u.stream(ctx, client)
+		var progress bool
+		err := u.admitted(ctx)
+		if err == nil {
+			progress, err = u.stream(ctx, client)
+		}
 		u.metrics.connected.Set(0)
+		if s := status.Convert(err); s.Code() == codes.PermissionDenied && s.Message() == join.Denied {
+			err = join.ErrDenied
+		}
+		if errors.Is(err, join.ErrDenied) && ctx.Err() == nil {
+			return err
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -76,6 +114,13 @@ func (u *Uplink) Run(ctx context.Context) error {
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+func (u *Uplink) admitted(ctx context.Context) error {
+	if u.admit == nil {
+		return nil
+	}
+	return u.admit(ctx)
 }
 
 // stream runs one connection. progress reports whether any batch was stored.
@@ -96,6 +141,8 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 		defer sending.Unlock()
 		return st.Send(r)
 	}
+	u.use(send)
+	defer u.use(nil)
 	slots := make(chan struct{}, maxInFlight)
 	recvErr := make(chan error, 1)
 	acked := false
@@ -109,8 +156,10 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 			}
 			if cfg := resp.GetConfig(); cfg != nil {
 				if u.manage != nil {
-					// If this fails, so does the next receive.
-					_ = send(&pb.StreamRequest{Body: &pb.StreamRequest_ConfigStatus{ConfigStatus: u.manage(cfg)}})
+					if s := u.manage(cfg); s != nil {
+						// If this fails, so does the next receive.
+						_ = send(&pb.StreamRequest{Body: &pb.StreamRequest_ConfigStatus{ConfigStatus: s}})
+					}
 				}
 				continue
 			}

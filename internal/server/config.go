@@ -60,7 +60,8 @@ type Config struct {
 	LastingKeys  bool // Allows API keys that never expire.
 	PersonalKeys bool
 	NoMCP        bool
-	KeyPauseDays int // After which personal keys of an identity provider's people pause. Zero never pauses them.
+	Image        string // Of the collector, for the command that the interface shows.
+	KeyPauseDays int    // After which personal keys of an identity provider's people pause. Zero never pauses them.
 	Settings     []api.Setting
 	AuditDays    int
 	UnusedDays   int // After which accounts of an identity provider are forgotten.
@@ -231,6 +232,10 @@ func LoadConfig(get func(string) string) (*Config, error) {
 	c.TrustedProxies = r.prefixes("TRUSTED_PROXIES")
 	c.WebhookAllow = r.prefixes("WEBHOOK_ALLOW")
 	c.SecretKey = r.str("SECRET_KEY", "")
+	c.Image = r.str("COLLECTOR_IMAGE", "")
+	if strings.ContainsFunc(c.Image, func(x rune) bool { return x <= ' ' || strings.ContainsRune("\"'`$;&|<>()\\", x) }) {
+		r.errs = append(r.errs, errors.New("BGPX_COLLECTOR_IMAGE must be the name of a container image"))
+	}
 	c.Kafka = alert.KafkaConfig{
 		Brokers: r.list("KAFKA_BROKERS", ""), TLS: r.flag("KAFKA_TLS"),
 		Username: r.str("KAFKA_USERNAME", ""), Password: r.str("KAFKA_PASSWORD", ""), Mechanism: r.str("KAFKA_MECHANISM", ""),
@@ -239,8 +244,13 @@ func LoadConfig(get func(string) string) (*Config, error) {
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		r.errs = append(r.errs, errors.New("BGPX_TLS_CERT and BGPX_TLS_KEY belong together"))
 	}
-	if c.has(RoleIngest) && !c.IngestInsecure && (c.IngestCA == "" || c.IngestCert == "" || c.IngestKey == "") {
-		r.errs = append(r.errs, errors.New("BGPX_INGEST_CA, BGPX_INGEST_CERT and BGPX_INGEST_KEY are required for the ingest role"))
+	if certs := []bool{c.IngestCA != "", c.IngestCert != "", c.IngestKey != ""}; c.has(RoleIngest) && !c.IngestInsecure && slices.Contains(certs, false) {
+		switch {
+		case slices.Contains(certs, true):
+			r.errs = append(r.errs, errors.New("BGPX_INGEST_CA, BGPX_INGEST_CERT and BGPX_INGEST_KEY belong together"))
+		case c.SecretKey == "":
+			r.errs = append(r.errs, errors.New("the ingest role needs BGPX_SECRET_KEY, so that collectors can join, or certificates for them in BGPX_INGEST_CA, BGPX_INGEST_CERT and BGPX_INGEST_KEY"))
+		}
 	}
 	c.Detect.FlapChanges = uint64(r.number("FLAP_CHANGES", 10, 3, 1000000))              //nolint:gosec // range checked
 	c.Detect.StormPerMinute = float64(r.number("STORM_PER_MINUTE", 1000, 1, 1000000000)) // Below this, activity is never a storm.

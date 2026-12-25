@@ -1778,6 +1778,15 @@
     "password": true,
     "public": true
   },
+  "GET /collector-joining": {
+    "address": "",
+    "codes": [],
+    "enabled": false,
+    "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "image": "ghcr.io/jvoss/bgpx-collector:0.1.0",
+    "ranges": [],
+    "requests": []
+  },
   "GET /collectors": {
     "items": [
       {
@@ -1785,9 +1794,11 @@
         "connected": true,
         "connected_at": "2026-12-25T19:27:34.4102Z",
         "id": "edge-1",
+        "joined": false,
         "last_seen": "2026-12-25T19:27:34.4102Z",
         "location": "Amsterdam",
         "remote_address": "172.18.0.6:56808",
+        "revoked": false,
         "version": "dev"
       },
       {
@@ -1795,9 +1806,11 @@
         "connected": true,
         "connected_at": "2026-12-25T19:27:34.821733Z",
         "id": "edge-2",
+        "joined": false,
         "last_seen": "2026-12-25T19:27:34.821733Z",
         "location": "Frankfurt",
         "remote_address": "172.18.0.6:56810",
+        "revoked": false,
         "version": "dev"
       }
     ]

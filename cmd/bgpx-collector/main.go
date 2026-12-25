@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -27,8 +29,18 @@ func main() {
 	}
 }
 
+// load reads the file, or the environment if there is none.
+func load(path string) (*collector.Config, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		if cfg, err := collector.FromEnv(os.Getenv); cfg != nil || err != nil {
+			return cfg, err
+		}
+	}
+	return collector.LoadConfig(path)
+}
+
 func run(path string, check bool, log *slog.Logger) error {
-	cfg, err := collector.LoadConfig(path)
+	cfg, err := load(path)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
@@ -38,18 +50,18 @@ func run(path string, check bool, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	log.Info("starting collector", "id", cfg.ID, "version", version.Version)
-	c, err := collector.New(ctx, cfg, log)
+	s, err := collector.NewService(cfg, log)
 	if err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
+	log.Info("starting collector", "id", cfg.ID, "version", version.Version, "key", s.Fingerprint())
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	go func() {
 		for range hup {
-			next, err := collector.LoadConfig(path)
+			next, err := load(path)
 			if err == nil {
-				err = c.Reload(ctx, next)
+				err = s.Reload(ctx, next)
 			}
 			if err != nil {
 				log.Error("reload failed, keeping the running configuration", "error", err)
@@ -58,7 +70,7 @@ func run(path string, check bool, log *slog.Logger) error {
 			log.Info("configuration reloaded")
 		}
 	}()
-	if err := c.Run(ctx); err != nil {
+	if err := s.Run(ctx); err != nil {
 		return fmt.Errorf("run: %w", err)
 	}
 	return nil

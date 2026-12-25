@@ -1,0 +1,278 @@
+package collector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+
+	"github.com/jvoss/bgpexplorer/internal/join"
+	"github.com/jvoss/bgpexplorer/internal/pki"
+	"github.com/jvoss/bgpexplorer/internal/version"
+)
+
+const (
+	identityFile = "identity.key"
+	askEvery     = 5 * time.Second
+	askSlowly    = time.Minute // After an administrator said no.
+	settle       = time.Second
+)
+
+// Service runs a collector for as long as the process lives: it joins the
+// server if it has to, starts again when its settings change, and stops
+// listening to routers while the server does not accept it.
+type Service struct {
+	log *slog.Logger
+	id  *pki.Identity // Nil with certificates.
+
+	mu   sync.Mutex
+	file *Config
+	now  *Collector
+}
+
+// NewService returns a service for a validated configuration. It makes the
+// collector's key on the first run.
+func NewService(cfg *Config, log *slog.Logger) (*Service, error) {
+	s := &Service{file: cfg, log: log}
+	if !cfg.pinned() {
+		return s, nil
+	}
+	var err error
+	s.id, err = loadIdentity(cfg.Spool.Dir)
+	return s, err
+}
+
+func loadIdentity(dir string) (*pki.Identity, error) {
+	path := filepath.Join(dir, identityFile)
+	b, err := os.ReadFile(path) //nolint:gosec // inside the data directory
+	if err == nil {
+		id, err := pki.ParseIdentity(b)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", path, err)
+		}
+		return id, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the collector's key: %w", err)
+	}
+	id, err := pki.NewIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create data directory: %w", err)
+	}
+	if err := writeSync(path+".tmp", id.PEM()); err != nil {
+		return nil, fmt.Errorf("keep the key of the collector, for which %s must be writable: %w", dir, err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return nil, fmt.Errorf("keep the key of the collector, for which %s must be writable: %w", dir, err)
+	}
+	return id, nil
+}
+
+// Fingerprint is that of the collector's key, or empty.
+func (s *Service) Fingerprint() string {
+	if s.id == nil {
+		return ""
+	}
+	return s.id.Fingerprint
+}
+
+// Reload applies a changed file.
+func (s *Service) Reload(ctx context.Context, file *Config) error {
+	s.mu.Lock()
+	now := s.now
+	s.mu.Unlock()
+	if now != nil {
+		if err := now.Reload(ctx, file); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.file = file
+	return nil
+}
+
+// Run works until the context ends.
+func (s *Service) Run(ctx context.Context) error {
+	denied := false
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		cfg := *s.file
+		s.mu.Unlock()
+		if s.id != nil {
+			// One that was accepted before works on while the server is away.
+			m, err := stored(cfg.Spool.Dir)
+			if cfg.ID = m.GetSettings().GetCollectorId(); denied || err != nil || cfg.ID == "" {
+				if cfg.ID, err = s.join(ctx, &cfg); err != nil {
+					return nil //nolint:nilerr // the context ended
+				}
+			}
+		} else if denied {
+			if err := s.probe(ctx, &cfg); err != nil {
+				return err
+			}
+		}
+		denied = false
+		c, err := start(ctx, &cfg, s.id, s.log)
+		if err != nil {
+			return fmt.Errorf("start: %w", err)
+		}
+		if s.id != nil {
+			c.uplink.OnConnect(s.check)
+		}
+		s.mu.Lock()
+		s.now = c
+		s.mu.Unlock()
+		err = c.Run(ctx)
+		s.mu.Lock()
+		s.now = nil
+		s.mu.Unlock()
+		switch {
+		case errors.Is(err, errAgain):
+			pause(ctx, settle) // Settings that change all the time must not keep it busy.
+		case errors.Is(err, join.ErrDenied):
+			s.log.Warn("the server does not accept this collector any more, so it stops listening to routers", "key", s.Fingerprint())
+			denied = true
+			if err := forget(cfg.Spool.Dir); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		}
+	}
+	return nil
+}
+
+// forget removes what a collector that is no longer accepted has: routes that
+// nobody wants, and passwords that are no longer its business.
+func forget(dir string) error {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read spool: %w", err)
+	}
+	for _, f := range files {
+		if n := f.Name(); n == managedFile || strings.HasSuffix(n, spoolExt) {
+			if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("empty the spool: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d + rand.N(d/4+1)): //nolint:gosec // jitter, not a secret
+		return true
+	}
+}
+
+func (s *Service) ask(ctx context.Context, cfg *Config) (*join.Answer, error) {
+	return join.Ask(ctx, cfg.Server.Address, s.id, cfg.Server.Fingerprint,
+		&join.Request{Name: cfg.ID, Location: cfg.Location, Version: version.Version, Code: cfg.Server.JoinCode})
+}
+
+func (s *Service) config() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.file
+}
+
+// check asks before each connection whether the collector is still accepted.
+// Only a clear answer ends its sessions.
+func (s *Service) check(ctx context.Context) error {
+	cfg := s.config()
+	a, err := s.ask(ctx, &cfg)
+	switch {
+	case err != nil:
+		return err
+	case a.State == join.Accepted:
+		return nil
+	case a.State == join.Busy:
+		return errors.New("the server is busy")
+	}
+	return join.ErrDenied
+}
+
+// probe waits until the server takes a collector with a certificate again,
+// without starting sessions with routers that would soon end.
+func (s *Service) probe(ctx context.Context, cfg *Config) error {
+	creds, err := secure(cfg, nil, s.log)
+	if err != nil {
+		return err
+	}
+	conn, err := grpc.NewClient(cfg.Server.Address, grpc.WithTransportCredentials(creds))
+	if err != nil {
+		return fmt.Errorf("create server client: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	try := func() error {
+		ctx, cancel := context.WithTimeout(ctx, join.Timeout)
+		defer cancel()
+		st, err := pb.NewCollectorServiceClient(conn).Stream(ctx)
+		if err != nil {
+			return fmt.Errorf("open stream: %w", err)
+		}
+		if err := st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Hello{Hello: &pb.Hello{CollectorId: cfg.ID,
+			BootId: uint64(time.Now().UnixNano()), Version: version.Version, Location: cfg.Location}}}); err != nil {
+			return fmt.Errorf("send hello: %w", err)
+		}
+		_, err = st.Recv()
+		return err //nolint:wrapcheck // only whether there is one matters
+	}
+	for pause(ctx, askEvery) {
+		if try() == nil {
+			s.log.Info("the server accepts this collector again")
+			return nil
+		}
+	}
+	return nil
+}
+
+// join waits until the server accepts the collector, and returns its name.
+func (s *Service) join(ctx context.Context, _ *Config) (string, error) {
+	var told join.State
+	var at time.Time
+	for {
+		cfg := s.config()
+		a, err := s.ask(ctx, &cfg)
+		wait := askEvery
+		switch {
+		case ctx.Err() != nil:
+			return "", ctx.Err() //nolint:wrapcheck // nothing to add
+		case err != nil:
+			s.log.Error("cannot ask the server to join", "server", cfg.Server.Address, "error", err)
+			wait = 2 * askEvery
+		case a.State == join.Accepted:
+			s.log.Info("the server accepted this collector", "id", a.ID, "key", s.id.Fingerprint)
+			return a.ID, nil
+		default:
+			if a.State != join.Waiting && a.State != join.Busy {
+				wait = askSlowly
+			}
+			if a.State != told || time.Since(at) > askSlowly {
+				told, at = a.State, time.Now()
+				s.log.Warn("this collector is not accepted yet", "state", a.State, "message", a.Message, "key", s.id.Fingerprint)
+			}
+		}
+		if !pause(ctx, wait) {
+			return "", ctx.Err() //nolint:wrapcheck // nothing to add
+		}
+	}
+}

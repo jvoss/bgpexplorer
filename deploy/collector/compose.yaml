@@ -1,14 +1,21 @@
-# One collector on a host of its own. Put collector.yaml and its certificates into
-# ./config. "./setup.sh collector ID" in ../compose makes them, or "bgpx-server pki
-# issue". The container must be able to read them:
-#   sudo chown -R 65532 config
+# One collector, for people who prefer a compose file over the command that the web
+# interface shows under Peering, "Add collector". Take the values from there, write
+# them into .env, and start it:
+#
+#   BGPX_SERVER=bgp.example.net:7443
+#   BGPX_SERVER_KEY=SHA256:...
+#   BGPX_COLLECTOR_NAME=fra-1
+#
 #   docker compose up -d
+#   docker compose logs          # shows the key to compare, before you accept it
+#
+# With a certificate or peers in a file instead, see collector.example.yaml.
 #
 # It uses the network of the host, so that it sees the real addresses of the
 # routers, and so that TTL security and MD5 passwords work. It does not run as
 # root, so the host has to allow it to use port 179:
-#   echo net.ipv4.ip_unprivileged_port_start=179 > /etc/sysctl.d/50-bgpx.conf
-#   sysctl --system
+#   echo net.ipv4.ip_unprivileged_port_start=179 | sudo tee /etc/sysctl.d/50-bgpx.conf
+#   sudo sysctl --system
 name: bgpx-collector
 services:
   collector:
@@ -18,9 +25,13 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    command: ["-config", /etc/bgpx/collector.yaml]
+    environment:
+      BGPX_SERVER: "${BGPX_SERVER:?}"
+      BGPX_SERVER_KEY: "${BGPX_SERVER_KEY:?}"
+      BGPX_COLLECTOR_NAME: "${BGPX_COLLECTOR_NAME:-}"
+      BGPX_JOIN_CODE: "${BGPX_JOIN_CODE:-}"
     volumes:
-      - ./config:/etc/bgpx:ro
+      # Holds its private key, and what it could not send yet.
       - spool:/var/lib/bgpx
     stop_grace_period: 30s
     ulimits: { nofile: 65536 }

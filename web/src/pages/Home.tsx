@@ -10,6 +10,7 @@ import { useAccess } from "../lib/session";
 import { Lines } from "../ui/Chart";
 import { SearchBox } from "../ui/SearchBox";
 import { tone } from "./Anomalies";
+import { WaitingCollectors } from "./Collectors";
 
 const EXAMPLES = [
   ["1.1.1.1", "an address"],
@@ -74,6 +75,7 @@ function Overview() {
   });
   return (
     <>
+      <WaitingCollectors />
       <section className="ask">
         <h1>Where does it go?</h1>
         <p>Enter a destination to see how every router reaches it and where the traffic leaves.</p>

@@ -2,11 +2,12 @@ package collector
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 	"github.com/jvoss/bgpexplorer/internal/bmp"
+	"github.com/jvoss/bgpexplorer/internal/join"
+	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
 
@@ -24,8 +27,6 @@ const (
 	// would take the collector's memory from everyone else.
 	defaultMaxPrefixes = 5_000_000
 )
-
-var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 
 // Config is the collector's YAML configuration.
 type Config struct {
@@ -42,6 +43,11 @@ type Config struct {
 		Key      string `yaml:"key"`
 		Name     string `yaml:"name"`
 		Insecure bool   `yaml:"insecure"`
+		// Fingerprint is that of the server's key. With it, the collector uses a
+		// key of its own and no certificates, and an administrator accepts it.
+		Fingerprint string `yaml:"fingerprint"`
+		// JoinCode lets it in without asking, once.
+		JoinCode string `yaml:"join_code"`
 	} `yaml:"server"`
 
 	Spool struct {
@@ -119,13 +125,21 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) validate() error {
-	if !idPattern.MatchString(c.ID) {
+	if c.Server.Fingerprint != "" {
+		if !pki.IsFingerprint(c.Server.Fingerprint) {
+			return errors.New("the server's key must look like SHA256:… as shown under Peering, Add collector")
+		}
+		if c.Server.CA != "" || c.Server.Cert != "" || c.Server.Key != "" || c.Server.Insecure {
+			return errors.New("server.fingerprint replaces server.ca, server.cert and server.key")
+		}
+	}
+	if !join.IDPattern.MatchString(c.ID) && (c.ID != "" || !c.pinned()) {
 		return errors.New("id must be 1 to 63 lowercase letters, digits, dots or dashes")
 	}
 	if c.Server.Address == "" {
 		return errors.New("server.address is required")
 	}
-	if !c.Server.Insecure && (c.Server.CA == "" || c.Server.Cert == "" || c.Server.Key == "") {
+	if !c.pinned() && !c.Server.Insecure && (c.Server.CA == "" || c.Server.Cert == "" || c.Server.Key == "") {
 		return errors.New("server.ca, server.cert and server.key are required")
 	}
 	if c.Spool.Dir == "" {
@@ -140,7 +154,7 @@ func (c *Config) validate() error {
 	if c.BGP.FlapLimit == 0 {
 		c.BGP.FlapLimit = DefaultFlapLimit
 	}
-	if !c.speaks() && c.BMP.Listen == "" {
+	if !c.speaks() && c.BMP.Listen == "" && !c.pinned() {
 		return errors.New("configure bgp.asn, bmp.listen, or both")
 	}
 	if c.speaks() {
@@ -154,6 +168,42 @@ func (c *Config) validate() error {
 	}
 	_, err := c.BMPRouters()
 	return err
+}
+
+// pinned tells whether the collector joins with a key of its own.
+func (c *Config) pinned() bool { return c.Server.Fingerprint != "" }
+
+// alone tells whether the file says what the collector does. If not, the
+// server does.
+func (c *Config) alone() bool { return c.speaks() || c.BMP.Listen != "" }
+
+// FromEnv makes a configuration for a collector without a file, that gets
+// everything else from the server. It returns nil if BGPX_SERVER is not set.
+func FromEnv(get func(string) string) (*Config, error) {
+	c := &Config{ID: get("BGPX_COLLECTOR_NAME")}
+	if c.Server.Address = get("BGPX_SERVER"); c.Server.Address == "" {
+		return nil, nil //nolint:nilnil // documented
+	}
+	c.Server.Fingerprint, c.Server.JoinCode = get("BGPX_SERVER_KEY"), get("BGPX_JOIN_CODE")
+	if c.Server.Fingerprint == "" {
+		return nil, errors.New("BGPX_SERVER_KEY is required, the fingerprint of the server's key")
+	}
+	c.Spool.Dir = cmp.Or(get("BGPX_DATA_DIR"), "/var/lib/bgpx")
+	c.Metrics.Listen = cmp.Or(get("BGPX_METRICS_LISTEN"), "127.0.0.1:9101")
+	if c.Metrics.Listen == "off" {
+		c.Metrics.Listen = ""
+	}
+	if gb := get("BGPX_SPOOL_MAX_GB"); gb != "" {
+		n, err := strconv.ParseInt(gb, 10, 32)
+		if err != nil || n < 1 {
+			return nil, errors.New("BGPX_SPOOL_MAX_GB must be a whole number of at least 1")
+		}
+		c.Spool.MaxBytes = n << 30
+	}
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("invalid settings: %w", err)
+	}
+	return c, nil
 }
 
 func (c *Config) speaks() bool { return c.BGP.ASN != 0 || len(c.BGP.Neighbors) > 0 }

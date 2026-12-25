@@ -2058,3 +2058,20 @@ main > .columns > section {
   padding: 0;
   list-style: none;
 }
+
+.command {
+  overflow-x: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 0.85em;
+  user-select: all;
+}
+.fingerprint {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.head > button + button {
+  margin-left: 0;
+}

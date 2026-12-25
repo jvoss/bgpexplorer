@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
@@ -145,7 +145,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		if c.NoPasswords && len(c.SSORoles.Admins) == 0 {
 			log.Warn("passwords are off and BGPX_SSO_ADMINS is empty: only an access rule can make somebody an administrator")
 		}
-		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys, NoMCP: c.NoMCP,
+		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys, NoMCP: c.NoMCP, CollectorImage: c.Image,
 			KeysPauseAfter: time.Duration(c.KeyPauseDays) * 24 * time.Hour, Settings: c.Settings}
 		if c.SSO != nil {
 			ac.SSO = sso.New(c.SSO)
@@ -161,6 +161,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		g.Go(func() error { obs.Keep(ctx, log, "change publisher", pub.Run); return nil })
 		in := ingest.New(routes, meta, pub, c.IngestInsecure, reg, log)
 		in.Manage(hub, box)
+		g.Go(func() error { obs.Keep(ctx, log, "server key", in.Identify); return nil })
 		g.Go(func() error { return serveIngest(ctx, c, in, log) })
 	}
 	if len(c.UnassignedSources) > 0 {
@@ -218,11 +219,14 @@ func serveIngest(ctx context.Context, c *Config, s *ingest.Server, log *slog.Log
 	if c.IngestInsecure {
 		log.Warn("accepting collectors without authentication; never do this outside a lab")
 	} else {
-		tc, err := pki.ServerTLS(c.IngestCA, c.IngestCert, c.IngestKey)
-		if err != nil {
-			return err
+		var authority *tls.Config
+		if c.IngestCert != "" {
+			var err error
+			if authority, err = pki.ServerTLS(c.IngestCA, c.IngestCert, c.IngestKey); err != nil {
+				return err
+			}
 		}
-		creds = credentials.NewTLS(tc)
+		creds = s.Credentials(authority)
 	}
 	lc := net.ListenConfig{}
 	l, err := lc.Listen(ctx, "tcp", c.IngestListen)

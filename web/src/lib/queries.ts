@@ -20,6 +20,12 @@ export const sourcesQuery = {
   queryFn: () => call(client.GET("/api/v1/sources")),
 } as const;
 
+/** Who asks to join, for administrators only. */
+export const joiningQuery = {
+  queryKey: ["joining"],
+  queryFn: () => call(client.GET("/api/v1/collector-joining")),
+} as const;
+
 export const collectorsQuery = {
   queryKey: ["collectors"],
   queryFn: () => call(client.GET("/api/v1/collectors")),

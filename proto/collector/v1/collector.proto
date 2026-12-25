@@ -36,6 +36,20 @@ message Config {
   string revision = 1;
   repeated Neighbor neighbors = 2;
   repeated Place places = 3;
+  Settings settings = 4; // Only for a collector that joined with its own key.
+}
+
+// What a collector does, as set on the server. If its own file sets BGP or BMP,
+// the file wins.
+message Settings {
+  string collector_id = 1;
+  string location = 2;
+  uint32 asn = 3; // 0 speaks no BGP.
+  string router_id = 4;
+  repeated string listen = 5; // Addresses. Empty means all.
+  uint32 bgp_port = 6;
+  uint32 bmp_port = 7; // 0 takes no BMP.
+  uint32 max_prefixes = 8;
 }
 
 message Neighbor {

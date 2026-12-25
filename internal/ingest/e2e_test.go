@@ -87,7 +87,8 @@ func (s *stack) listen(addr string) {
 	require.NoError(s.t, err)
 	s.box = box
 	is.Manage(hub, box)
-	s.srv = is.GRPC(credentials.NewTLS(tc))
+	go is.Identify(ctx)
+	s.srv = is.GRPC(is.Credentials(tc))
 	go func(g *grpc.Server) { _ = g.Serve(l) }(s.srv)
 	s.t.Cleanup(s.srv.Stop)
 }

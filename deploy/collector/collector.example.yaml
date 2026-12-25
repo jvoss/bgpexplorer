@@ -1,3 +1,6 @@
+# For a collector with a certificate, or with peers of its own. Mount the folder
+# with this file at /etc/bgpx, readable for the user 65532, and start it with
+# "-config /etc/bgpx/collector.yaml". docs/INSTALL.md explains it.
 id: fra-1
 location: Frankfurt
 server:

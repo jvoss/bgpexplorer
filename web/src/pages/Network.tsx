@@ -1,15 +1,15 @@
 import { Addr } from "../ui/NetBox";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { call, client, type Peer } from "../lib/api";
 import { familyName, RIBS } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
+import { CollectorState } from "./Collectors";
 import { collectorsQuery, peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
-import { useCan } from "../lib/session";
 import { Find } from "../ui/route";
-import { Confirm, Empty, Load, Notice, Status, Table } from "../ui/base";
+import { Empty, Load, Notice, Status, Table } from "../ui/base";
 
 const natural = new Intl.Collator("en", { numeric: true });
 
@@ -184,33 +184,11 @@ function Routers({ peers }: { peers: Peer[] }) {
 }
 
 function Collectors({ peers }: { peers: Peer[] }) {
-  const admin = useCan("admin");
-  const queries = useQueryClient();
-  const [removing, setRemoving] = useState<string>();
   const collectors = useQuery(collectorsQuery);
-  const remove = useMutation({
-    mutationFn: (id: string) => call(client.DELETE("/api/v1/collectors/{id}", { params: { path: { id } } })),
-    onSuccess: async () => {
-      setRemoving(undefined);
-      await queries.invalidateQueries();
-    },
-  });
   const of = (id: string) => peers.filter((p) => p.collector === id && p.up);
   return (
     <section>
       <h2>Collectors</h2>
-      {removing !== undefined && (
-        <Confirm
-          title={`Remove ${removing}?`}
-          action="Remove collector"
-          busy={remove.isPending}
-          error={remove.error}
-          onConfirm={() => remove.mutate(removing)}
-          onClose={() => setRemoving(undefined)}
-        >
-          Its sessions leave this list. A collector that connects again comes back.
-        </Confirm>
-      )}
       <Load of={collectors}>
         {(l) => (
           <Table
@@ -221,8 +199,7 @@ function Collectors({ peers }: { peers: Peer[] }) {
               { head: "Name", cell: (c) => c.id },
               {
                 head: "State",
-                cell: (c) =>
-                  c.connected ? <Status tone="good">Online</Status> : <Status tone="critical">Offline</Status>,
+                cell: (c) => <CollectorState of={c} />,
               },
               { head: "Location", cell: (c) => c.location },
               { head: "Sessions up", num: true, cell: (c) => count(of(c.id).length) },
@@ -230,28 +207,13 @@ function Collectors({ peers }: { peers: Peer[] }) {
               { head: "Address", cell: (c) => <span className="addr">{c.remote_address}</span> },
               { head: "Last seen", cell: (c) => ago(c.last_seen) },
               { head: "Version", cell: (c) => c.version },
-              ...(admin
-                ? [
-                    {
-                      head: "Action",
-                      cell: (c: (typeof l.items)[number]) =>
-                        c.connected ? (
-                          ""
-                        ) : (
-                          <button type="button" className="link" onClick={() => setRemoving(c.id)}>
-                            Remove
-                          </button>
-                        ),
-                    },
-                  ]
-                : []),
             ]}
           />
         )}
       </Load>
       <p className="hint">
         A router can peer with several collectors. One of them records its changes and the others stand by, so nothing
-        is stored twice.
+        is stored twice. Add and change collectors under <Link to="/peering">Peering</Link>.
       </p>
     </section>
   );

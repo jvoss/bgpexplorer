@@ -9,8 +9,8 @@ bgpexplorer is one server, at least one collector, PostgreSQL 17 and ClickHouse
 | [One by one](#one-by-one) | Your own databases, several hosts, Podman, or no containers |
 | [Kubernetes](#kubernetes) | Many replicas, with a Helm chart |
 
-They can be mixed: a server in Kubernetes takes collectors on small machines
-elsewhere, and the other way round.
+Whichever it is, [collectors](#collectors) are added in the web interface and run
+anywhere: a server in Kubernetes takes collectors in plain Docker.
 
 Each release has images for amd64 and arm64, `ghcr.io/jvoss/bgpx-server` and
 `ghcr.io/jvoss/bgpx-collector`. The `Dockerfile` builds the same, targets `server`
@@ -32,47 +32,28 @@ and the same with `collector`.
 ./setup.sh bgp.example.net     # the name or address that people will type
 ```
 
-This makes passwords, certificates and a first configuration, and prints the next
-steps:
+This makes passwords and a first configuration, and prints the next steps:
 
-1. Put your AS number and the machine's address into `config/collector.yaml`.
-2. Allow port 179 without root, once for the machine.
-3. `docker compose up -d --wait`
-4. `docker compose exec server /bgpx-server user create ada admin`
-
-Then open the site, and add your routers under **Peering**.
-[Routers](ROUTERS.md) shows what to configure on them.
+1. `docker compose up -d --wait`
+2. `docker compose exec server /bgpx-server user create ada admin`
+3. Open the site, and under **Peering** choose [Add collector](#collectors). It can
+   run on this machine.
+4. Add your routers there too. [Routers](ROUTERS.md) shows what to configure on them.
 
 | To | Do |
 | --- | --- |
 | Get a certificate that browsers trust | Set `SITE_TLS` in `.env` to your e-mail address, for Let's Encrypt. The name must lead to this machine from the internet, on port 80. For a certificate of your own, change the line `tls` in `Caddyfile` |
 | Change a [setting](SETTINGS.md) | Write it into `config/server.env`, then `docker compose up -d` |
-| Add a collector elsewhere | `./setup.sh collector fra-1`, copy `pki/fra-1` and [deploy/collector](../deploy/collector) to its host, and write its [configuration](#collectors) |
-| Have no collector on this machine | Remove `collector` from `COMPOSE_PROFILES` in `.env` |
-| Back up | Keep `secrets/`, `pki/`, `config/` and `.env`. Then `docker compose exec -T postgres pg_dump -U bgpx bgpx > bgpx.sql` for people, peers and rules. History is in the volume `clickhouse` |
-| Upgrade | Change the version of both images in `compose.yaml`, then `docker compose up -d --wait` |
-| See what is wrong | `docker compose ps` and `docker compose logs server collector` |
+| Back up | Keep `secrets/`, `config/` and `.env`. Then `docker compose exec -T postgres pg_dump -U bgpx bgpx > bgpx.sql` for people, peers and rules. History is in the volume `clickhouse` |
+| Upgrade | Change the version of the server in `compose.yaml`, then `docker compose up -d --wait`. Then the [collectors](#collectors) |
+| See what is wrong | `docker compose ps` and `docker compose logs server` |
 
-Only the ports 80, 443 and 7443, and 179 and 11019 of the collector, are open to
-others. Docker opens published ports past the rules of `ufw` and `firewalld`.
+Only the ports 80, 443 and 7443 are open to others, and 179 and 11019 of a
+collector on the same machine. Docker opens published ports past the rules of `ufw` and `firewalld`.
 Set `BIND` in `.env` to listen on one address, and let only your routers reach 179
 and 11019.
 
 ## One by one
-
-### Certificates for collectors
-
-Collectors and the server identify each other with certificates of a small
-authority that only bgpexplorer uses.
-
-```sh
-bgpx-server pki init pki
-bgpx-server pki issue pki server ingest.example.net     # what collectors connect to
-bgpx-server pki issue pki fra-1                         # one for each collector ID
-```
-
-Keep `pki/ca.key` offline. A collector can only send data under the name in its
-own certificate.
 
 ### Server
 
@@ -81,16 +62,13 @@ The least it needs:
 ```sh
 BGPX_POSTGRES_DSN='postgres://bgpx:…@db.example.net/bgpx?sslmode=verify-full'
 BGPX_CLICKHOUSE_DSN='clickhouse://bgpx:…@ch.example.net:9440/bgpx?secure=true'
-BGPX_INGEST_CA=/etc/bgpx/ca.crt
-BGPX_INGEST_CERT=/etc/bgpx/server.crt
-BGPX_INGEST_KEY=/etc/bgpx/server.key
 BGPX_TLS_CERT=/etc/bgpx/web.crt
 BGPX_TLS_KEY=/etc/bgpx/web.key
 BGPX_SECRET_KEY='…'        # openssl rand -base64 32
 ```
 
 Every setting can also come from a file: `BGPX_POSTGRES_DSN_FILE=/run/secrets/dsn`.
-As a container, with those settings in `server.env`, the certificates in `./tls`,
+As a container, with those settings in `server.env`, the web certificate in `./tls`,
 and your own databases:
 
 ```sh
@@ -110,7 +88,8 @@ bgpx-server user create ada admin      # or: docker exec -i bgpx-server /bgpx-se
 ```
 
 `BGPX_SECRET_KEY` encrypts stored passwords of BGP sessions, tokens and webhook
-secrets. If you lose it, those have to be entered again.
+secrets, and the key that the server shows to collectors. If you lose it, those
+have to be entered again, and every collector has to be added again.
 
 Behind a proxy that ends TLS, leave out the web certificate, set
 `BGPX_PUBLIC_URL=https://bgp.example.net`, and name the proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
@@ -119,7 +98,71 @@ proxy must not buffer `/api/v1/stream`, which carries the live updates.
 PgBouncer works only in session mode, because the server uses `LISTEN` and
 advisory locks.
 
-### Collectors
+Then [add collectors](#collectors).
+
+## Collectors
+
+Routers connect to a collector, and the collector connects to the server. So the
+server needs no way into the collector's network. The collector has to reach one
+port, 7443, and routes, settings and peers all go over that connection.
+
+1. In the web interface, under **Peering**, choose **Add collector**. Check the
+   address: it is the one that the collector uses to reach the server, with the port
+   for collectors, not that of the web page.
+2. Run the command that it shows, on any machine with Docker near your routers.
+3. The collector appears as **Waiting for approval**, with a key. Compare that key
+   with the one in its log, `docker logs bgpx-collector`. If they are the same, choose
+   **Accept**, and set its location, AS number and router ID.
+
+It starts to work at once. Everything else is set in the web interface, without a file
+or a restart. For BGP on port 179, the machine has to allow it to programs without
+root:
+
+```sh
+echo net.ipv4.ip_unprivileged_port_start=179 | sudo tee /etc/sysctl.d/50-bgpx.conf
+sudo sysctl --system
+```
+
+How both sides know each other: the collector makes a private key when it starts for
+the first time, and keeps it in its volume. The command names the key of the server,
+so the collector talks to no other. Nobody has to copy a secret.
+
+| To | Do |
+| --- | --- |
+| Add many, or without anybody at the screen | Choose **With a one-time code**. The command then holds a code that lets one collector in, once, within a day. Tools use `POST /api/v1/collector-joining/codes` |
+| Say who may ask | **Who may ask**: from everywhere, from some ranges, or nobody. Collectors that you accepted stay connected |
+| Cut one off | **Revoke**. It loses the connection within seconds, lets its routers go and forgets its peers. Its routes are withdrawn, the history stays |
+| Move one, or set its machine up again | Move the volume, or start with an empty one, and accept it with **Take the place of the collector** |
+| Upgrade | The server first. Then `docker pull` the new image, `docker rm -f bgpx-collector`, and run the command again with the new version. The volume keeps its key |
+| Use Compose or Podman | [deploy/collector](../deploy/collector) has a compose file. Podman takes the same command |
+
+A collector that is on and cannot reach the server keeps its sessions, and changes
+wait on its disk. After a restart, it goes on with the settings it had.
+
+With several servers, or in Kubernetes, the address is that of a load balancer which
+passes TCP through. It must not end TLS. Any server takes any collector.
+
+### Two collectors for redundancy
+
+Give both the same location and let each router peer with both. Every router's
+path counts once, however many collectors report it. If one collector stops,
+the other one's data stays, and no alarm says that routes were lost.
+
+### With certificates and a file
+
+Collectors can also have a certificate of a small authority and a configuration file,
+for example if a tool manages both. The Helm chart does that for the collectors that
+it runs.
+
+```sh
+bgpx-server pki init pki
+bgpx-server pki issue pki server ingest.example.net     # what collectors connect to
+bgpx-server pki issue pki fra-1                         # one for each collector ID
+```
+
+Give `ca.crt`, `server.crt` and `server.key` to the server in `BGPX_INGEST_CA`,
+`BGPX_INGEST_CERT` and `BGPX_INGEST_KEY`, and keep `pki/ca.key` offline. A collector
+can only send data under the name in its own certificate. Its file:
 
 ```yaml
 id: fra-1                 # the name in its certificate
@@ -139,24 +182,7 @@ bmp:
 ```
 
 `bgpx-collector -check -config collector.yaml` checks a file. Peers can stand in
-this file, or be managed in the web interface under "Peering" and through the
-API without a restart. See [Routers](ROUTERS.md).
-
-A collector finds the server by `server.address`, and always opens the connection
-itself. A remote site only has to allow it out to that one port. Routes go up and
-peers come down over the same connection. With several servers, the address is
-that of a load balancer which passes TCP through: any of them with the role
-`ingest` can take any collector. While the connection is down, sessions stay up
-and changes wait in `spool.dir`.
-
-[deploy/collector](../deploy/collector) holds a compose file for a collector on
-a host of its own.
-
-#### Two collectors for redundancy
-
-Give both the same location and let each router peer with both. Every router's
-path counts once, however many collectors report it. If one collector stops,
-the other one's data stays, and no alarm says that routes were lost.
+it, or be managed in the web interface. Both kinds of collectors work side by side.
 
 ## Kubernetes
 
@@ -171,19 +197,39 @@ The Helm chart is in [deploy/helm/bgpexplorer](../deploy/helm/bgpexplorer).
 - Network policies, disruption budgets, an ingress, autoscaling, and scraping and
   rules for the Prometheus operator.
 
-Bring your own PostgreSQL and ClickHouse. A small `values.yaml`:
+Bring your own PostgreSQL and ClickHouse. A small `values.yaml`, with
+collectors [outside of the cluster](#collectors):
 
 ```yaml
 publicURL: https://bgp.example.net
 secrets: { existingSecret: bgpx-secrets } # BGPX_POSTGRES_DSN, BGPX_CLICKHOUSE_DSN, BGPX_SECRET_KEY
 ingress: { enabled: true, className: nginx, host: bgp.example.net }
 settings: { BGPX_TRUSTED_PROXIES: 10.0.0.0/8 } # Where the ingress controller runs.
+ingest: { service: { type: LoadBalancer } }
+networkPolicy: { collectorCIDRs: [198.51.100.0/24] } # Where the collectors are.
+```
+
+```sh
+helm install bgpexplorer oci://ghcr.io/jvoss/charts/bgpexplorer --version 0.1.0 \
+  -n bgpx --create-namespace -f values.yaml
+kubectl -n bgpx get service bgpexplorer-ingest     # shows the address for collectors
+```
+
+That address, with port 7443, goes into **Add collector**. It is a load balancer for
+TCP of its own and not the ingress, which only carries the web interface. No
+certificates are needed for it.
+
+### Collectors in the cluster
+
+Their entries in `collectors` hold the settings, and certificates tell who they are:
+
+```yaml
 collectors:
   - { id: fra-1, location: Frankfurt, asn: 64500, routerID: 192.0.2.10 }
 networkPolicy: { routerCIDRs: [192.0.2.0/24] }
 ```
 
-Make the certificates and install:
+Make the certificates before you install:
 
 ```sh
 kubectl create namespace bgpx
@@ -194,7 +240,6 @@ kubectl -n bgpx create secret generic bgpexplorer-ingest-tls \
   --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/server.crt --from-file=tls.key=pki/server.key
 kubectl -n bgpx create secret generic bgpexplorer-collector-fra-1-tls \
   --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/fra-1.crt --from-file=tls.key=pki/fra-1.key
-helm install bgpexplorer oci://ghcr.io/jvoss/charts/bgpexplorer --version 0.1.0 -n bgpx -f values.yaml
 ```
 
 Or let cert-manager make them: set `certManager.enabled` and name an issuer that
@@ -206,7 +251,8 @@ see the routers' own addresses. Either use a LoadBalancer with
 `externalTrafficPolicy: Local`, which is the default, or `hostNetwork: true` on
 dedicated nodes. TTL security and MD5 passwords usually need `hostNetwork`.
 
-`make chart-test` installs the chart in a throwaway cluster and looks up a route.
+`make chart-test` installs the chart in a throwaway cluster, looks up a route, and
+adds a collector that runs in Docker outside of it.
 
 ## Upgrades
 

@@ -13,7 +13,7 @@ Then look at it without an ingress:
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $name }}-web 8080:{{ .Values.web.service.port }}
 {{- end }}
-{{- if not .Values.certManager.enabled }}
+{{- if and (include "bgpx.certificates" .) (not .Values.certManager.enabled) }}
 
 These Secrets must hold ca.crt, tls.crt and tls.key from "bgpx-server pki":
 
@@ -21,6 +21,15 @@ These Secrets must hold ca.crt, tls.crt and tls.key from "bgpx-server pki":
 {{- range .Values.collectors }}
   {{ .tlsSecret | default (printf "%s-collector-%s-tls" $name .id) }}  (collector {{ .id }})
 {{- end }}
+{{- end }}
+{{- if not .Values.collectors }}
+
+Then add collectors in the web interface, under Peering.
+{{- end }}
+{{- if and (ne .Values.ingest.service.type "ClusterIP") .Values.networkPolicy.enabled (not .Values.networkPolicy.collectorCIDRs) }}
+
+networkPolicy.collectorCIDRs is empty, so no collector outside of the cluster can
+connect. List where they are, or "0.0.0.0/0".
 {{- end }}
 {{- if and .Values.ingress.enabled (not .Values.settings.BGPX_TRUSTED_PROXIES) }}
 

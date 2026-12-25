@@ -52,6 +52,8 @@ type Config struct {
 	NoMCP bool
 	// Settings are what the server was started with, without secrets.
 	Settings []Setting
+	// CollectorImage is what people are told to run.
+	CollectorImage string
 	// Proxy may be nil.
 	Proxy *sso.Proxy
 }
@@ -163,6 +165,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerCommunities(api)
 	s.registerMaintenance(api)
 	s.registerNetwork(api)
+	s.registerCollectors(api)
 	s.registerAnalytics(api)
 	s.registerAlerts(api)
 	s.registerMonitors(api)

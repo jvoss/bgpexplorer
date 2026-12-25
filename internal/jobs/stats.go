@@ -78,6 +78,9 @@ func (r *Runner) measure(ctx context.Context, _ time.Time) error {
 	s.collectors.Reset()
 	states := map[bool]string{true: "up", false: "down"}
 	for i := range cs {
+		if cs[i].Revoked {
+			continue
+		}
 		s.collectors.WithLabelValues(states[cs[i].Connected]).Inc()
 		s.connected.WithLabelValues(cs[i].ID).Set(0)
 		if cs[i].Connected {

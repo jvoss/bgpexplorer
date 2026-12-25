@@ -7,6 +7,7 @@
 | `cmd/` | `bgpx-server`, `bgpx-collector`, `bgpx-sim` (lab only). Thin, no logic |
 | `internal/speaker`, `bmp`, `bgpdecode` | Sessions and decoding |
 | `internal/collector` | Compare, spool, send |
+| `internal/join`, `pki` | How a new collector asks to join, keys and certificates |
 | `internal/ingest`, `routestore` | Receive and store routes. All ClickHouse queries are in `routestore` |
 | `internal/metastore` | All PostgreSQL queries |
 | `internal/perspective`, `bestpath` | How routers reach a destination |

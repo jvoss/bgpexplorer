@@ -650,9 +650,31 @@ components:
         - announces
         - withdraws
       type: object
+    CodeOut:
+      additionalProperties: false
+      properties:
+        code:
+          description: Shown only now
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+      required:
+        - code
+        - expires_at
+      type: object
     Collector:
       additionalProperties: false
       properties:
+        asn:
+          format: int64
+          type: integer
+        bgp_port:
+          format: int64
+          type: integer
+        bmp_port:
+          format: int64
+          type: integer
         config_problem:
           type: string
         config_state:
@@ -667,17 +689,35 @@ components:
         connected_at:
           format: date-time
           type: string
+        fingerprint:
+          description: Of its key
+          type: string
         id:
           type: string
+        joined:
+          description: It has a key of its own, and its settings come from here
+          type: boolean
         last_seen:
           format: date-time
           type: string
+        listen:
+          items:
+            type: string
+          type: array
         location:
           type: string
+        max_prefixes:
+          format: int64
+          type: integer
         refused:
           description: Why the server refuses the collector
           type: string
         remote_address:
+          type: string
+        revoked:
+          description: Its access was withdrawn
+          type: boolean
+        router_id:
           type: string
         version:
           type: string
@@ -690,6 +730,149 @@ components:
         - last_seen
         - connected
         - config_state
+        - joined
+        - revoked
+      type: object
+    CollectorCode:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        created_by:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        id:
+          format: int64
+          type: integer
+        replace:
+          type: boolean
+        settings:
+          $ref: "#/components/schemas/CollectorSettings"
+      required:
+        - id
+        - settings
+        - replace
+        - created_by
+        - created_at
+        - expires_at
+      type: object
+    CollectorInput:
+      additionalProperties: false
+      properties:
+        asn:
+          description: 0 speaks no BGP
+          format: int32
+          minimum: 0
+          type: integer
+        bgp_port:
+          description: 0 means 179
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        bmp_port:
+          description: 0 takes no BMP
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        listen:
+          description: Addresses to listen on. Empty means all of them
+          items:
+            type: string
+          maxItems: 20
+          type: array
+        location:
+          description: Where the collector stands
+          maxLength: 100
+          type: string
+        max_prefixes:
+          description: Of one router, 0 for the default
+          format: int64
+          maximum: 100000000
+          minimum: 0
+          type: integer
+        router_id:
+          description: Looks like an IPv4 address. Needed for BGP
+          maxLength: 15
+          type: string
+      type: object
+    CollectorKey:
+      additionalProperties: false
+      properties:
+        fingerprint:
+          type: string
+        first_seen:
+          format: date-time
+          type: string
+        last_seen:
+          format: date-time
+          type: string
+        location:
+          type: string
+        name:
+          description: What it asks to be called
+          type: string
+        remote_address:
+          type: string
+        state:
+          enum:
+            - waiting
+            - refused
+          type: string
+        version:
+          type: string
+      required:
+        - fingerprint
+        - state
+        - name
+        - location
+        - version
+        - remote_address
+        - first_seen
+        - last_seen
+      type: object
+    CollectorSettings:
+      additionalProperties: false
+      properties:
+        asn:
+          description: 0 speaks no BGP
+          format: int64
+          type: integer
+        bgp_port:
+          format: int64
+          type: integer
+        bmp_port:
+          description: 0 takes no BMP
+          format: int64
+          type: integer
+        id:
+          type: string
+        listen:
+          description: Addresses that it listens on. Empty means all of them
+          items:
+            type: string
+          type: array
+        location:
+          type: string
+        max_prefixes:
+          description: Of one router, 0 for the default
+          format: int64
+          type: integer
+        router_id:
+          type: string
+      required:
+        - id
+        - location
+        - asn
+        - router_id
+        - listen
+        - bgp_port
+        - bmp_port
+        - max_prefixes
       type: object
     CommunityInput:
       additionalProperties: false
@@ -850,6 +1033,65 @@ components:
       required:
         - name
         - kind
+      type: object
+    Create-collector-codeRequest:
+      additionalProperties: false
+      properties:
+        asn:
+          description: 0 speaks no BGP
+          format: int32
+          minimum: 0
+          type: integer
+        bgp_port:
+          description: 0 means 179
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        bmp_port:
+          description: 0 takes no BMP
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        hours:
+          default: 24
+          description: How long the code works
+          format: int64
+          maximum: 720
+          minimum: 1
+          type: integer
+        id:
+          description: Lowercase letters, digits, dots and dashes. It cannot change later
+          maxLength: 63
+          minLength: 1
+          pattern: ^[a-z0-9][a-z0-9.-]*$
+          type: string
+        listen:
+          description: Addresses to listen on. Empty means all of them
+          items:
+            type: string
+          maxItems: 20
+          type: array
+        location:
+          description: Where the collector stands
+          maxLength: 100
+          type: string
+        max_prefixes:
+          description: Of one router, 0 for the default
+          format: int64
+          maximum: 100000000
+          minimum: 0
+          type: integer
+        replace:
+          description: Take the place of the collector that has this name. Its key or certificate stops working
+          type: boolean
+        router_id:
+          description: Looks like an IPv4 address. Needed for BGP
+          maxLength: 15
+          type: string
+      required:
+        - id
       type: object
     Create-userRequest:
       additionalProperties: false
@@ -1361,6 +1603,47 @@ components:
           type: integer
       required:
         - imported
+      type: object
+    JoiningOut:
+      additionalProperties: false
+      properties:
+        address:
+          description: Where collectors reach this server, with the port
+          type: string
+        codes:
+          description: Codes that were not used yet
+          items:
+            $ref: "#/components/schemas/CollectorCode"
+          type: array
+        enabled:
+          description: Whether a collector without a code may ask
+          type: boolean
+        fingerprint:
+          type: string
+        image:
+          description: The container image of the collector that fits this server
+          type: string
+        problem:
+          description: Why collectors cannot join with a key
+          type: string
+        ranges:
+          description: Where they may ask from. Empty means anywhere
+          items:
+            type: string
+          type: array
+        requests:
+          description: Who asks, or was refused
+          items:
+            $ref: "#/components/schemas/CollectorKey"
+          type: array
+      required:
+        - image
+        - requests
+        - codes
+        - enabled
+        - ranges
+        - address
+        - fingerprint
       type: object
     KeyList:
       additionalProperties: false
@@ -2809,6 +3092,58 @@ components:
       required:
         - prefix
       type: object
+    NewCollector:
+      additionalProperties: false
+      properties:
+        asn:
+          description: 0 speaks no BGP
+          format: int32
+          minimum: 0
+          type: integer
+        bgp_port:
+          description: 0 means 179
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        bmp_port:
+          description: 0 takes no BMP
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        id:
+          description: Lowercase letters, digits, dots and dashes. It cannot change later
+          maxLength: 63
+          minLength: 1
+          pattern: ^[a-z0-9][a-z0-9.-]*$
+          type: string
+        listen:
+          description: Addresses to listen on. Empty means all of them
+          items:
+            type: string
+          maxItems: 20
+          type: array
+        location:
+          description: Where the collector stands
+          maxLength: 100
+          type: string
+        max_prefixes:
+          description: Of one router, 0 for the default
+          format: int64
+          maximum: 100000000
+          minimum: 0
+          type: integer
+        replace:
+          description: Take the place of the collector that has this name. Its key or certificate stops working
+          type: boolean
+        router_id:
+          description: Looks like an IPv4 address. Needed for BGP
+          maxLength: 15
+          type: string
+      required:
+        - id
+      type: object
     NewDestination:
       additionalProperties: false
       properties:
@@ -4014,6 +4349,24 @@ components:
           items:
             type: string
           type: array
+      type: object
+    Set-collector-joiningRequest:
+      additionalProperties: false
+      properties:
+        address:
+          description: Such as bgp.example.net:7443
+          maxLength: 260
+          type: string
+        enabled:
+          type: boolean
+        ranges:
+          description: Empty means from anywhere
+          items:
+            type: string
+          maxItems: 200
+          type: array
+      required:
+        - enabled
       type: object
     Set-source-policyRequest:
       additionalProperties: false
@@ -7066,6 +7419,307 @@ paths:
       summary: Change your password
       tags:
         - Account
+  /api/v1/collector-joining:
+    get:
+      description: Requires the admin role.
+      operationId: collector-joining
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoiningOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: How collectors join, who asks to, and which codes are open
+      tags:
+        - Collectors
+    put:
+      description: Requires the admin role.
+      operationId: set-collector-joining
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Set-collector-joiningRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Decide whether and from where collectors may ask to join
+      tags:
+        - Collectors
+  /api/v1/collector-joining/codes:
+    post:
+      description: Requires the admin role.
+      operationId: create-collector-code
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Create-collector-codeRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Make a code that lets one collector in without asking
+      tags:
+        - Collectors
+  /api/v1/collector-joining/codes/{id}:
+    delete:
+      description: Requires the admin role.
+      operationId: delete-collector-code
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Make a code useless
+      tags:
+        - Collectors
+  /api/v1/collector-joining/requests/{key}/accept:
+    post:
+      description: Requires the admin role.
+      operationId: accept-collector
+      parameters:
+        - in: path
+          name: key
+          required: true
+          schema:
+            maxLength: 60
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewCollector"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Let a collector in. Compare its key first
+      tags:
+        - Collectors
+  /api/v1/collector-joining/requests/{key}/refuse:
+    post:
+      description: Requires the admin role.
+      operationId: refuse-collector
+      parameters:
+        - description: Fingerprint of the collector's key
+          in: path
+          name: key
+          required: true
+          schema:
+            description: Fingerprint of the collector's key
+            maxLength: 60
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Turn a request down. The key cannot ask again
+      tags:
+        - Collectors
   /api/v1/collectors:
     get:
       description: Requires the viewer role.
@@ -7106,7 +7760,7 @@ paths:
         - session: []
       summary: List collectors
       tags:
-        - Network
+        - Collectors
   /api/v1/collectors/{id}:
     delete:
       description: Requires the admin role.
@@ -7154,9 +7808,164 @@ paths:
       security:
         - key: []
         - session: []
-      summary: Forget a retired collector
+      summary: Forget a retired collector, its key and its routes. History stays
       tags:
-        - Network
+        - Collectors
+    put:
+      description: Requires the admin role.
+      operationId: update-collector
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            maxLength: 100
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CollectorInput"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change what a collector does. Its sessions start again unless only the location changes
+      tags:
+        - Collectors
+  /api/v1/collectors/{id}/restore:
+    post:
+      description: Requires the admin role.
+      operationId: restore-collector
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            maxLength: 100
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Let a collector in again
+      tags:
+        - Collectors
+  /api/v1/collectors/{id}/revoke:
+    post:
+      description: Requires the admin role.
+      operationId: revoke-collector
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            maxLength: 100
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Cut a collector off at once and withdraw its routes
+      tags:
+        - Collectors
   /api/v1/communities:
     get:
       description: Requires the viewer role.

@@ -74,9 +74,10 @@ your routers are. Prometheus gets metrics that do not grow with your tables.
 
 ### Built for a provider's network
 
-- **Collectors where your routers are.** Add as many as you like. They call home
-  over one mutually authenticated connection, and keep changes on disk while the
-  server is away.
+- **Collectors where your routers are.** Run one command, compare a key, click
+  Accept. No certificates to copy and no file to write. They call home over one
+  mutually authenticated connection, and keep changes on disk while the server is
+  away. One click cuts a collector off.
 - **Safe to peer with.** Collectors never announce a route. A router that floods,
   flaps or hangs is contained, and the site stays up.
 - **Everyone sees what they should.** Single sign-on, groups, guests without an
@@ -106,12 +107,13 @@ machine only. `make dev BIND=0.0.0.0` opens it to others.
 
 | Where | How |
 | --- | --- |
-| One machine with Docker | `./setup.sh bgp.example.net`, then `docker compose up -d`. Databases, certificates and a collector are included |
+| One machine with Docker | `./setup.sh bgp.example.net`, then `docker compose up -d`. Databases included |
 | Your own hosts and databases | Two small containers: a server, and a collector wherever your routers are |
 | Kubernetes | A Helm chart, with replicas, network policies, and scraping and rules for Prometheus |
 
-[Installing](docs/INSTALL.md) has the steps for each. You can start small and add
-collectors at any time.
+[Installing](docs/INSTALL.md) has the steps for each. Then add collectors in the web
+interface, on this machine or any other, such as a server in Kubernetes with
+collectors in Docker.
 
 ## How it fits together
 

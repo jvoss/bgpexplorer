@@ -51,10 +51,10 @@ spec:
           readinessProbe: { httpGet: { path: {{ eq $role "web" | ternary "/healthz" "/readyz" }}, port: metrics }, periodSeconds: 5, timeoutSeconds: 5 }
           resources: {{- toYaml $v.resources | nindent 12 }}
           securityContext: {{ include "bgpx.containerSecurity" $ }}
-          {{- if eq $role "ingest" }}
+          {{- if and (eq $role "ingest") (include "bgpx.certificates" $) }}
           volumeMounts: [{ name: tls, mountPath: /etc/bgpx, readOnly: true }]
           {{- end }}
-      {{- if eq $role "ingest" }}
+      {{- if and (eq $role "ingest") (include "bgpx.certificates" $) }}
       volumes:
         - name: tls
           secret: { secretName: {{ include "bgpx.ingestTLS" $ }} }
@@ -86,6 +86,9 @@ metadata:
   {{- end }}
 spec:
   type: {{ $v.service.type }}
+  {{- if and (eq $role "ingest") (ne $v.service.type "ClusterIP") }}
+  externalTrafficPolicy: {{ $v.service.externalTrafficPolicy }}
+  {{- end }}
   selector: {{- include "bgpx.selector" (list $ $role) | nindent 4 }}
   {{- $port := eq $role "web" | ternary "http" "ingest" }}
   ports: [{ name: {{ $port }}, port: {{ $v.service.port }}, targetPort: {{ $port }} }]

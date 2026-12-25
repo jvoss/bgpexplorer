@@ -301,6 +301,7 @@ interface TextProps {
   required?: boolean;
   autoComplete?: string;
   placeholder?: string;
+  pattern?: string;
 }
 
 export function TextField({ label, hint, value, onChange, type = "text", ...rest }: TextProps) {

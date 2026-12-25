@@ -1,9 +1,9 @@
-# Everything on one machine: web interface, databases and a collector. It needs
-# Docker and nothing else. Start with ./setup.sh, which writes .env, secrets/,
-# pki/ and config/. docs/INSTALL.md explains the steps.
+# The web interface and its databases on one machine. It needs Docker and nothing
+# else. Start with ./setup.sh, which writes .env, secrets/ and config/.
+# docs/INSTALL.md explains the steps.
 #
-# Settings of the server go into config/server.env. Other collectors, on hosts of
-# their own, connect to port 7443. See ../collector.
+# Settings of the server go into config/server.env. Collectors, on this machine or
+# elsewhere, connect to port 7443. Add them in the web interface, under Peering.
 name: bgpexplorer
 
 x-hardened: &hardened
@@ -34,7 +34,7 @@ services:
 
   server:
     <<: *hardened
-    image: ghcr.io/jvoss/bgpx-server:0.1.0 # Upgrade this one before the collector.
+    image: ghcr.io/jvoss/bgpx-server:0.1.0 # Upgrade this one before the collectors.
     depends_on: { postgres: { condition: service_healthy }, clickhouse: { condition: service_healthy } }
     env_file: [{ path: config/server.env, required: false }]
     environment:
@@ -43,31 +43,10 @@ services:
       BGPX_POSTGRES_DSN_FILE: /run/secrets/postgres_dsn
       BGPX_CLICKHOUSE_DSN_FILE: /run/secrets/clickhouse_dsn
       BGPX_SECRET_KEY_FILE: /run/secrets/secret_key
-      BGPX_INGEST_CA: /etc/bgpx/ca.crt
-      BGPX_INGEST_CERT: /etc/bgpx/server.crt
-      BGPX_INGEST_KEY: /etc/bgpx/server.key
     secrets: [postgres_dsn, clickhouse_dsn, secret_key]
-    volumes: ["./pki/server:/etc/bgpx:ro"]
     ports:
-      - "${BIND:-0.0.0.0}:${INGEST_PORT:-7443}:7443" # Collectors, with a certificate.
+      - "${BIND:-0.0.0.0}:${INGEST_PORT:-7443}:7443" # Collectors.
       - "127.0.0.1:${METRICS_PORT:-9100}:9100" # Prometheus. Has no password.
-    stop_grace_period: 30s
-
-  # Speaks BGP and BMP with the routers. It uses the network of the host, so that
-  # it sees their real addresses, and MD5 passwords and TTL security work. To run
-  # no collector here, take "collector" out of COMPOSE_PROFILES in .env.
-  collector:
-    <<: *hardened
-    image: ghcr.io/jvoss/bgpx-collector:0.1.0
-    profiles: [collector]
-    depends_on: { server: { condition: service_healthy } }
-    network_mode: host
-    command: ["-config", /etc/bgpx/collector.yaml]
-    volumes:
-      - ./config/collector.yaml:/etc/bgpx/collector.yaml:ro
-      - ./pki/local:/etc/bgpx/pki:ro
-      - ./spool:/var/lib/bgpx
-    ulimits: { nofile: 65536 }
     stop_grace_period: 30s
 
   postgres:

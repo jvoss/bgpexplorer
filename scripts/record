@@ -40,7 +40,7 @@ def keep(path, n=6, **params):
 
 ask("/auth/login", {"username": "admin", "password": PASSWORD})
 for path in """access-rules alerts/destinations alerts/rules analytics/churn analytics/egress
-    analytics/flapping analytics/sizes anomalies/kinds api-keys as-names/own auth/keys auth/me auth/options collectors
+    analytics/flapping analytics/sizes anomalies/kinds api-keys as-names/own auth/keys auth/me auth/options collectors collector-joining
     communities/own diff events groups insights/neighbors insights/own-prefixes insights/peering-candidates locations
     maintenance monitors neighbors netbox netbox/places overview peers peers/events route-targets routes/count
     server-settings sources users vrfs vrfs/topology audit""".split():

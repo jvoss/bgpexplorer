@@ -144,6 +144,12 @@
                 "LoadBalancer"
               ]
             },
+            "externalTrafficPolicy": {
+              "enum": [
+                "Local",
+                "Cluster"
+              ]
+            },
             "annotations": {
               "type": "object"
             },

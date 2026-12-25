@@ -17,23 +17,8 @@ import (
 
 func (s *Server) registerNetwork(api huma.API) {
 	const tag = "Network"
-	add(api, auth.Viewer, http.MethodGet, "/collectors", "collectors", "List collectors", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.Collector]], error) {
-		cs, err := s.meta.Collectors(ctx)
-		return items(cs), s.failure(ctx, err)
-	})
-	add(api, auth.Admin, http.MethodDelete, "/collectors/{id}", "delete-collector", "Forget a retired collector", tag, s.deleteCollector)
 	add(api, auth.Viewer, http.MethodGet, "/peers", "peers", "List peers with their live route counts", tag, s.peers)
 	add(api, auth.Viewer, http.MethodGet, "/peers/events", "peer-events", "Session changes, newest first", tag, s.peerEvents)
-}
-
-func (s *Server) deleteCollector(ctx context.Context, in *struct {
-	ID string `path:"id" maxLength:"100"`
-}) (*empty, error) {
-	if err := s.meta.DeleteCollector(ctx, in.ID); err != nil {
-		return nil, s.failure(ctx, err)
-	}
-	s.audit(ctx, "collector.delete", in.ID, nil)
-	return &empty{}, nil
 }
 
 // PeerInfo is a peer with its live route counts.
@@ -181,7 +166,7 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 		for i := range cs {
 			if cs[i].Connected {
 				o.Collectors++
-			} else {
+			} else if !cs[i].Revoked {
 				o.Offline++
 			}
 		}

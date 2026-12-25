@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -27,13 +28,23 @@ const (
 // when that changed, box holds the passwords.
 func (s *Server) Manage(hub *live.Hub, box *alert.Box) { s.hub, s.box = hub, box }
 
-// configure keeps one collector's configuration up to date while it is connected.
-func (s *Server) configure(ctx context.Context, id string, log *slog.Logger, send func(*pb.StreamResponse) error) {
+// configure keeps one collector's configuration up to date while it is
+// connected, and says so to denied when the collector may no longer be.
+func (s *Server) configure(ctx context.Context, id, key string, log *slog.Logger, send func(*pb.StreamResponse) error, denied chan<- struct{}) {
 	sub, leave := s.hub.Subscribe("")
 	defer leave()
 	last := ""
 	for {
 		wait := recheckConfig
+		// If the database cannot say, the collector stays: it cannot store
+		// anything meanwhile either.
+		if ok, err := s.meta.Admitted(ctx, id, key); err == nil && !ok {
+			select {
+			case denied <- struct{}{}:
+			default:
+			}
+			return
+		}
 		cfg, err := s.config(ctx, id)
 		if err == nil && cfg.GetRevision() != last {
 			if err = s.meta.ConfigSent(ctx, id, cfg.GetRevision()); err == nil {
@@ -100,6 +111,13 @@ func (s *Server) config(ctx context.Context, id string) (*pb.Config, error) {
 		_, _ = fmt.Fprintln(h, "location", l.ID, l.UpdatedAt.UnixMicro())
 		c.Places = append(c.Places, &pb.Place{Name: l.Name, Ranges: l.Ranges})
 	}
+	x, at, err := s.meta.SettingsOf(ctx, id)
+	if err == nil {
+		_, _ = fmt.Fprintln(h, "settings", at.UnixMicro())
+		c.Settings = SettingsMessage(&x)
+	} else if !errors.Is(err, metastore.ErrNotFound) {
+		return nil, err
+	}
 	c.Revision = hex.EncodeToString(h.Sum(nil))[:12]
 	return c, nil
 }
@@ -110,4 +128,11 @@ func Message(n *metastore.Neighbor) *pb.Neighbor {
 	return &pb.Neighbor{Protocol: n.Protocol, Name: n.Name, Address: n.Address, Asn: uint32(n.ASN), LocalAsn: uint32(n.LocalASN), Families: n.Families,
 		Location: n.Location, Addresses: n.Addresses, AddPath: n.AddPath, HoldTime: uint32(n.HoldTime), Connect: n.Connect, Port: uint32(n.Port),
 		TtlSecurity: uint32(n.TTLSecurity)}
+}
+
+// SettingsMessage is what a collector is told to do.
+func SettingsMessage(c *metastore.CollectorSettings) *pb.Settings {
+	//nolint:gosec // the API checks the ranges
+	return &pb.Settings{CollectorId: c.ID, Location: c.Location, Asn: uint32(c.ASN), RouterId: c.RouterID, Listen: c.Listen,
+		BgpPort: uint32(c.BGPPort), BmpPort: uint32(c.BMPPort), MaxPrefixes: uint32(c.MaxPrefixes)}
 }

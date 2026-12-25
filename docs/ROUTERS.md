@@ -87,6 +87,9 @@ vendors' documentation and have not been run against real devices here.
 
 ## Peers
 
+First [add a collector](INSTALL.md#collectors), also under "Peering". It has the AS
+number that your routers peer with.
+
 A peer is one address, or a range from which any router may connect. A dynamic
 peer of `10.0.0.0/24` covers a whole site. Manage them under "Peering" or with
 `/api/v1/neighbors`. Changes reach the collectors at once, and other sessions

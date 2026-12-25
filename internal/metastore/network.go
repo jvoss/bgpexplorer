@@ -27,6 +27,15 @@ type Collector struct {
 	Problem     string    `db:"config_problem" json:"config_problem,omitempty"`
 	Refused     string    `db:"refused" json:"refused,omitempty" doc:"Why the server refuses the collector"`
 	Stream      string    `db:"-" json:"-"`
+	Joined      bool      `db:"joined" json:"joined" doc:"It has a key of its own, and its settings come from here"`
+	Fingerprint string    `db:"fingerprint" json:"fingerprint,omitempty" doc:"Of its key"`
+	Revoked     bool      `db:"revoked" json:"revoked" doc:"Its access was withdrawn"`
+	ASN         int64     `db:"asn" json:"asn,omitempty"`
+	RouterID    string    `db:"router_id" json:"router_id,omitempty"`
+	Listen      []string  `db:"listen" json:"listen,omitempty"`
+	BGPPort     int       `db:"bgp_port" json:"bgp_port,omitempty"`
+	BMPPort     int       `db:"bmp_port" json:"bmp_port,omitempty"`
+	MaxPrefixes int       `db:"max_prefixes" json:"max_prefixes,omitempty"`
 }
 
 // Collectors lists collectors. One that has not been heard from recently
@@ -34,11 +43,18 @@ type Collector struct {
 func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
 		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem, refused,
-		CASE WHEN config_sent = config_applied THEN 'applied' WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors ORDER BY id`)
+		joined, revoked_at IS NOT NULL AS revoked, asn, router_id, listen, bgp_port, bmp_port, max_prefixes,
+		coalesce((SELECT fingerprint FROM collector_keys k WHERE k.collector = c.id), '') AS fingerprint,
+		CASE WHEN config_sent = config_applied THEN 'applied' WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors c ORDER BY id`)
 }
 
-// CollectorOnline registers a stream.
+// CollectorOnline registers a stream. A collector that joined has to be known:
+// it may have been removed a moment ago.
 func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
+	if c.Joined {
+		return s.exec(ctx, `UPDATE collectors SET version = $2, remote_addr = $3, boot_id = greatest(boot_id, $4), connected_at = now(), last_seen = now(),
+			connected = true, stream = $5, refused = '' WHERE id = $1 AND joined AND revoked_at IS NULL`, c.ID, c.Version, c.RemoteAddr, c.BootID, c.Stream)
+	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id, stream) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO UPDATE SET location = excluded.location, version = excluded.version, remote_addr = excluded.remote_addr,
 		  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true,
@@ -78,8 +94,12 @@ func Unstorable(err error) bool {
 	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "54"))
 }
 
-// DeleteCollector forgets a retired collector and its peers.
+// DeleteCollector forgets a retired collector, its key, its peers and their
+// routes.
 func (s *Store) DeleteCollector(ctx context.Context, id string) error {
+	if err := s.Disown(ctx, id, "the collector was removed"); err != nil {
+		return err
+	}
 	return s.exec(ctx, "DELETE FROM collectors WHERE id = $1", id)
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -23,10 +24,13 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
+	"github.com/jvoss/bgpexplorer/internal/auth"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/join"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/obs"
+	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -53,6 +57,9 @@ type Server struct {
 	hub      *live.Hub
 	box      *alert.Box
 	beat     time.Duration
+	identity atomic.Pointer[pki.Identity]
+	asking   *auth.Limiter // Collectors that prove a key, by network.
+	joining  chan struct{} // Slots for those that ask to join.
 
 	streams         prometheus.Gauge
 	batches, stored *prometheus.CounterVec
@@ -65,6 +72,7 @@ type Server struct {
 func New(routes *routestore.Store, meta *metastore.Store, pub *live.Publisher, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
 	s := &Server{
 		routes: routes, meta: meta, pub: pub, log: log, insecure: allowInsecure, beat: heartbeat,
+		asking: auth.NewLimiter(joinRate, joinBurst), joining: make(chan struct{}, maxJoining),
 		streams:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "bgpx_ingest_streams", Help: "Connected collectors."}),
 		batches:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_batches_total", Help: "Batches stored."}, []string{"collector"}),
 		stored:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_route_changes_total", Help: "Route changes stored."}, []string{"collector"}),
@@ -103,6 +111,11 @@ func (s *Server) GRPC(creds credentials.TransportCredentials) *grpc.Server {
 // Stream serves one collector until it disconnects.
 func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	ctx := st.Context()
+	// Who it is comes first. Whoever is nobody does not get to send anything.
+	who, err := s.identify(ctx)
+	if err != nil {
+		return err
+	}
 	first, err := st.Recv()
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "expected a hello")
@@ -111,9 +124,8 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	if hello.GetCollectorId() == "" || hello.GetBootId() == 0 {
 		return status.Error(codes.InvalidArgument, "expected a hello")
 	}
-	id := hello.GetCollectorId()
-	remote, err := s.authenticate(ctx, id)
-	if err != nil {
+	id, remote := hello.GetCollectorId(), who.remote
+	if err := s.authorize(ctx, who, id); err != nil {
 		s.log.Warn("refused collector", "collector", id, "remote", remote, "error", err)
 		return err
 	}
@@ -123,8 +135,8 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	}
 	stream := rand.Text()
 	if err := s.meta.CollectorOnline(ctx, &metastore.Collector{
-		Stream: stream,
-		ID:     id, Location: hello.GetLocation(), Version: hello.GetVersion(), RemoteAddr: remote,
+		Stream: stream, Joined: who.key != "",
+		ID: id, Location: hello.GetLocation(), Version: hello.GetVersion(), RemoteAddr: remote,
 		BootID: int64(hello.GetBootId()), //nolint:gosec // nanoseconds fit until 2262
 	}); err != nil {
 		log.Error("could not register collector", "error", err)
@@ -155,46 +167,100 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	if err := send(&pb.StreamResponse{}); err != nil {
 		return fmt.Errorf("acknowledge hello: %w", err)
 	}
+	denied := make(chan struct{}, 1)
 	if s.hub != nil {
 		cctx, stop := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			obs.Keep(cctx, log, "collector configuration", func(ctx context.Context) { s.configure(ctx, id, log, send) })
+			obs.Keep(cctx, log, "collector configuration", func(ctx context.Context) { s.configure(ctx, id, who.key, log, send, denied) })
 		}()
 		defer func() { stop(); <-done }() // Nobody may send once this function returns.
 	}
-	tracker, idle := syncTracker{}, standby{}
+	d := &delivery{s: s, st: st, id: id, send: send, tracker: syncTracker{}, log: log}
+	ended := make(chan error, 1)
+	rctx, halt := context.WithCancel(ctx)
+	defer halt()
+	go func() { ended <- obs.Try(func() error { return d.receive(rctx) }) }()
+	select {
+	case err := <-ended:
+		return err
+	case <-denied:
+	}
+	// Its access was withdrawn. What it sent until now goes too, so nothing may
+	// be stored after this.
+	halt()
+	d.stop()
+	log.Warn("ended the connection of a collector that is no longer accepted", "remote", remote)
+	if err := s.meta.DisownRevoked(context.WithoutCancel(ctx), id); err != nil {
+		log.Error("could not withdraw the routes of a collector", "error", err)
+	}
+	return status.Error(codes.PermissionDenied, join.Denied)
+}
+
+// delivery is what one collector sends over one connection.
+type delivery struct {
+	s       *Server
+	st      pb.CollectorService_StreamServer
+	id      string
+	send    func(*pb.StreamResponse) error
+	tracker syncTracker
+	idle    standby
+	log     *slog.Logger
+
+	mu   sync.Mutex // Held while something is stored.
+	over bool
+}
+
+func (d *delivery) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.over = true
+}
+
+func (d *delivery) receive(ctx context.Context) error {
 	for {
-		req, err := st.Recv()
-		if errors.Is(err, io.EOF) || ctx.Err() != nil {
-			return nil
-		}
-		if err != nil {
+		req, err := d.st.Recv()
+		switch {
+		case errors.Is(err, io.EOF), ctx.Err() != nil:
+			return nil //nolint:nilerr // the connection has ended
+		case err != nil:
 			return fmt.Errorf("receive batch: %w", err)
 		}
-		if r := req.GetConfigStatus(); r != nil {
-			if err := s.meta.ConfigReported(ctx, id, r.GetRevision(), r.GetProblem()); err != nil {
-				log.Error("could not record the state of the configuration", "error", err)
-			}
-			continue
-		}
-		b := req.GetBatch()
-		if b.GetSeq() == 0 {
-			return status.Error(codes.InvalidArgument, "expected a batch")
-		}
-		if err := s.onTime(ctx, id, newest(b), log); err != nil {
+		if err := d.take(ctx, req); err != nil {
 			return err
 		}
-		if err := s.store(ctx, id, b, tracker, &idle, log); err != nil {
-			// The collector keeps the batch and sends it again.
-			log.Error("could not store batch", "error", err, "seq", b.GetSeq())
-			return status.Error(codes.Unavailable, "storage is unavailable")
-		}
-		if err := send(&pb.StreamResponse{AckBootId: b.GetBootId(), AckSeq: b.GetSeq()}); err != nil {
-			return fmt.Errorf("acknowledge batch: %w", err)
-		}
 	}
+}
+
+func (d *delivery) take(ctx context.Context, req *pb.StreamRequest) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.over {
+		return status.Error(codes.PermissionDenied, join.Denied)
+	}
+	if r := req.GetConfigStatus(); r != nil {
+		if err := d.s.meta.ConfigReported(ctx, d.id, r.GetRevision(), r.GetProblem()); err != nil {
+			d.log.Error("could not record the state of the configuration", "error", err)
+		}
+		return nil
+	}
+	b := req.GetBatch()
+	if b.GetSeq() == 0 {
+		return status.Error(codes.InvalidArgument, "expected a batch")
+	}
+	if err := d.s.onTime(ctx, d.id, newest(b), d.log); err != nil {
+		return err
+	}
+	if err := d.s.store(ctx, d.id, b, d.tracker, &d.idle, d.log); err != nil {
+		// The collector keeps the batch and sends it again.
+		d.log.Error("could not store batch", "error", err, "seq", b.GetSeq())
+		return status.Error(codes.Unavailable, "storage is unavailable")
+	}
+	if err := d.send(&pb.StreamResponse{AckBootId: b.GetBootId(), AckSeq: b.GetSeq()}); err != nil {
+		return fmt.Errorf("acknowledge batch: %w", err)
+	}
+	return nil
 }
 
 // newest returns the time of the last thing in a batch.
@@ -223,24 +289,48 @@ func (s *Server) onTime(ctx context.Context, id string, t uint64, log *slog.Logg
 	return status.Error(codes.FailedPrecondition, why)
 }
 
-// authenticate ties the claimed identity to the client certificate.
-func (s *Server) authenticate(ctx context.Context, id string) (string, error) {
+// identity is what a connection has proven.
+type identity struct {
+	collector string // Empty for one without any proof, in a lab.
+	key       string // Its fingerprint. Empty for one with a certificate.
+	remote    string
+}
+
+func (s *Server) identify(ctx context.Context) (identity, error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return "", status.Error(codes.Unauthenticated, "no peer information")
+		return identity{}, status.Error(codes.Unauthenticated, "no peer information")
 	}
-	remote := p.Addr.String()
-	ti, ok := p.AuthInfo.(credentials.TLSInfo)
-	if !ok || len(ti.State.VerifiedChains) == 0 {
-		if s.insecure {
-			return remote, nil
+	who := identity{remote: p.Addr.String()}
+	switch info := p.AuthInfo.(type) {
+	case keyInfo:
+		who.collector, who.key = info.collector, info.fingerprint
+		return who, nil
+	case credentials.TLSInfo:
+		if len(info.State.VerifiedChains) > 0 {
+			who.collector = info.State.VerifiedChains[0][0].Subject.CommonName
+			return who, nil
 		}
-		return remote, status.Error(codes.Unauthenticated, "a client certificate is required")
 	}
-	if cn := ti.State.VerifiedChains[0][0].Subject.CommonName; cn != id {
-		return remote, status.Errorf(codes.PermissionDenied, "certificate for %q cannot act as %q", cn, id)
+	if s.insecure {
+		return who, nil
 	}
-	return remote, nil
+	return who, status.Error(codes.Unauthenticated, "a client certificate is required")
+}
+
+// authorize ties the name that a collector claims to what it has proven.
+func (s *Server) authorize(ctx context.Context, who identity, id string) error {
+	if who.collector != id && !s.insecure {
+		return status.Errorf(codes.PermissionDenied, "certificate for %q cannot act as %q", who.collector, id)
+	}
+	ok, err := s.meta.Admitted(ctx, id, who.key)
+	if err != nil {
+		return status.Error(codes.Unavailable, "storage is unavailable")
+	}
+	if !ok {
+		return status.Error(codes.PermissionDenied, join.Denied)
+	}
+	return nil
 }
 
 func (s *Server) heartbeat(ctx context.Context, id, stream string, done <-chan struct{}) {

@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Sets up deploy/compose as its instructions say, in a throwaway folder, signs in
-# over HTTPS and waits for the collector. Needs docker and curl. KEEP=1 leaves it
-# running.
+# over HTTPS, adds a collector the way the web interface does, and accepts it.
+# Needs docker, curl and jq. KEEP=1 leaves it running.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=bgpx-compose-test
+box=bgpx-compose-test-collector
 # shellcheck disable=SC2329 # The trap calls it.
 cleanup() {
   code=$?
   [[ $code -eq 0 ]] || (cd "$tmp" && docker compose logs --tail 40) || true
+  if [[ $code -ne 0 ]]; then docker logs "$box" 2>&1 | tail -20 || true; fi
   if [[ -n "${KEEP:-}" ]]; then echo "Left running in $tmp"; else
+    docker rm -f -v "$box" >/dev/null 2>&1 || true
+    docker volume rm "$box" >/dev/null 2>&1 || true
     (cd "$tmp" && docker compose down -v --timeout 5 >/dev/null 2>&1) || true
     rm -rf "$tmp"
   fi
@@ -18,18 +22,15 @@ cleanup() {
 }
 trap cleanup EXIT
 cp -R deploy/compose/. "$tmp"
-for t in server collector; do
-  image=$(sed -n "s/^ *image: *\([^ ]*bgpx-$t:[^ ]*\).*/\1/p" "$tmp/compose.yaml")
-  docker build -q --target "$t" -t "$image" . >/dev/null
-done
+image=$(sed -n 's/^ *image: *\([^ ]*bgpx-server:[^ ]*\).*/\1/p' "$tmp/compose.yaml")
+docker build -q --target server -t "$image" . >/dev/null
+docker build -q --target collector -t "${image/bgpx-server/bgpx-collector}" . >/dev/null
 
 cd "$tmp"
 ./setup.sh localhost >/dev/null
-before=$(cat secrets/* pki/*/*.key .env | sha256sum)
+before=$(cat secrets/* .env | sha256sum)
 ./setup.sh localhost >/dev/null
-[[ $before == "$(cat secrets/* pki/*/*.key .env | sha256sum)" ]] || { echo "Running setup again replaced something" >&2; exit 1; }
-./setup.sh collector fra-1 >/dev/null
-[[ -s pki/fra-1/fra-1.key && -s pki/fra-1/ca.crt ]]
+[[ $before == "$(cat secrets/* .env | sha256sum)" ]] || { echo "Running setup again replaced something" >&2; exit 1; }
 
 # Ports that need no rights and that the machine is unlikely to use.
 cat >> .env <<'END'
@@ -40,18 +41,37 @@ INGEST_PORT=17443
 METRICS_PORT=19100
 PUBLIC_URL=https://localhost:18443
 END
-sed -i -e 's/127.0.0.1:7443/127.0.0.1:17443/' -e 's/0.0.0.0:11019/127.0.0.1:21019/' -e 's/^  router_id.*/&\n  listen: ["127.0.0.1:21179"]/' config/collector.yaml
 docker compose up -d --wait --wait-timeout 180
 printf 'a long password\n' | docker compose exec -T server /bgpx-server user create ada admin
 site=https://localhost:18443/api/v1
 ask() { curl -fsS -k -b cookies -c cookies -H "Origin: https://localhost:18443" -H 'Content-Type: application/json' "$@"; }
 ask -o /dev/null -d '{"username":"ada","password":"a long password"}' "$site/auth/login"
-for _ in $(seq 30); do
-  if [[ $(ask "$site/collectors") == *'"connected":true'* ]]; then
-    echo "The site answers, and the collector is connected."
-    exit 0
-  fi
-  sleep 1
-done
-echo "The collector did not connect" >&2
-exit 1
+joining=$site/collector-joining
+ask -X PUT -d '{"enabled":true,"address":"127.0.0.1:17443"}' "$joining"
+key=$(ask "$joining" | jq -r .fingerprint)
+docker run -d --name "$box" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$box:/var/lib/bgpx" -e BGPX_SERVER=127.0.0.1:17443 -e BGPX_SERVER_KEY="$key" -e BGPX_COLLECTOR_NAME=fra-1 \
+  -e BGPX_METRICS_LISTEN=127.0.0.1:19101 "${image/bgpx-server/bgpx-collector}" >/dev/null
+
+# until SECONDS WHAT COMMAND... waits until the command succeeds.
+until_ok() {
+  local n=$1 what=$2
+  shift 2
+  for _ in $(seq "$n"); do "$@" && return; sleep 1; done
+  echo "$what" >&2
+  exit 1
+}
+waits() { mine=$(ask "$joining" | jq -er '.requests[0].fingerprint'); }
+online() { ask "$site/collectors" | jq -e '.items[0] | .connected and .config_state == "applied"' >/dev/null; }
+listens() { (exec 3<>/dev/tcp/127.0.0.1/21179) 2>/dev/null; }
+silent() { ! listens; }
+until_ok 30 "The collector did not ask to join" waits
+[[ $(docker logs "$box" 2>&1) == *"$mine"* ]] || { echo "The log of the collector does not show its key" >&2; exit 1; }
+ask -d '{"id":"fra-1","asn":64500,"router_id":"192.0.2.10","listen":["127.0.0.1"],"bgp_port":21179}' "$joining/requests/$mine/accept"
+until_ok 30 "The collector did not connect" online
+until_ok 10 "The collector does not take BGP" listens
+docker restart "$box" >/dev/null
+until_ok 30 "The collector did not come back after a restart" listens
+ask -X POST "$site/collectors/fra-1/revoke"
+until_ok 30 "The collector goes on after its access was revoked" silent
+echo "The site answers, and a collector was added, accepted, restarted and revoked."

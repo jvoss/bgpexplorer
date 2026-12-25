@@ -29,8 +29,8 @@ settings:
   # behind it as one person.
   # BGPX_TRUSTED_PROXIES: 10.0.0.0/8
 
-# Certificates between collectors and the server. Either make them with
-# "bgpx-server pki" and put them into Secrets with ca.crt, tls.crt and tls.key,
+# Collectors that you add in the web interface need no certificates. Those in
+# "collectors" below do. Either make them with "bgpx-server pki" and put them into Secrets with ca.crt, tls.crt and tls.key,
 # or let cert-manager do it with a CA issuer that only bgpexplorer uses.
 certManager:
   enabled: false
@@ -47,10 +47,13 @@ web:
 ingest:
   replicas: 2
   resources: { requests: { cpu: 500m, memory: 512Mi }, limits: { memory: 2Gi } }
-  # Empty means RELEASE-bgpexplorer-ingest-tls.
+  # The certificate of the server. Empty means RELEASE-bgpexplorer-ingest-tls, if
+  # there are "collectors" or certManager is enabled, and none otherwise.
   tlsSecret: ""
-  # LoadBalancer, for collectors outside of the cluster.
-  service: { type: ClusterIP, port: 7443, annotations: {} }
+  # LoadBalancer, for collectors outside of the cluster. It must pass TCP through
+  # and not end TLS. "Local" keeps their addresses, which the web interface shows
+  # and limits use. List them in networkPolicy.collectorCIDRs too.
+  service: { type: ClusterIP, port: 7443, externalTrafficPolicy: Local, annotations: {} }
   # Names besides those inside the cluster, for certificates from cert-manager.
   hosts: []
 
@@ -71,7 +74,8 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
 
-# Collectors in this cluster. Those elsewhere run with deploy/collector.
+# Collectors in this cluster, with certificates. Add those elsewhere in the web
+# interface, under Peering.
 collectors: []
   # - id: fra-1               # The name in its certificate.
   #   location: Frankfurt

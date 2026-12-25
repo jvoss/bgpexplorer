@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +81,14 @@ func bmpRouter(n *pb.Neighbor) BMPRouter {
 // merge adds the server's part to a file. skipped names what the file already has.
 func merge(file *Config, managed *pb.Config) (merged *Config, skipped []string) {
 	c := *file
+	if x := managed.GetSettings(); x != nil {
+		c.ID, c.Location = x.GetCollectorId(), x.GetLocation()
+		if file.alone() {
+			skipped = append(skipped, "bgp and bmp settings")
+		} else {
+			c.configure(x)
+		}
+	}
 	c.BGP.Neighbors, c.BMP.Routers = slices.Clone(file.BGP.Neighbors), slices.Clone(file.BMP.Routers)
 	taken := map[string]bool{}
 	key := func(protocol, address string) string {
@@ -119,6 +131,64 @@ func merge(file *Config, managed *pb.Config) (merged *Config, skipped []string) 
 	return &c, skipped
 }
 
+// configure takes over what the server says the collector should do.
+func (c *Config) configure(x *pb.Settings) {
+	if x.GetMaxPrefixes() > 0 {
+		c.BGP.MaxPrefixes = int(x.GetMaxPrefixes())
+	}
+	listen := x.GetListen()
+	if len(listen) == 0 {
+		listen = []string{"0.0.0.0", "::"}
+	}
+	if x.GetAsn() != 0 {
+		c.BGP.ASN, c.BGP.RouterID, c.BGP.Listen = x.GetAsn(), x.GetRouterId(), nil
+		for _, l := range listen {
+			c.BGP.Listen = append(c.BGP.Listen, net.JoinHostPort(l, strconv.FormatUint(uint64(x.GetBgpPort()), 10)))
+		}
+	}
+	if x.GetBmpPort() != 0 {
+		c.BMP.Listen = net.JoinHostPort("", strconv.FormatUint(uint64(x.GetBmpPort()), 10))
+		if len(x.GetListen()) > 0 {
+			c.BMP.Listen = net.JoinHostPort(x.GetListen()[0], strconv.FormatUint(uint64(x.GetBmpPort()), 10))
+		}
+	}
+}
+
+// CheckSettings reports what is wrong with a collector's settings.
+func CheckSettings(x *pb.Settings) error {
+	for _, l := range x.GetListen() {
+		if _, err := netip.ParseAddr(l); err != nil {
+			return fmt.Errorf("%q is not an address of a machine", l)
+		}
+	}
+	if x.GetAsn() == 0 {
+		return nil
+	}
+	if a, err := netip.ParseAddr(x.GetRouterId()); err != nil || !a.Is4() || a.IsUnspecified() {
+		return errors.New("the router ID must look like an IPv4 address")
+	}
+	c := &Config{}
+	c.configure(x)
+	sc, err := c.Speaker()
+	if err != nil {
+		return err
+	}
+	return sc.Validate()
+}
+
+// anew tells whether settings differ in a way that needs a fresh start.
+func anew(a, b *pb.Settings) bool {
+	plain := func(x *pb.Settings) *pb.Settings {
+		c, _ := proto.Clone(x).(*pb.Settings)
+		if c == nil {
+			c = &pb.Settings{}
+		}
+		c.CollectorId, c.Location = "", ""
+		return c
+	}
+	return !proto.Equal(plain(a), plain(b))
+}
+
 // Reload applies neighbor, BMP router and location changes from the file.
 // Other settings need a restart.
 func (c *Collector) Reload(ctx context.Context, file *Config) error {
@@ -137,28 +207,61 @@ func (c *Collector) Reload(ctx context.Context, file *Config) error {
 func (c *Collector) Manage(ctx context.Context, managed *pb.Config) *pb.ConfigStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.file.alone() && anew(c.managed.GetSettings(), managed.GetSettings()) {
+		next, _ := merge(c.file, managed)
+		if err := next.validate(); err != nil {
+			c.log.Error("cannot use the settings from the server, keeping the running ones", "error", err)
+			return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: err.Error()}
+		}
+		if err := c.remember(managed); err != nil {
+			c.log.Error("could not store the settings from the server", "error", err)
+			return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: "the settings could not be stored on disk: " + err.Error()}
+		}
+		c.log.Info("starting again with new settings from the server")
+		c.again()
+		return nil
+	}
 	next, skipped := merge(c.file, managed)
 	if err := c.apply(ctx, next); err != nil {
 		c.log.Error("cannot use the configuration from the server, keeping the running one", "error", err)
 		return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: err.Error()}
 	}
 	c.managed = managed
-	var problems []string
-	if err := c.remember(managed); err != nil {
-		c.log.Error("could not store the configuration from the server", "error", err)
-		problems = append(problems, "the configuration is in use but could not be stored on disk")
-	}
-	if len(skipped) > 0 {
-		problems = append(problems, "the collector's own file already has "+strings.Join(skipped, ", ")+", and it wins")
-	}
-	if c.speaker == nil && slices.ContainsFunc(managed.GetNeighbors(), func(n *pb.Neighbor) bool { return n.GetProtocol() != "bmp" }) {
-		problems = append(problems, "the collector's file has no bgp.asn and bgp.router_id, so it cannot speak BGP")
-	}
-	if c.station == nil && slices.ContainsFunc(managed.GetNeighbors(), func(n *pb.Neighbor) bool { return n.GetProtocol() == "bmp" }) {
-		problems = append(problems, "the collector's file has no bmp.listen, so it cannot receive BMP")
+	c.skipped, c.unsaved = skipped, c.remember(managed)
+	if c.unsaved != nil {
+		c.log.Error("could not store the configuration from the server", "error", c.unsaved)
 	}
 	c.log.Info("configuration from the server applied", "revision", managed.GetRevision(), "neighbors", len(managed.GetNeighbors()))
-	return &pb.ConfigStatus{Revision: managed.GetRevision(), Problem: strings.Join(problems, "; ")}
+	return c.status()
+}
+
+// status says which configuration is in use and what is wrong with it. The
+// caller holds the lock.
+func (c *Collector) status() *pb.ConfigStatus {
+	var problems []string
+	if c.unsaved != nil {
+		problems = append(problems, "the configuration is in use but could not be stored on disk")
+	}
+	if len(c.skipped) > 0 {
+		problems = append(problems, "the collector's own file already has "+strings.Join(c.skipped, ", ")+", and it wins")
+	}
+	where := "the collector's file has"
+	if !c.file.alone() {
+		where = "its settings have"
+	}
+	wants := func(bmp bool) bool {
+		return slices.ContainsFunc(c.managed.GetNeighbors(), func(n *pb.Neighbor) bool { return (n.GetProtocol() == "bmp") == bmp })
+	}
+	if c.speaker == nil && wants(false) {
+		problems = append(problems, where+" no AS number and router ID, so it cannot speak BGP")
+	}
+	if c.station == nil && wants(true) {
+		problems = append(problems, where+" no BMP port, so it cannot receive BMP")
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.unbound)) {
+		problems = append(problems, c.unbound[name])
+	}
+	return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: strings.Join(problems, "; ")}
 }
 
 func (c *Collector) apply(ctx context.Context, cfg *Config) error {
@@ -203,12 +306,20 @@ func (c *Collector) remember(managed *pb.Config) error {
 	return nil
 }
 
-func (c *Collector) remembered() *pb.Config {
-	b, err := os.ReadFile(filepath.Join(c.cfg.Spool.Dir, managedFile))
-	m := &pb.Config{}
-	if err == nil {
-		err = proto.Unmarshal(b, m)
+func stored(dir string) (*pb.Config, error) {
+	b, err := os.ReadFile(filepath.Join(dir, managedFile)) //nolint:gosec // inside the data directory
+	if err != nil {
+		return nil, fmt.Errorf("read stored configuration: %w", err)
 	}
+	m := &pb.Config{}
+	if err := proto.Unmarshal(b, m); err != nil {
+		return nil, fmt.Errorf("read stored configuration: %w", err)
+	}
+	return m, nil
+}
+
+func (c *Collector) remembered() *pb.Config {
+	m, err := stored(c.cfg.Spool.Dir)
 	if err == nil {
 		merged, _ := merge(c.file, m)
 		err = merged.validate()

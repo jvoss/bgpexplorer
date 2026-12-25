@@ -584,7 +584,7 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	cs, err := d.meta.Collectors(ctx)
 	for _, c := range cs {
 		// Collectors reconnect within seconds when a server restarts.
-		if !c.Connected && time.Since(c.LastSeen) >= d.cfg.CollectorGrace {
+		if !c.Connected && !c.Revoked && time.Since(c.LastSeen) >= d.cfg.CollectorGrace {
 			p.add(metastore.Anomaly{Kind: KindCollectorDown, Severity: Critical, Collector: c.ID, Title: fmt.Sprintf("Collector %s is offline", c.ID)},
 				map[string]any{"last_seen": c.LastSeen}, c.ID)
 		}

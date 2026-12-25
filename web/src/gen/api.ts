@@ -694,6 +694,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collector-joining": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How collectors join, who asks to, and which codes are open
+         * @description Requires the admin role.
+         */
+        get: operations["collector-joining"];
+        /**
+         * Decide whether and from where collectors may ask to join
+         * @description Requires the admin role.
+         */
+        put: operations["set-collector-joining"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collector-joining/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a code that lets one collector in without asking
+         * @description Requires the admin role.
+         */
+        post: operations["create-collector-code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collector-joining/codes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Make a code useless
+         * @description Requires the admin role.
+         */
+        delete: operations["delete-collector-code"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collector-joining/requests/{key}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a collector in. Compare its key first
+         * @description Requires the admin role.
+         */
+        post: operations["accept-collector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collector-joining/requests/{key}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn a request down. The key cannot ask again
+         * @description Requires the admin role.
+         */
+        post: operations["refuse-collector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collectors": {
         parameters: {
             query?: never;
@@ -722,13 +826,57 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /**
+         * Change what a collector does. Its sessions start again unless only the location changes
+         * @description Requires the admin role.
+         */
+        put: operations["update-collector"];
         post?: never;
         /**
-         * Forget a retired collector
+         * Forget a retired collector, its key and its routes. History stays
          * @description Requires the admin role.
          */
         delete: operations["delete-collector"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collectors/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let a collector in again
+         * @description Requires the admin role.
+         */
+        post: operations["restore-collector"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collectors/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cut a collector off at once and withdraw its routes
+         * @description Requires the admin role.
+         */
+        post: operations["revoke-collector"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2292,7 +2440,19 @@ export interface components {
             /** Format: int64 */
             withdraws: number;
         };
+        CodeOut: {
+            /** @description Shown only now */
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         Collector: {
+            /** Format: int64 */
+            asn?: number;
+            /** Format: int64 */
+            bgp_port?: number;
+            /** Format: int64 */
+            bmp_port?: number;
             config_problem?: string;
             /**
              * @description Whether the collector uses the neighbors and locations set here
@@ -2302,14 +2462,101 @@ export interface components {
             connected: boolean;
             /** Format: date-time */
             connected_at: string;
+            /** @description Of its key */
+            fingerprint?: string;
             id: string;
+            /** @description It has a key of its own, and its settings come from here */
+            joined: boolean;
             /** Format: date-time */
             last_seen: string;
+            listen?: string[];
             location: string;
+            /** Format: int64 */
+            max_prefixes?: number;
             /** @description Why the server refuses the collector */
             refused?: string;
             remote_address: string;
+            /** @description Its access was withdrawn */
+            revoked: boolean;
+            router_id?: string;
             version: string;
+        };
+        CollectorCode: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: int64 */
+            id: number;
+            replace: boolean;
+            settings: components["schemas"]["CollectorSettings"];
+        };
+        CollectorInput: {
+            /**
+             * Format: int32
+             * @description 0 speaks no BGP
+             */
+            asn?: number;
+            /**
+             * Format: int64
+             * @description 0 means 179
+             */
+            bgp_port?: number;
+            /**
+             * Format: int64
+             * @description 0 takes no BMP
+             */
+            bmp_port?: number;
+            /** @description Addresses to listen on. Empty means all of them */
+            listen?: string[];
+            /** @description Where the collector stands */
+            location?: string;
+            /**
+             * Format: int64
+             * @description Of one router, 0 for the default
+             */
+            max_prefixes?: number;
+            /** @description Looks like an IPv4 address. Needed for BGP */
+            router_id?: string;
+        };
+        CollectorKey: {
+            fingerprint: string;
+            /** Format: date-time */
+            first_seen: string;
+            /** Format: date-time */
+            last_seen: string;
+            location: string;
+            /** @description What it asks to be called */
+            name: string;
+            remote_address: string;
+            /** @enum {string} */
+            state: "waiting" | "refused";
+            version: string;
+        };
+        CollectorSettings: {
+            /**
+             * Format: int64
+             * @description 0 speaks no BGP
+             */
+            asn: number;
+            /** Format: int64 */
+            bgp_port: number;
+            /**
+             * Format: int64
+             * @description 0 takes no BMP
+             */
+            bmp_port: number;
+            id: string;
+            /** @description Addresses that it listens on. Empty means all of them */
+            listen: string[];
+            location: string;
+            /**
+             * Format: int64
+             * @description Of one router, 0 for the default
+             */
+            max_prefixes: number;
+            router_id: string;
         };
         CommunityInput: {
             /** @description 65500:100, 65500:1:200, a range as in 65500:0-100, x for one digit, or nnn for any number */
@@ -2378,6 +2625,44 @@ export interface components {
             topic?: string;
             /** @description For webhooks. pagerduty needs none */
             url?: string;
+        };
+        "Create-collector-codeRequest": {
+            /**
+             * Format: int32
+             * @description 0 speaks no BGP
+             */
+            asn?: number;
+            /**
+             * Format: int64
+             * @description 0 means 179
+             */
+            bgp_port?: number;
+            /**
+             * Format: int64
+             * @description 0 takes no BMP
+             */
+            bmp_port?: number;
+            /**
+             * Format: int64
+             * @description How long the code works
+             * @default 24
+             */
+            hours: number;
+            /** @description Lowercase letters, digits, dots and dashes. It cannot change later */
+            id: string;
+            /** @description Addresses to listen on. Empty means all of them */
+            listen?: string[];
+            /** @description Where the collector stands */
+            location?: string;
+            /**
+             * Format: int64
+             * @description Of one router, 0 for the default
+             */
+            max_prefixes?: number;
+            /** @description Take the place of the collector that has this name. Its key or certificate stops working */
+            replace?: boolean;
+            /** @description Looks like an IPv4 address. Needed for BGP */
+            router_id?: string;
         };
         "Create-userRequest": {
             password: string;
@@ -2599,6 +2884,23 @@ export interface components {
         ImportResult: {
             /** Format: int64 */
             imported: number;
+        };
+        JoiningOut: {
+            /** @description Where collectors reach this server, with the port */
+            address: string;
+            /** @description Codes that were not used yet */
+            codes: components["schemas"]["CollectorCode"][];
+            /** @description Whether a collector without a code may ask */
+            enabled: boolean;
+            fingerprint: string;
+            /** @description The container image of the collector that fits this server */
+            image: string;
+            /** @description Why collectors cannot join with a key */
+            problem?: string;
+            /** @description Where they may ask from. Empty means anywhere */
+            ranges: string[];
+            /** @description Who asks, or was refused */
+            requests: components["schemas"]["CollectorKey"][];
         };
         KeyList: {
             items: components["schemas"]["APIKey"][];
@@ -3230,6 +3532,38 @@ export interface components {
             vlan?: string;
             vrf?: string;
         };
+        NewCollector: {
+            /**
+             * Format: int32
+             * @description 0 speaks no BGP
+             */
+            asn?: number;
+            /**
+             * Format: int64
+             * @description 0 means 179
+             */
+            bgp_port?: number;
+            /**
+             * Format: int64
+             * @description 0 takes no BMP
+             */
+            bmp_port?: number;
+            /** @description Lowercase letters, digits, dots and dashes. It cannot change later */
+            id: string;
+            /** @description Addresses to listen on. Empty means all of them */
+            listen?: string[];
+            /** @description Where the collector stands */
+            location?: string;
+            /**
+             * Format: int64
+             * @description Of one router, 0 for the default
+             */
+            max_prefixes?: number;
+            /** @description Take the place of the collector that has this name. Its key or certificate stops working */
+            replace?: boolean;
+            /** @description Looks like an IPv4 address. Needed for BGP */
+            router_id?: string;
+        };
         NewDestination: {
             destination: components["schemas"]["AlertDestination"];
             /** @description Signs webhooks. Shown once */
@@ -3763,6 +4097,13 @@ export interface components {
             query?: string;
             /** @description Router names, for session events */
             routers?: string[];
+        };
+        "Set-collector-joiningRequest": {
+            /** @description Such as bgp.example.net:7443 */
+            address?: string;
+            enabled: boolean;
+            /** @description Empty means from anywhere */
+            ranges?: string[];
         };
         "Set-source-policyRequest": {
             allow_private: boolean;
@@ -6796,6 +7137,398 @@ export interface operations {
             };
         };
     };
+    "collector-joining": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoiningOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-collector-joining": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Set-collector-joiningRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-collector-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Create-collector-codeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-collector-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "accept-collector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCollector"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "refuse-collector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Fingerprint of the collector's key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     collectors: {
         parameters: {
             query?: never;
@@ -6852,7 +7585,206 @@ export interface operations {
             };
         };
     };
+    "update-collector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectorInput"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "delete-collector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "restore-collector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-collector": {
         parameters: {
             query?: never;
             header?: never;

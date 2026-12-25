@@ -55,9 +55,10 @@ services:
       BGPX_RPKI_REFRESH_MINUTES: "5"
       BGPX_UNASSIGNED_SPACE_SOURCES: /var/lib/bgpx/unassigned.txt
       BGPX_SECRET_KEY: a key for the lab that is not a secret
+      BGPX_COLLECTOR_IMAGE: bgpx-collector:dev # The one that "make dev" builds.
       BGPX_RETENTION_DAYS: "${RETENTION:-7}"
     volumes: ["lab:/var/lib/bgpx:ro"]
-    ports: ["${BIND:-127.0.0.1}:${PORT:-8080}:8080", "127.0.0.1:${METRICS_PORT:-9100}:9100"]
+    ports: ["${BIND:-127.0.0.1}:${PORT:-8080}:8080", "${BIND:-127.0.0.1}:${INGEST_PORT:-7443}:7443", "127.0.0.1:${METRICS_PORT:-9100}:9100"]
 
   # The simulated routers connect from many loopback addresses, so they share
   # one network namespace with the collectors. This container holds it, so that

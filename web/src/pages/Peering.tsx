@@ -9,6 +9,7 @@ import { term } from "../lib/scope";
 import { useCan } from "../lib/session";
 import { Choice, Confirm, Dialog, Empty, errorText, Field, Load, Notice, Status, Table, TextField } from "../ui/base";
 import { Find } from "../ui/route";
+import { Collectors } from "./Collectors";
 
 const words = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean);
 const number = (s: string): number => (s === "" ? 0 : Number(s));
@@ -507,14 +508,15 @@ function Locations({ of }: { of: Location[] }) {
 }
 
 /** Says whether the collectors work with what this page shows. */
-function Rollout({ of }: { of: Collector[] }) {
+function Rollout({ of: all }: { of: Collector[] }) {
+  const of = all.filter((c) => !c.revoked);
   const failed = of.filter((c) => c.config_state === "failed");
   const waiting = of.filter((c) => c.config_state === "pending");
   if (of.length === 0) return null;
   return (
     <div className="rollout">
       {of
-        .filter((c) => c.refused !== undefined)
+        .filter((c) => c.refused !== undefined && !c.revoked)
         .map((c) => (
           <Notice key={c.id} tone="critical">
             The server refuses {c.id}. {c.refused}
@@ -556,6 +558,7 @@ export function Peering() {
         <p>Who may send routes. Changes reach every collector at once and leave other sessions alone.</p>
       </div>
       <Rollout of={list} />
+      <Collectors />
       <Peers locations={locations.data?.items ?? []} collectors={list} />
       <Load of={locations}>{(l) => <Locations of={l.items} />}</Load>
     </>

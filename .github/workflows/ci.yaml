@@ -95,7 +95,7 @@ jobs:
       - name: Set up everything on one machine and sign in
         run: scripts/compose-test
       - name: A collector on a host of its own
-        run: docker compose -f deploy/collector/compose.yaml config -q
+        run: BGPX_SERVER=x:7443 BGPX_SERVER_KEY=x docker compose -f deploy/collector/compose.yaml config -q
 
   coverage:
     needs: [go, web]

@@ -13,7 +13,7 @@ settings. Secrets are not shown there.
 | --- | --- |
 | `BGPX_CLICKHOUSE_DSN` | ClickHouse, for routes and history |
 | `BGPX_POSTGRES_DSN` | PostgreSQL, for everything else |
-| `BGPX_INGEST_CA`, `BGPX_INGEST_CERT`, `BGPX_INGEST_KEY` | Certificates for collectors. Needed for the role `ingest` |
+| `BGPX_SECRET_KEY` | A random text of at least 32 characters: `openssl rand -base64 32`. It encrypts stored passwords and tokens, and the key that the server proves itself with to collectors |
 | `BGPX_TLS_CERT`, `BGPX_TLS_KEY` | Certificate of the web interface, unless a proxy ends TLS |
 
 ### Listening
@@ -27,7 +27,8 @@ settings. Secrets are not shown there.
 | `BGPX_INGEST_LISTEN` | `:7443` | Where collectors connect |
 | `BGPX_INGEST_ALLOW_INSECURE` | `false` | Take collectors without certificates. For tests only |
 | `BGPX_METRICS_LISTEN` | `127.0.0.1:9100`, in the image `0.0.0.0:9100` | Prometheus metrics, `/healthz` and `/readyz` |
-| `BGPX_SECRET_KEY` | | Encrypts stored passwords and tokens. Needed for BGP passwords, NetBox and alert destinations |
+| `BGPX_INGEST_CA`, `BGPX_INGEST_CERT`, `BGPX_INGEST_KEY` | | Certificates, for collectors that use them instead of joining with a key |
+| `BGPX_COLLECTOR_IMAGE` | the one of this release | The image that "Add collector" tells people to run, if you have a registry of your own |
 
 ### History
 
@@ -87,16 +88,30 @@ What to look for is not set here but in the web interface, under Anomalies.
 
 ## Collector
 
-A collector reads one YAML file. A key that it does not know is an error.
+A collector that you [add in the web interface](INSTALL.md#collectors) is managed there,
+and needs only these variables, which the command holds:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BGPX_SERVER` | needed | Host and port of the server |
+| `BGPX_SERVER_KEY` | needed | The key that the server has to show, `SHA256:…` |
+| `BGPX_COLLECTOR_NAME` | | The name that it asks for. The administrator decides |
+| `BGPX_JOIN_CODE` | | A one-time code that lets it in at once |
+| `BGPX_DATA_DIR` | `/var/lib/bgpx` | For its private key, its settings, and changes that wait for the server |
+| `BGPX_SPOOL_MAX_GB` | 10 | How much may wait. Once full, the sessions wait too |
+| `BGPX_METRICS_LISTEN` | `127.0.0.1:9101` | Prometheus metrics. `off` for none |
+
+Otherwise it reads one YAML file. A key that it does not know is an error.
 `bgpx-collector -check -config FILE` checks the file.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `id` | needed | Name of the collector, the same as in its certificate |
+| `id` | needed | Name of the collector, the same as in its certificate. Not needed with `server.fingerprint` |
 | `location` | | For routers without a location of their own |
 | `locations` | | Name of a location, and the source ranges of its routers |
 | `server.address` | needed | Host and port of the server |
-| `server.ca`, `server.cert`, `server.key` | needed | Files with the certificates |
+| `server.ca`, `server.cert`, `server.key` | needed, or `server.fingerprint` | Files with the certificates |
+| `server.fingerprint`, `server.join_code` | | Join with a key instead, like `BGPX_SERVER_KEY` and `BGPX_JOIN_CODE`. What the file does not set for BGP and BMP is managed in the web interface |
 | `server.name` | from the address | Name to expect in the server's certificate |
 | `server.insecure` | `false` | No TLS. For tests only |
 | `spool.dir` | needed | Where changes wait until the server has them |

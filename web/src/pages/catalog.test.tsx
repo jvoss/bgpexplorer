@@ -406,7 +406,6 @@ describe("the network", () => {
     });
     const [c] = items<Collector>("GET /collectors") as [Collector];
     on("GET /collectors", { items: [c, { ...c, id: "old", connected: false }] });
-    on("DELETE /collectors/old", undefined);
     const { user } = await open("/network");
     for (const t of ["Down", "Up, redundancy lost", "1 of 2 down"])
       expect(screen.getAllByText(t).length).toBeGreaterThan(0);
@@ -421,9 +420,7 @@ describe("the network", () => {
     await user.click(screen.getByLabelText("Only problems"));
     await user.type(screen.getByLabelText("Filter routers"), "x");
     expect(screen.getByText("No router matches")).toBeInTheDocument();
-    await pressIn(user, "old", "Remove");
-    await press(user, "Remove collector");
-    await closed();
+    expect(screen.getByText("Offline")).toBeInTheDocument();
   });
   test("starts empty", async () => {
     on("GET /peers", { items: [] });

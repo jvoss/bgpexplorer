@@ -74,8 +74,58 @@ CREATE TABLE collectors (
     -- When it last sent changes that had waited for long.
     behind_at    timestamptz NOT NULL DEFAULT 'epoch',
     -- Why the server refuses it.
-    refused      text NOT NULL DEFAULT ''
+    refused      text NOT NULL DEFAULT '',
+    -- What an administrator set here for a collector that joined with a key of
+    -- its own. One with a certificate has a file for this.
+    joined       boolean NOT NULL DEFAULT false,
+    asn          bigint NOT NULL DEFAULT 0,  -- 0 speaks no BGP.
+    router_id    text NOT NULL DEFAULT '',
+    listen       text[] NOT NULL DEFAULT '{}', -- Empty means every address.
+    bgp_port     int NOT NULL DEFAULT 179,
+    bmp_port     int NOT NULL DEFAULT 0,     -- 0 takes no BMP.
+    max_prefixes int NOT NULL DEFAULT 0,     -- 0 means the default.
+    settings_at  timestamptz NOT NULL DEFAULT now(),
+    -- Set while its access is withdrawn, whatever it identifies itself with.
+    revoked_at   timestamptz
 );
+
+-- Collectors identify themselves with a key that they made. One that nobody
+-- accepted yet can do nothing but wait.
+CREATE TABLE collector_keys (
+    fingerprint text PRIMARY KEY,
+    state       text NOT NULL CHECK (state IN ('waiting', 'refused', 'accepted')),
+    collector   text UNIQUE REFERENCES collectors ON DELETE CASCADE,
+    name        text NOT NULL, -- What it asks to be called.
+    location    text NOT NULL,
+    version     text NOT NULL,
+    remote_addr text NOT NULL,
+    network     text NOT NULL, -- That it asks from, to limit how many do.
+    first_seen  timestamptz NOT NULL DEFAULT now(),
+    last_seen   timestamptz NOT NULL DEFAULT now(),
+    CHECK ((state = 'accepted') = (collector IS NOT NULL))
+);
+
+-- Codes that accept one collector without asking.
+CREATE TABLE collector_codes (
+    id         bigserial PRIMARY KEY,
+    hash       bytea NOT NULL UNIQUE,
+    settings   jsonb NOT NULL, -- What the collector gets.
+    replace    boolean NOT NULL,
+    created_by text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+
+-- How collectors may ask to join, and what the server proves itself with.
+CREATE TABLE collector_joining (
+    one     boolean PRIMARY KEY DEFAULT true CHECK (one),
+    enabled boolean NOT NULL DEFAULT false,
+    ranges  text[] NOT NULL DEFAULT '{}', -- Empty means from anywhere.
+    address text NOT NULL DEFAULT '',     -- Where collectors reach the server.
+    key     bytea,                        -- Encrypted.
+    fingerprint text NOT NULL DEFAULT ''
+);
+INSERT INTO collector_joining DEFAULT VALUES;
 
 -- Routers that collectors accept. An address may be a range, whose routers
 -- then need no entry of their own.
@@ -449,6 +499,10 @@ BEGIN
     RETURN NULL;
 END $$;
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
+CREATE TRIGGER live_settings AFTER DELETE OR UPDATE OF settings_at, revoked_at ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OF state OR DELETE ON collector_keys FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collector_codes FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
+CREATE TRIGGER live AFTER UPDATE ON collector_joining FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON peers FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');

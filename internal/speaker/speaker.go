@@ -82,7 +82,11 @@ func (s *Speaker) Listen(ctx context.Context) error {
 		}
 		s.listeners = append(s.listeners, tl)
 	}
-	return s.applyKeys(nil, s.cfg.Neighbors)
+	if err := s.applyKeys(nil, s.cfg.Neighbors); err != nil {
+		s.closeListeners() // So that the caller can try again.
+		return err
+	}
+	return nil
 }
 
 // Addrs returns the bound listener addresses.
