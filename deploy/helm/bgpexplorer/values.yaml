@@ -27,7 +27,7 @@ settings:
   BGPX_RETENTION_DAYS: 90
   # Where collectors outside of the cluster reach the "ingest" service, for the
   # command that "Add collector" shows. Without it, the host of publicURL and 7443.
-  # BGPX_COLLECTOR_ADDRESS: collectors.example.net:7443
+  # BGPX_SERVER_ADDRESS: bgp.example.net:7443
   # Ranges of your ingress controller. Without them, limits count everybody
   # behind it as one person.
   # BGPX_TRUSTED_PROXIES: 10.0.0.0/8

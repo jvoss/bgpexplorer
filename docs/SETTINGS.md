@@ -28,7 +28,7 @@ settings. Secrets are not shown there.
 | `BGPX_INGEST_ALLOW_INSECURE` | `false` | Take collectors without certificates. For tests only |
 | `BGPX_METRICS_LISTEN` | `127.0.0.1:9100`, in the image `0.0.0.0:9100` | Prometheus metrics, `/healthz` and `/readyz` |
 | `BGPX_INGEST_CA`, `BGPX_INGEST_CERT`, `BGPX_INGEST_KEY` | | Certificates, for collectors that use them instead of joining with a key |
-| `BGPX_COLLECTOR_ADDRESS` | the host of `BGPX_PUBLIC_URL`, with the port of `BGPX_INGEST_LISTEN` | Where collectors reach the server, such as `bgp.example.net:7443`. "Add collector" puts it into its command. Set it if they use another name or port than people do, such as that of a load balancer |
+| `BGPX_SERVER_ADDRESS` | the host of `BGPX_PUBLIC_URL`, with the port of `BGPX_INGEST_LISTEN` | Where collectors reach the server, such as `bgp.example.net:7443`. "Add collector" puts it into its command. Set it if they use another name or port than people do, such as that of a load balancer |
 | `BGPX_COLLECTOR_IMAGE` | the one of this release | The image that "Add collector" tells people to run, if you have a registry of your own |
 
 ### History

@@ -343,8 +343,8 @@ function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]
           label="Address of this server"
           hint={
             joining.address_guessed === true
-              ? "Worked out from the address of this site. If collectors reach it at another one, set BGPX_COLLECTOR_ADDRESS on the server"
-              : "Set by BGPX_COLLECTOR_ADDRESS on the server"
+              ? "Worked out from the address of this site. If collectors reach it at another one, set BGPX_SERVER_ADDRESS on the server"
+              : "Set by BGPX_SERVER_ADDRESS on the server"
           }
         >
           {(id) => (

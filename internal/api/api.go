@@ -54,10 +54,10 @@ type Config struct {
 	Settings []Setting
 	// CollectorImage is what people are told to run.
 	CollectorImage string
-	// CollectorAddress is where they tell it to find the server, and whether that
+	// ServerAddress is where they tell it to find the server, and whether that
 	// was worked out and not set.
-	CollectorAddress        string
-	CollectorAddressGuessed bool
+	ServerAddress        string
+	ServerAddressGuessed bool
 	// Proxy may be nil.
 	Proxy *sso.Proxy
 }

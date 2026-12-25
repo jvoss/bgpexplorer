@@ -1609,10 +1609,10 @@ components:
       additionalProperties: false
       properties:
         address:
-          description: Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set
+          description: Where collectors reach this server, with the port. Empty if BGPX_SERVER_ADDRESS and BGPX_PUBLIC_URL are not set
           type: string
         address_guessed:
-          description: BGPX_COLLECTOR_ADDRESS is not set
+          description: BGPX_SERVER_ADDRESS is not set
           type: boolean
         codes:
           description: Codes that were not used yet

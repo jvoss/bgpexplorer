@@ -31,7 +31,7 @@ describe("collectors", () => {
     await press(user, "Add collector");
     expect(screen.queryByRole("textbox", { name: "Address of this server" })).toBeNull();
     expect(screen.getByText("bgp.example.net:7443")).toBeInTheDocument();
-    expect(screen.getByText(/^Set by BGPX_COLLECTOR_ADDRESS/)).toBeInTheDocument();
+    expect(screen.getByText(/^Set by BGPX_SERVER_ADDRESS/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show command" })).toBeDisabled();
     await fill(user, "Name", "fra-1");
     await press(user, "Show command");
@@ -50,7 +50,7 @@ describe("collectors", () => {
     const { user } = await open("/collectors");
     await press(user, "Add collector");
     expect(screen.getByText(`${location.hostname}:7443`)).toBeInTheDocument();
-    expect(screen.getByText(/another one, set BGPX_COLLECTOR_ADDRESS/)).toBeInTheDocument();
+    expect(screen.getByText(/another one, set BGPX_SERVER_ADDRESS/)).toBeInTheDocument();
   });
 
   test("a one-time code, also for a name that is taken", async () => {

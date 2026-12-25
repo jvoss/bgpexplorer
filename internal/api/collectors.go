@@ -161,15 +161,15 @@ type joiningOut struct {
 	metastore.Joining
 	Problem        string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
 	Unreadable     bool                      `json:"unreadable,omitempty" doc:"A new server key would help"`
-	Address        string                    `json:"address" doc:"Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set"`
-	AddressGuessed bool                      `json:"address_guessed,omitempty" doc:"BGPX_COLLECTOR_ADDRESS is not set"`
+	Address        string                    `json:"address" doc:"Where collectors reach this server, with the port. Empty if BGPX_SERVER_ADDRESS and BGPX_PUBLIC_URL are not set"`
+	AddressGuessed bool                      `json:"address_guessed,omitempty" doc:"BGPX_SERVER_ADDRESS is not set"`
 	Image          string                    `json:"image" doc:"The container image of the collector that fits this server"`
 	Requests       []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
 	Codes          []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
 }
 
 func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error) {
-	o := joiningOut{Image: s.cfg.CollectorImage, Address: s.cfg.CollectorAddress, AddressGuessed: s.cfg.CollectorAddressGuessed}
+	o := joiningOut{Image: s.cfg.CollectorImage, Address: s.cfg.ServerAddress, AddressGuessed: s.cfg.ServerAddressGuessed}
 	if o.Image == "" {
 		o.Image = defaultImage + ":" + version.Version
 		if version.Version == "dev" {

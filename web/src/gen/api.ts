@@ -2906,9 +2906,9 @@ export interface components {
             imported: number;
         };
         JoiningOut: {
-            /** @description Where collectors reach this server, with the port. Empty if BGPX_COLLECTOR_ADDRESS and BGPX_PUBLIC_URL are not set */
+            /** @description Where collectors reach this server, with the port. Empty if BGPX_SERVER_ADDRESS and BGPX_PUBLIC_URL are not set */
             address: string;
-            /** @description BGPX_COLLECTOR_ADDRESS is not set */
+            /** @description BGPX_SERVER_ADDRESS is not set */
             address_guessed?: boolean;
             /** @description Codes that were not used yet */
             codes: components["schemas"]["CollectorCode"][];
