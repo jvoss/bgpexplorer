@@ -149,6 +149,10 @@ components:
         anomaly_id:
           format: int64
           type: integer
+        count:
+          description: Alerts of the same kind in the same minute that this entry stands for
+          format: int64
+          type: integer
         destination:
           type: string
         id:
@@ -188,6 +192,7 @@ components:
         - title
         - time
         - about
+        - count
       type: object
     AlertRule:
       additionalProperties: false
@@ -3734,6 +3739,61 @@ paths:
         - key: []
         - session: []
       summary: List alerts that rules raised, newest first
+      tags:
+        - Alerts
+  /api/v1/alerts/log/{id}/alike:
+    get:
+      description: Requires the viewer role.
+      operationId: alert-log-alike
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAlertLogEntry"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List the alerts that one entry of the log stands for
       tags:
         - Alerts
   /api/v1/alerts/rules:

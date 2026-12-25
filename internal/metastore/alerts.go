@@ -121,13 +121,30 @@ type AlertLogEntry struct {
 	Title       string    `db:"title" json:"title"`
 	Time        time.Time `db:"ts" json:"time"`
 	About       string    `db:"about" json:"about"`
+	Alike       string    `db:"alike" json:"-"`
+	Count       int       `db:"count" json:"count" doc:"Alerts of the same kind in the same minute that this entry stands for"`
 	AnomalyID   int64     `db:"anomaly_id" json:"anomaly_id,omitempty"`
 }
 
-// AlertLog lists alerts, newest first.
+// alertGroup is what alerts have in common that are shown as one.
+const alertGroup = "rule_id, type, severity, alike, date_trunc('minute', ts)"
+
+// AlertLog lists alerts, newest first. One cause can fire for hundreds of
+// routers at once, so alerts that are alike count as one.
 func (s *Store) AlertLog(ctx context.Context, before int64, limit int) ([]AlertLogEntry, error) {
-	return collect[AlertLogEntry](ctx, s, `SELECT id, rule_id, rule, destination, type, status, severity, title, ts, about, anomaly_id FROM alert_log
-		WHERE ($1 = 0 OR id < $1) ORDER BY id DESC LIMIT $2`, before, limit)
+	// A page looks at the newest rows only, which bounds the work.
+	return collect[AlertLogEntry](ctx, s, `WITH near AS (SELECT * FROM alert_log WHERE $1 = 0 OR id < $1 + 20000 ORDER BY id DESC LIMIT 50000),
+		grouped AS (SELECT max(id) AS id, count(*)::int AS count FROM near GROUP BY `+alertGroup+`)
+		SELECT l.id, rule_id, rule, destination, type, status, severity, title, ts, about, alike, anomaly_id, g.count
+		FROM grouped g JOIN alert_log l USING (id) WHERE $1 = 0 OR id < $1 ORDER BY id DESC LIMIT $2`, before, limit)
+}
+
+// AlertsLike lists every alert that an entry of the log stands for.
+func (s *Store) AlertsLike(ctx context.Context, id int64, limit int) ([]AlertLogEntry, error) {
+	return collect[AlertLogEntry](ctx, s, `SELECT id, rule_id, rule, destination, type, status, severity, title, ts, about, alike, anomaly_id, 1 AS count FROM alert_log
+		WHERE (`+alertGroup+`) = (SELECT `+alertGroup+` FROM alert_log WHERE id = $1)
+		AND ts BETWEEN (SELECT ts FROM alert_log WHERE id = $1) - interval '1 minute' AND (SELECT ts FROM alert_log WHERE id = $1) + interval '1 minute'
+		ORDER BY title LIMIT $2`, id, limit)
 }
 
 // AdvanceAlertRule moves a rule past what was delivered, and logs it. It does
@@ -143,10 +160,10 @@ func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, at time.Time
 		if len(entries) == 0 {
 			return nil
 		}
-		_, err := tx.CopyFrom(ctx, pgx.Identifier{"alert_log"}, []string{"rule_id", "rule", "destination", "type", "status", "severity", "title", "ts", "about", "anomaly_id"},
+		_, err := tx.CopyFrom(ctx, pgx.Identifier{"alert_log"}, []string{"rule_id", "rule", "destination", "type", "status", "severity", "title", "ts", "about", "alike", "anomaly_id"},
 			pgx.CopyFromSlice(len(entries), func(i int) ([]any, error) {
 				e := &entries[i]
-				return []any{r.ID, r.Name, e.Destination, e.Type, e.Status, e.Severity, e.Title, e.Time, e.About, e.AnomalyID}, nil
+				return []any{r.ID, r.Name, e.Destination, e.Type, e.Status, e.Severity, e.Title, e.Time, e.About, e.Alike, e.AnomalyID}, nil
 			}))
 		return wrap("log alerts", err)
 	})

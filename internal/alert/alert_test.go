@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -398,4 +399,27 @@ func TestLog(t *testing.T) {
 	assert.Equal(t, alert.StatusFiring, got[0].Status)
 	assert.NotZero(t, got[0].AnomalyID)
 	assert.Empty(t, got[0].Destination)
+
+	// One cause at many routers is one line that can be opened.
+	at := time.Now().Truncate(time.Minute).Add(30 * time.Second)
+	many := []metastore.Anomaly{{Fingerprint: "monitor|8|x", Kind: "monitor", Severity: "critical", Title: "other", LastSeen: at}}
+	for i := range 30 {
+		many = append(many, metastore.Anomaly{Fingerprint: fmt.Sprintf("monitor|9|r%d", i), Kind: "monitor", Severity: "warning", Title: fmt.Sprintf("r%d", i), LastSeen: at})
+	}
+	_, err = l.meta.RecordAnomalies(t.Context(), many)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		require.NoError(t, l.d.Run(t.Context(), time.Now()))
+		got, err = l.meta.AlertLog(t.Context(), 0, 10)
+		require.NoError(t, err)
+		return len(got) == 3
+	}, 10*time.Second, 100*time.Millisecond)
+	i := slices.IndexFunc(got, func(e metastore.AlertLogEntry) bool { return e.Count == 30 })
+	require.GreaterOrEqual(t, i, 0)
+	all, err := l.meta.AlertsLike(t.Context(), got[i].ID, 100)
+	require.NoError(t, err)
+	assert.Len(t, all, 30)
+	rest, err := l.meta.AlertLog(t.Context(), got[0].ID, 10)
+	require.NoError(t, err)
+	assert.Len(t, rest, 2, "the next page goes on where the first ended")
 }

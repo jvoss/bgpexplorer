@@ -161,9 +161,12 @@ func logged(dest string, events []Event) []metastore.AlertLogEntry {
 	out := make([]metastore.AlertLogEntry, 0, min(len(events), maxLogged))
 	for i := range events[:min(len(events), maxLogged)] {
 		e := &events[i]
-		l := metastore.AlertLogEntry{Destination: dest, Type: e.Type, Status: e.Status, Severity: e.Severity, Title: e.Title, Time: e.Time, About: e.About}
+		l := metastore.AlertLogEntry{Destination: dest, Type: e.Type, Status: e.Status, Severity: e.Severity, Title: e.Title, Time: e.Time, About: e.About, Alike: e.Type}
 		if a, ok := e.Data.(*metastore.Anomaly); ok {
-			l.AnomalyID = a.ID
+			l.AnomalyID, l.Alike = a.ID, a.Kind
+			if part := strings.SplitN(a.Fingerprint, "|", 3); len(part) == 3 && part[0] == "monitor" {
+				l.Alike = "monitor|" + part[1]
+			}
 		}
 		out = append(out, l)
 	}

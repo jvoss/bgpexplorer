@@ -483,6 +483,33 @@ function Rules({
   );
 }
 
+function Alike({ of, onClose }: { of: AlertLogEntry; onClose: () => void }) {
+  const list = useQuery({
+    queryKey: ["alert-log", "alike", of.id],
+    queryFn: () => call(client.GET("/api/v1/alerts/log/{id}/alike", { params: { path: { id: of.id } } })),
+  });
+  return (
+    <Dialog title={`${count(of.count)} alerts within a minute`} onClose={onClose}>
+      <Load of={list}>
+        {(l) => (
+          <Table<AlertLogEntry>
+            label="Alerts"
+            rows={l.items}
+            id={(a) => a.id}
+            find={(a) => a.title}
+            columns={[{ head: "Alert", sort: (a) => a.title, cell: (a) => a.title }]}
+          />
+        )}
+      </Load>
+      <div className="actions">
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** Alerts as they fire. The server pushes them, so there is nothing to reload. */
 function Log({ rules }: { rules: number }) {
   const [opened] = useState(() => Date.now());
@@ -492,10 +519,12 @@ function Log({ rules }: { rules: number }) {
       next: l.items.length === limit ? String(l.items.at(-1)?.id ?? 0) : undefined,
     })),
   );
+  const [alike, setAlike] = useState<AlertLogEntry>();
   if (rules === 0) return null;
   return (
     <section>
       <h2>Live</h2>
+      {alike !== undefined && <Alike of={alike} onClose={() => setAlike(undefined)} />}
       <Load of={query}>
         {(l) =>
           l.items.length === 0 && pages.back === undefined ? (
@@ -522,7 +551,17 @@ function Log({ rules }: { rules: number }) {
                   head: "Alert",
                   wide: true,
                   cell: (a) => (
-                    <span className={new Date(a.time).getTime() > opened ? "fresh" : undefined}>{a.title}</span>
+                    <span className={new Date(a.time).getTime() > opened ? "fresh" : undefined}>
+                      {a.title}
+                      {a.count > 1 && (
+                        <>
+                          {" "}
+                          <button type="button" className="link" onClick={() => setAlike(a)}>
+                            and {count(a.count - 1)} more like it
+                          </button>
+                        </>
+                      )}
+                    </span>
                   ),
                 },
                 { head: "Rule", cell: (a) => a.rule },

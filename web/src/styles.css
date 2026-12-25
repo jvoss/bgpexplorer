@@ -628,6 +628,11 @@ input[role="switch"]:disabled {
   opacity: 0.6;
   cursor: default;
 }
+.pair > .field,
+.pair input {
+  min-width: 0;
+  width: 100%;
+}
 .pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
@@ -745,7 +750,7 @@ input[role="switch"]:disabled {
   gap: 0.125rem;
   padding-inline: 1rem;
   font-size: 0.8125rem;
-  color: var(--ink-2);
+  color: var(--soft);
 }
 @media (width < 700px) {
   .trace {
@@ -785,6 +790,21 @@ input[role="switch"]:disabled {
 }
 .raw {
   overflow-wrap: anywhere;
+}
+textarea {
+  font: inherit;
+  color: inherit;
+  padding: 0.5rem 0.625rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  resize: vertical;
+}
+.ranges {
+  max-width: 34rem;
+}
+.ranges textarea {
+  width: 100%;
 }
 .upload {
   display: grid;

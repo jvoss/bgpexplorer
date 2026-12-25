@@ -64,7 +64,7 @@ export function OutsideSources() {
     <>
       <div className="head">
         <h1>Outside sources</h1>
-        <p>What the rest of the internet sees of your routes. Nothing leaves this server until you turn a source on.</p>
+        <p>How the internet sees your routes. All of them are off until you turn them on.</p>
       </div>
       {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
       <Load of={found}>

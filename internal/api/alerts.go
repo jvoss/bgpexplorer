@@ -51,6 +51,10 @@ func (s *Server) registerAlerts(api huma.API) {
 		es, err := s.meta.AlertLog(ctx, in.Before, in.Limit)
 		return items(es), s.failure(ctx, err)
 	})
+	add(api, auth.Viewer, http.MethodGet, "/alerts/log/{id}/alike", "alert-log-alike", "List the alerts that one entry of the log stands for", tag, func(ctx context.Context, in *IDInput) (*out[list[metastore.AlertLogEntry]], error) {
+		es, err := s.meta.AlertsLike(ctx, in.ID, 1000)
+		return items(es), s.failure(ctx, err)
+	})
 	// Destinations decide where data leaves the system, so only
 	// administrators add them.
 	add(api, auth.Admin, http.MethodPost, "/alerts/destinations", "create-alert-destination", "Add a webhook or Kafka topic", tag, s.createDestination)

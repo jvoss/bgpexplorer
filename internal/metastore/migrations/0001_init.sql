@@ -299,6 +299,7 @@ CREATE TABLE alert_log (
     title       text NOT NULL,
     ts          timestamptz NOT NULL,
     about       text NOT NULL,
+    alike       text NOT NULL, -- Alerts of one minute that share it are shown as one.
     anomaly_id  bigint NOT NULL
 );
 CREATE INDEX alert_log_ts ON alert_log (ts);
