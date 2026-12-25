@@ -1,0 +1,480 @@
+// Package bmp is a BGP Monitoring Protocol station (RFC 7854, 8671, 9069).
+//
+// Routers dial in and stream copies of the UPDATE messages they receive. The
+// station feeds them into the same handler as direct BGP sessions.
+package bmp
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/peerid"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
+)
+
+const (
+	readBuffer = 256 << 10
+	// A message holds one BGP PDU, or two OPENs and TLVs, plus headers. The
+	// cap stops a hostile length field from allocating gigabytes.
+	maxMessage = 1 << 20
+	keepAlive  = 30 * time.Second
+	bgpHeader  = bgp.BGP_HEADER_LENGTH
+)
+
+// Router is a monitored router, or a range of them.
+type Router struct {
+	Name   string
+	Prefix netip.Prefix
+}
+
+// Station accepts BMP sessions.
+type Station struct {
+	handler speaker.Handler
+	log     *slog.Logger
+
+	mu       sync.Mutex
+	routers  []Router
+	listener net.Listener
+	conns    map[net.Conn]struct{}
+	wg       sync.WaitGroup
+}
+
+// New returns a station that admits only the listed routers.
+func New(routers []Router, h speaker.Handler, log *slog.Logger) *Station {
+	return &Station{routers: routers, handler: h, log: log, conns: map[net.Conn]struct{}{}}
+}
+
+// Listen binds the station's address.
+func (s *Station) Listen(ctx context.Context, addr string) error {
+	lc := net.ListenConfig{KeepAlive: keepAlive}
+	l, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen for BMP on %s: %w", addr, err)
+	}
+	s.listener = l
+	return nil
+}
+
+// Addr returns the bound address.
+func (s *Station) Addr() net.Addr { return s.listener.Addr() }
+
+// SetRouters replaces the admission list. Connected routers stay connected.
+func (s *Station) SetRouters(routers []Router) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routers = routers
+}
+
+// Serve accepts sessions until the context ends.
+func (s *Station) Serve(ctx context.Context) error {
+	stop := context.AfterFunc(ctx, func() {
+		_ = s.listener.Close()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for c := range s.conns {
+			_ = c.Close()
+		}
+	})
+	defer stop()
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+				s.wg.Wait()
+				return nil
+			}
+			s.log.Warn("BMP accept failed", "error", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		s.admit(ctx, conn)
+	}
+}
+
+func (s *Station) admit(ctx context.Context, conn net.Conn) {
+	ap, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	addr := ap.Addr().Unmap().WithZone("")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	router, ok := s.match(addr)
+	if !ok || ctx.Err() != nil {
+		s.log.Warn("refused BMP connection from unconfigured address", "router", addr)
+		_ = conn.Close()
+		return
+	}
+	s.conns[conn] = struct{}{}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		newMonitor(router, addr, s.handler, s.log).run(conn)
+		_ = conn.Close()
+		s.mu.Lock()
+		delete(s.conns, conn)
+		s.mu.Unlock()
+	}()
+}
+
+func (s *Station) match(addr netip.Addr) (Router, bool) {
+	var best Router
+	found := false
+	for _, r := range s.routers {
+		if r.Prefix.Contains(addr) && (!found || r.Prefix.Bits() > best.Prefix.Bits()) {
+			best, found = r, true
+		}
+	}
+	return best, found
+}
+
+// ribKey identifies one monitored RIB within a BMP session. The address and
+// distinguisher alone are not enough: a router can send pre- and post-policy
+// views of the same peer.
+type ribKey struct {
+	addr netip.Addr
+	dist uint64
+	rib  string
+}
+
+type rib struct {
+	peer *pb.Peer
+	opt  bgp.MarshallingOption
+}
+
+// monitor is the state of one BMP session.
+type monitor struct {
+	handler speaker.Handler
+	log     *slog.Logger
+	router  netip.Addr
+	name    string
+	named   bool
+	// up holds the parameters learned from Peer Up, which apply to every RIB
+	// view of that peer. A view becomes a peer when its first route arrives.
+	up   map[ribKey]*rib
+	ribs map[ribKey]*rib
+}
+
+func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) *monitor {
+	name, named := r.Name, r.Name != "" && r.Prefix.IsSingleIP()
+	if !named {
+		name = addr.String()
+	}
+	return &monitor{
+		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
+		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{},
+	}
+}
+
+func (m *monitor) run(conn io.Reader) {
+	m.log.Info("BMP session opened")
+	r := bufio.NewReaderSize(conn, readBuffer)
+	var err error
+	for err == nil {
+		err = m.next(r)
+	}
+	if errors.Is(err, io.EOF) {
+		m.log.Info("BMP session closed")
+	} else {
+		m.log.Warn("BMP session failed", "error", err)
+	}
+	for k := range m.ribs {
+		m.down(k, "BMP session closed")
+	}
+}
+
+func (m *monitor) next(r io.Reader) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("parser panic: %v", p)
+		}
+	}()
+	hb := make([]byte, gobmp.BMP_HEADER_SIZE)
+	if _, err := io.ReadFull(r, hb); err != nil {
+		return fmt.Errorf("read header: %w", err)
+	}
+	if hb[0] != gobmp.BMP_VERSION {
+		return fmt.Errorf("unsupported BMP version %d", hb[0])
+	}
+	length := int(binary.BigEndian.Uint32(hb[1:5]))
+	if length < gobmp.BMP_HEADER_SIZE || length > maxMessage {
+		return fmt.Errorf("unacceptable BMP message length %d", length)
+	}
+	body := make([]byte, length-gobmp.BMP_HEADER_SIZE)
+	if _, err := io.ReadFull(r, body); err != nil {
+		return fmt.Errorf("read body: %w", err)
+	}
+	if hb[5] == gobmp.BMP_MSG_INITIATION {
+		m.initiation(body)
+		return nil
+	}
+	if hb[5] == gobmp.BMP_MSG_TERMINATION {
+		return io.EOF
+	}
+	if len(body) < gobmp.BMP_PEER_HEADER_SIZE {
+		return errors.New("BMP message is too short for a peer header")
+	}
+	var ph gobmp.BMPPeerHeader
+	if err := ph.DecodeFromBytes(body[:gobmp.BMP_PEER_HEADER_SIZE]); err != nil {
+		return fmt.Errorf("decode peer header: %w", err)
+	}
+	return m.peerMessage(hb[5], &ph, body[gobmp.BMP_PEER_HEADER_SIZE:])
+}
+
+func (m *monitor) initiation(body []byte) {
+	for len(body) >= 4 {
+		typ, n := binary.BigEndian.Uint16(body), int(binary.BigEndian.Uint16(body[2:]))
+		if len(body) < 4+n {
+			return
+		}
+		if typ == gobmp.BMP_INIT_TLV_TYPE_SYS_NAME && !m.named && n > 0 {
+			m.name = string(body[4 : 4+n])
+		}
+		body = body[4+n:]
+	}
+}
+
+func (m *monitor) peerMessage(typ uint8, ph *gobmp.BMPPeerHeader, body []byte) error {
+	key := ribKey{addr: ph.PeerAddress.Unmap(), dist: ph.PeerDistinguisher, rib: ribName(ph)}
+	switch typ {
+	case gobmp.BMP_MSG_PEER_UP_NOTIFICATION:
+		return m.peerUp(key, ph, body)
+	case gobmp.BMP_MSG_PEER_DOWN_NOTIFICATION:
+		reason := "peer went down"
+		if len(body) > 0 {
+			reason = downReason(body[0])
+		}
+		// Peer Down covers every view of the peer, whichever one carried it.
+		for k := range m.up {
+			if k.addr == key.addr && k.dist == key.dist {
+				delete(m.up, k)
+			}
+		}
+		for k := range m.ribs {
+			if k.addr == key.addr && k.dist == key.dist {
+				m.down(k, reason)
+			}
+		}
+	case gobmp.BMP_MSG_ROUTE_MONITORING:
+		return m.routes(key, ph, body)
+	default: // Statistics and mirroring carry nothing we store.
+	}
+	return nil
+}
+
+func (m *monitor) down(k ribKey, reason string) {
+	if r := m.ribs[k]; r != nil {
+		m.handler.PeerDown(r.peer, reason)
+		delete(m.ribs, k)
+	}
+}
+
+func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
+	msg := &gobmp.BMPMessage{PeerHeader: *ph}
+	up := &gobmp.BMPPeerUpNotification{}
+	if err := up.ParseBody(msg, body); err != nil {
+		return fmt.Errorf("decode Peer Up: %w", err)
+	}
+	sent, ok1 := up.SentOpenMsg.Body.(*bgp.BGPOpen)
+	recv, ok2 := up.ReceivedOpenMsg.Body.(*bgp.BGPOpen)
+	if !ok1 || !ok2 {
+		return errors.New("BMP Peer Up does not carry two OPEN messages")
+	}
+	r := &rib{opt: bgp.MarshallingOption{AddPath: addPath(sent, recv, ph.IsAdjRIBOut())}}
+	r.peer = m.describe(key, ph)
+	r.peer.LocalAsn = openASN(sent)
+	r.peer.Families = families(sent, recv)
+	// A Peer Up for a peer that is already up means its session restarted.
+	for k := range m.ribs {
+		if k.addr == key.addr && k.dist == key.dist && k.rib == key.rib {
+			m.down(k, "peer session restarted")
+		}
+	}
+	m.up[key] = r
+	m.open(key, r)
+	return nil
+}
+
+// open announces a RIB view to the handler.
+func (m *monitor) open(key ribKey, r *rib) {
+	m.ribs[key] = r
+	m.handler.PeerUp(r.peer)
+}
+
+func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
+	p := &pb.Peer{
+		Source: "bmp", Router: m.router.String(), RouterName: m.name, Address: key.addr.String(),
+		Asn: ph.PeerAS, Rib: key.rib,
+		SessionId: uint64(time.Now().UnixNano()),
+	}
+	if ph.PeerBGPID.IsValid() {
+		p.BgpId = ph.PeerBGPID.String()
+	}
+	if key.dist != 0 {
+		b := binary.BigEndian.AppendUint64(nil, key.dist)
+		p.Distinguisher = bgpdecode.FormatRD(bgp.GetRouteDistinguisher(b))
+	}
+	peerid.Assign(p)
+	return p
+}
+
+// view returns the RIB a route belongs to, creating it from a sibling view
+// when the router sent one Peer Up for several views.
+func (m *monitor) view(key ribKey, ph *gobmp.BMPPeerHeader) *rib {
+	if r := m.ribs[key]; r != nil {
+		return r
+	}
+	r := &rib{peer: m.describe(key, ph)}
+	for k, sib := range m.up {
+		if k.addr == key.addr && k.dist == key.dist {
+			r.opt = sib.opt
+			r.peer.LocalAsn, r.peer.Families = sib.peer.GetLocalAsn(), sib.peer.GetFamilies()
+			break
+		}
+	}
+	m.open(key, r)
+	return r
+}
+
+func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
+	r := m.view(key, ph)
+	h := &bgp.BGPHeader{}
+	if err := h.DecodeFromBytes(body); err != nil {
+		return fmt.Errorf("decode monitored header: %w", err)
+	}
+	if h.Type != bgp.BGP_MSG_UPDATE || int(h.Len) > len(body) {
+		return errors.New("route monitoring does not carry a complete UPDATE")
+	}
+	opt := r.opt
+	opt.Use2ByteAS = ph.PeerType != gobmp.BMP_PEER_TYPE_LOCAL_RIB && ph.Flags&gobmp.BMP_PEER_FLAG_TWO_AS != 0
+	u, err := bgpdecode.Parse(h, body[bgpHeader:h.Len], &opt)
+	if err != nil {
+		// The router accepted this message, so drop it and keep the session.
+		m.log.Warn("skipped a monitored UPDATE that does not decode", "peer", key.addr, "error", err)
+		return nil
+	}
+	if u.EndOfRib != "" {
+		m.handler.EndOfRib(r.peer, u.EndOfRib)
+		return nil
+	}
+	if len(u.Routes) == 0 {
+		return nil
+	}
+	if err := m.handler.Update(r.peer, u.Attributes, u.Routes); err != nil {
+		m.log.Error("peer dropped", "peer", key.addr, "error", err)
+		m.down(key, err.Error())
+	}
+	return nil
+}
+
+func ribName(ph *gobmp.BMPPeerHeader) string {
+	switch {
+	case ph.PeerType == gobmp.BMP_PEER_TYPE_LOCAL_RIB:
+		return "loc-rib"
+	case ph.IsAdjRIBOut() && ph.IsPostPolicy():
+		return "adj-out-post"
+	case ph.IsAdjRIBOut():
+		return "adj-out-pre"
+	case ph.IsPostPolicy():
+		return "adj-in-post"
+	default:
+		return "adj-in-pre"
+	}
+}
+
+func downReason(code uint8) string {
+	switch code {
+	case gobmp.BMP_PEER_DOWN_REASON_LOCAL_BGP_NOTIFICATION:
+		return "router sent a notification"
+	case gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION:
+		return "router closed the session"
+	case gobmp.BMP_PEER_DOWN_REASON_REMOTE_BGP_NOTIFICATION:
+		return "peer sent a notification"
+	case gobmp.BMP_PEER_DOWN_REASON_REMOTE_NO_NOTIFICATION:
+		return "peer closed the session"
+	case gobmp.BMP_PEER_DOWN_REASON_PEER_DE_CONFIGURED:
+		return "router stopped monitoring the peer"
+	default:
+		return fmt.Sprintf("peer went down (reason %d)", code)
+	}
+}
+
+func capabilities(o *bgp.BGPOpen) []bgp.ParameterCapabilityInterface {
+	var out []bgp.ParameterCapabilityInterface
+	for _, p := range o.OptParams {
+		if c, ok := p.(*bgp.OptionParameterCapability); ok {
+			out = append(out, c.Capability...)
+		}
+	}
+	return out
+}
+
+func openASN(o *bgp.BGPOpen) uint32 {
+	for _, c := range capabilities(o) {
+		if v, ok := c.(*bgp.CapFourOctetASNumber); ok {
+			return v.CapValue
+		}
+	}
+	return uint32(o.MyAS)
+}
+
+func families(sent, recv *bgp.BGPOpen) []string {
+	theirs := map[bgp.Family]bool{}
+	for _, c := range capabilities(recv) {
+		if v, ok := c.(*bgp.CapMultiProtocol); ok {
+			theirs[v.CapValue] = true
+		}
+	}
+	var out []string
+	for _, c := range capabilities(sent) {
+		if v, ok := c.(*bgp.CapMultiProtocol); ok && theirs[v.CapValue] {
+			if name, ok := bgpdecode.FamilyName(v.CapValue); ok {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// addPath works out which families carry path identifiers. For Adj-RIB-In the
+// monitored router is the receiver; for Adj-RIB-Out it is the sender.
+func addPath(sent, recv *bgp.BGPOpen, out bool) map[bgp.Family]bgp.BGPAddPathMode {
+	modes := func(o *bgp.BGPOpen) map[bgp.Family]bgp.BGPAddPathMode {
+		m := map[bgp.Family]bgp.BGPAddPathMode{}
+		for _, c := range capabilities(o) {
+			if v, ok := c.(*bgp.CapAddPath); ok {
+				for _, t := range v.Tuples {
+					m[t.Family] = t.Mode
+				}
+			}
+		}
+		return m
+	}
+	local, remote := modes(sent), modes(recv)
+	localNeed, remoteNeed := bgp.BGP_ADD_PATH_RECEIVE, bgp.BGP_ADD_PATH_SEND
+	if out {
+		localNeed, remoteNeed = remoteNeed, localNeed
+	}
+	res := map[bgp.Family]bgp.BGPAddPathMode{}
+	for f, mode := range local {
+		if mode&localNeed != 0 && remote[f]&remoteNeed != 0 {
+			res[f] = bgp.BGP_ADD_PATH_RECEIVE
+		}
+	}
+	return res
+}

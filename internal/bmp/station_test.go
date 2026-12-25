@@ -1,0 +1,239 @@
+package bmp_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/osrg/gobgp/v4/api"
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/bmp"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
+	"github.com/jvoss/bgpexplorer/internal/testbgp"
+)
+
+var (
+	quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+	ip    = netip.MustParseAddr
+)
+
+func start(t *testing.T, h speaker.Handler, routers ...bmp.Router) *bmp.Station {
+	t.Helper()
+	s := bmp.New(routers, h, quiet)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, s.Listen(ctx, "127.0.0.1:0"))
+	done := make(chan struct{})
+	go func() { defer close(done); _ = s.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return s
+}
+
+func lo(name string) bmp.Router {
+	return bmp.Router{Name: name, Prefix: netip.MustParsePrefix("127.0.0.1/32")}
+}
+
+// TestGoBGPAsMonitoredRouter runs a real daemon with a real upstream and has
+// it export every route type over BMP.
+func TestGoBGPAsMonitoredRouter(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("rr1"))
+
+	// The monitored router accepts one session from an upstream daemon. BMP
+	// reports received routes, so the upstream originates them.
+	var families []bgp.Family
+	for _, n := range bgpdecode.AllFamilies() {
+		f, err := bgpdecode.ParseFamily(n)
+		require.NoError(t, err)
+		families = append(families, f)
+	}
+	port := freePort(t)
+	router := testbgp.Start(t, testbgp.Options{ASN: 65000, RouterID: "10.255.0.100", ListenPort: port})
+	addr, ok := st.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	require.NoError(t, router.AddBmp(t.Context(), &api.AddBmpRequest{
+		Address: "127.0.0.1", Port: uint32(addr.Port), SysName: "ignored",
+		Policy: api.AddBmpRequest_MONITORING_POLICY_PRE,
+	}))
+	var afs []*api.AfiSafi
+	for _, f := range families {
+		afs = append(afs, &api.AfiSafi{Config: &api.AfiSafiConfig{Enabled: true,
+			Family: &api.Family{Afi: api.Family_Afi(f.Afi()), Safi: api.Family_Safi(f.Safi())}}})
+	}
+	require.NoError(t, router.AddPeer(t.Context(), &api.AddPeerRequest{Peer: &api.Peer{
+		Conf: &api.PeerConf{NeighborAddress: "127.0.0.31", PeerAsn: 65000}, Transport: &api.Transport{PassiveMode: true}, AfiSafis: afs,
+	}}))
+	up := testbgp.Start(t, testbgp.Options{ASN: 65000, CollectorASN: 65000, RouterID: "10.255.0.31", LocalAddress: "127.0.0.31",
+		Collector: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, Families: families})
+
+	testbgp.Eventually(t, "monitored peer", func() bool { return len(rec.Ups()) > 0 })
+	p := rec.Ups()[0]
+	assert.Equal(t, "bmp", p.GetSource())
+	assert.Equal(t, "rr1", p.GetRouterName(), "a configured name beats sysName")
+	assert.Equal(t, "127.0.0.31", p.GetAddress())
+	assert.Equal(t, "adj-in-pre", p.GetRib())
+	assert.ElementsMatch(t, bgpdecode.AllFamilies(), p.GetFamilies())
+
+	for _, c := range testbgp.Cases() {
+		t.Run(c.Name, func(t *testing.T) {
+			name, _ := bgpdecode.FamilyName(c.Family)
+			up.Announce(c.Family, c.NLRI, c.NextHop, append(testbgp.Path(65001), c.Attrs...)...)
+			testbgp.Eventually(t, "announcement", func() bool {
+				_, ok := rec.Find(name, c.WantRD, c.WantNLRI, false)
+				return ok
+			})
+			got, _ := rec.Find(name, c.WantRD, c.WantNLRI, false)
+			assert.Equal(t, c.WantLabels, got.Route.GetLabels())
+			up.Withdraw(c.Family, c.NLRI)
+			testbgp.Eventually(t, "withdrawal", func() bool {
+				_, ok := rec.Find(name, c.WantRD, c.WantNLRI, true)
+				return ok
+			})
+		})
+	}
+	require.NoError(t, up.StopBgp(t.Context(), &api.StopBgpRequest{}))
+	testbgp.Eventually(t, "peer down", func() bool { return len(rec.Reasons()) > 0 })
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func dial(t *testing.T, s *bmp.Station) net.Conn {
+	t.Helper()
+	d := net.Dialer{}
+	c, err := d.DialContext(t.Context(), "tcp", s.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func send(t *testing.T, c net.Conn, msgs ...*gobmp.BMPMessage) {
+	t.Helper()
+	for _, m := range msgs {
+		b, err := m.Serialize()
+		require.NoError(t, err)
+		_, err = c.Write(b)
+		require.NoError(t, err)
+	}
+}
+
+func open(id string, mode bgp.BGPAddPathMode) *bgp.BGPMessage {
+	return testbgp.Must(bgp.NewBGPOpenMessage(65001, 90, ip(id), []bgp.OptionParameterInterface{
+		bgp.NewOptionParameterCapability([]bgp.ParameterCapabilityInterface{
+			bgp.NewCapMultiProtocol(bgp.RF_IPv4_UC), bgp.NewCapFourOctetASNumber(4200000001),
+			bgp.NewCapAddPath([]*bgp.CapAddPathTuple{bgp.NewCapAddPathTuple(bgp.RF_IPv4_UC, mode)}),
+		})}))
+}
+
+func update(id uint32) (*bgp.BGPMessage, *bgp.MarshallingOption) {
+	n := testbgp.Must(bgp.NewIPAddrPrefix(netip.MustParsePrefix("203.0.113.0/24")))
+	attrs := append(testbgp.Path(65001), testbgp.Must(bgp.NewPathAttributeNextHop(ip("192.0.2.1"))))
+	return bgp.NewBGPUpdateMessage(nil, attrs, []bgp.PathNLRI{{NLRI: n, ID: id}}),
+		&bgp.MarshallingOption{AddPath: map[bgp.Family]bgp.BGPAddPathMode{bgp.RF_IPv4_UC: bgp.BGP_ADD_PATH_BOTH}}
+}
+
+func monitoring(t *testing.T, ph *gobmp.BMPPeerHeader, u *bgp.BGPMessage, opt *bgp.MarshallingOption) *gobmp.BMPMessage {
+	t.Helper()
+	m := gobmp.NewBMPRouteMonitoring(*ph, nil)
+	body, ok := m.Body.(*gobmp.BMPRouteMonitoring)
+	require.True(t, ok)
+	body.BGPUpdatePayload = testbgp.Must(u.Serialize(opt))
+	return m
+}
+
+func TestViewsAddPathAndVRF(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, bmp.Router{Prefix: netip.MustParsePrefix("127.0.0.0/8")})
+	c := dial(t, st)
+	now := float64(time.Now().Unix())
+	rd := uint64(65000)<<32 | 42 // Type 0 RD 65000:42.
+	pre := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_L3VPN, 0, rd, ip("192.0.2.1"), 65001, ip("10.0.0.1"), now)
+	post := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_L3VPN, gobmp.BMP_PEER_FLAG_POST_POLICY, rd, ip("192.0.2.1"), 65001, ip("10.0.0.1"), now)
+	u, opt := update(7)
+	send(t, c,
+		gobmp.NewBMPInitiation([]gobmp.BMPInfoTLVInterface{gobmp.NewBMPInfoTLVString(gobmp.BMP_INIT_TLV_TYPE_SYS_NAME, "pe1.lab")}),
+		gobmp.NewBMPPeerUpNotification(*pre, ip("192.0.2.2"), 179, 40000,
+			open("10.0.0.9", bgp.BGP_ADD_PATH_RECEIVE), open("10.0.0.1", bgp.BGP_ADD_PATH_SEND)),
+		monitoring(t, pre, u, opt),
+		// No Peer Up of its own: it has to inherit Add-Path from its sibling.
+		monitoring(t, post, u, opt),
+		monitoring(t, pre, bgp.NewEndOfRib(bgp.RF_IPv4_UC), nil),
+	)
+	testbgp.Eventually(t, "end of rib", func() bool { return len(rec.EORs()) == 1 })
+	require.Len(t, rec.All(), 2)
+	for i, rib := range []string{"adj-in-pre", "adj-in-post"} {
+		r := rec.All()[i]
+		assert.Equal(t, rib, r.Peer.GetRib())
+		assert.Equal(t, uint32(7), r.Route.GetPathId())
+		assert.Equal(t, "65000:42", r.Peer.GetDistinguisher())
+		assert.Equal(t, "pe1.lab", r.Peer.GetRouterName())
+		assert.Equal(t, uint32(4200000001), r.Peer.GetLocalAsn())
+	}
+	assert.NotEqual(t, rec.All()[0].Peer.GetId(), rec.All()[1].Peer.GetId())
+
+	send(t, c, gobmp.NewBMPPeerDownNotification(*pre, gobmp.BMP_PEER_DOWN_REASON_REMOTE_NO_NOTIFICATION, nil, nil))
+	testbgp.Eventually(t, "both views down", func() bool { return len(rec.Reasons()) == 2 })
+	assert.Equal(t, "peer closed the session", rec.Reasons()[0])
+}
+
+func TestLocRIBAndSessionLoss(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("r"))
+	c := dial(t, st)
+	u, _ := update(0)
+	for _, h := range []struct{ typ, flags uint8 }{
+		{gobmp.BMP_PEER_TYPE_LOCAL_RIB, 0},
+		{gobmp.BMP_PEER_TYPE_GLOBAL, gobmp.BMP_PEER_FLAG_ADJ_RIB_TYP},
+		{gobmp.BMP_PEER_TYPE_GLOBAL, gobmp.BMP_PEER_FLAG_ADJ_RIB_TYP | gobmp.BMP_PEER_FLAG_POST_POLICY},
+	} {
+		ph := gobmp.NewBMPPeerHeader(h.typ, h.flags, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+		send(t, c, monitoring(t, ph, u, nil))
+	}
+	testbgp.Eventually(t, "routes", func() bool { return len(rec.All()) == 3 })
+	assert.Equal(t, "loc-rib", rec.All()[0].Peer.GetRib())
+	assert.Equal(t, "adj-out-pre", rec.All()[1].Peer.GetRib())
+	assert.Equal(t, "adj-out-post", rec.All()[2].Peer.GetRib())
+	require.NoError(t, c.Close())
+	testbgp.Eventually(t, "views go down with the session", func() bool { return len(rec.Reasons()) == 3 })
+}
+
+func TestHostileInput(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("r"))
+	for name, b := range map[string][]byte{
+		"wrong version":    {2, 0, 0, 0, 6, 4},
+		"huge length":      {3, 0xff, 0xff, 0xff, 0xff, 0},
+		"tiny length":      {3, 0, 0, 0, 1, 0},
+		"no peer header":   {3, 0, 0, 0, 8, 0, 1, 2},
+		"termination":      {3, 0, 0, 0, 6, 5},
+		"empty peer up":    append([]byte{3, 0, 0, 0, 48, 3}, make([]byte, 42)...),
+		"empty monitoring": append([]byte{3, 0, 0, 0, 48, 0}, make([]byte, 42)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := dial(t, st)
+			_, err := c.Write(b)
+			require.NoError(t, err)
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err = c.Read(make([]byte, 1))
+			require.ErrorIs(t, err, io.EOF, "the station must close the session")
+		})
+	}
+	st.SetRouters(nil)
+	c := dial(t, st)
+	_, err := c.Read(make([]byte, 1))
+	assert.Error(t, err, "an unlisted router is refused")
+}

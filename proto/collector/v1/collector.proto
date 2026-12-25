@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+// Wire contract between a remote collector and the ingest tier.
+//
+// A collector holds one long-lived stream. It numbers batches with a
+// monotonically increasing sequence, scoped to its boot_id, and deletes a
+// batch from its on-disk spool only after the server acknowledges it.
+// (collector, boot_id, seq) therefore identifies a batch globally, and the
+// server uses it to make redelivery idempotent.
+package collector.v1;
+
+option go_package = "github.com/jvoss/bgpexplorer/internal/gen/collectorv1;collectorv1";
+
+service CollectorService {
+  rpc Stream(stream StreamRequest) returns (stream StreamResponse);
+}
+
+message StreamRequest {
+  oneof body {
+    Hello hello = 1;
+    Batch batch = 2;
+  }
+}
+
+message StreamResponse {
+  // Highest sequence, for the given boot, that is durably stored.
+  uint64 ack_boot_id = 1;
+  uint64 ack_seq = 2;
+}
+
+message Hello {
+  string collector_id = 1;
+  uint64 boot_id = 2; // Unix nanoseconds at process start.
+  string version = 3;
+  string location = 4;
+}
+
+// Within a batch, routes are applied before controls. The collector flushes
+// pending routes ahead of any control so ordering is preserved.
+message Batch {
+  uint64 boot_id = 1;
+  uint64 seq = 2;
+  repeated Peer peers = 3;
+  repeated Attributes attributes = 4;
+  repeated Route routes = 5;
+  repeated Control controls = 6;
+}
+
+message Peer {
+  string id = 1;            // Stable hash of the fields that identify the RIB.
+  string source = 2;        // "bgp" or "bmp".
+  string router = 3;        // Address of the router speaking to the collector.
+  string router_name = 4;   // Configured name, or BMP sysName.
+  string address = 5;       // Peer address. Equals router for direct BGP.
+  uint32 asn = 6;
+  string bgp_id = 7;
+  string distinguisher = 8; // BMP peer distinguisher (VRF RD), if any.
+  string rib = 9;           // adj-in-pre, adj-in-post, loc-rib, adj-out-pre, adj-out-post.
+  uint64 session_id = 10;   // Unix nanoseconds when the session established.
+  uint32 local_asn = 11;
+  repeated string families = 12;
+}
+
+message Route {
+  uint32 peer = 1;       // Index into Batch.peers.
+  uint32 attributes = 2; // Index into Batch.attributes; ignored if withdrawn.
+  uint64 seq = 3;        // Unix nanoseconds, strictly increasing per collector.
+  bool withdrawn = 4;
+  string family = 5;
+  uint32 path_id = 6;
+  string rd = 7;
+  string nlri = 8; // Canonical key, without RD or label.
+  bytes addr = 9;  // 4 or 16 octets; empty when the NLRI has no address.
+  uint32 prefix_len = 10;
+  repeated uint32 labels = 11;
+  Evpn evpn = 12;
+}
+
+message Evpn {
+  uint32 route_type = 1;
+  string esi = 2;
+  uint32 ethernet_tag = 3;
+  string mac = 4;
+  string gateway = 5;
+}
+
+message Attributes {
+  string origin = 1;
+  string as_path = 2;           // Printable, with {sets} and (confederations).
+  repeated uint32 as_path_asns = 3;
+  uint32 origin_as = 4;         // Zero when empty or ambiguous (AS_SET).
+  string next_hop = 5;
+  optional uint32 med = 6;
+  optional uint32 local_pref = 7;
+  bool atomic_aggregate = 8;
+  string aggregator = 9;
+  repeated string communities = 10;
+  repeated string large_communities = 11;
+  repeated string ext_communities = 12;
+  repeated string route_targets = 13;
+  string originator_id = 14;
+  repeated string cluster_list = 15;
+  optional uint64 aigp = 16;
+  string pmsi_tunnel = 17;
+  string prefix_sid = 18;
+  string encapsulation = 19;
+  string router_mac = 20;
+  optional uint32 mac_mobility = 21;
+  bool mac_sticky = 22;
+  repeated string other = 23;   // Attributes with no dedicated field.
+  uint64 hash = 24;
+  uint32 as_path_length = 25;   // RFC 4271 length: a set counts once, confederations not at all.
+}
+
+message Control {
+  oneof body {
+    PeerUp peer_up = 1;
+    PeerDown peer_down = 2;
+    EndOfRib end_of_rib = 3;
+  }
+  uint64 seq = 4;
+}
+
+message PeerUp {
+  Peer peer = 1;
+}
+
+message PeerDown {
+  Peer peer = 1;
+  string reason = 2;
+}
+
+// Everything older than this session, for this peer and family, is stale.
+message EndOfRib {
+  Peer peer = 1;
+  string family = 2;
+}

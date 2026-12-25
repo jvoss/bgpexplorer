@@ -1,0 +1,14 @@
+/bin/
+/dist/
+/coverage*
+*.test
+*.out
+node_modules/
+web/dist/
+web/coverage/
+web/test-results/
+web/playwright-report/
+.env
+/pki/
+/deploy/pki/
+/data/
