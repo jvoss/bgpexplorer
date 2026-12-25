@@ -2,7 +2,9 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/detect"
+	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
@@ -27,8 +30,10 @@ type Runner struct {
 	Meta      *metastore.Store
 	Detector  *detect.Detector
 	Alerts    *alert.Dispatcher
-	Retention time.Duration
-	Log       *slog.Logger
+	Retention routestore.Retention
+	// Grace overrides how long to wait before recording a new speaker.
+	Grace time.Duration
+	Log   *slog.Logger
 }
 
 // Run leads when it can and works until the context ends.
@@ -64,13 +69,14 @@ func (r *Runner) work(ctx context.Context) {
 			}
 		})
 	}
-	every("sample table sizes", time.Minute, r.Routes.SampleCounts)
+	every("sample table sizes", time.Minute, r.sample)
+	every("choose speakers", 5*time.Second, r.Speakers)
 	every("sweep stale routes", time.Minute, r.SweepStale)
 	every("detect anomalies", 30*time.Second, r.Detector.Run)
 	every("send alerts", 5*time.Second, r.Alerts.Run)
 	every("keyframe", 10*time.Minute, r.Keyframe)
 	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
-	every("prune", time.Hour, func(ctx context.Context, _ time.Time) error { return r.Meta.Prune(ctx, r.Retention) })
+	every("prune", time.Hour, r.prune)
 	_ = g.Wait()
 }
 
@@ -83,7 +89,11 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	seq := uint64(now.UnixNano())
 	for i := range orphaned {
 		p := &orphaned[i]
-		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID)+1, seq); err != nil { //nolint:gosec // after 1970
+		covered, err := r.Meta.Covered(ctx, p.Collector, p.ID)
+		if err != nil {
+			return err
+		}
+		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID)+1, seq, covered); err != nil { //nolint:gosec // after 1970
 			return err
 		}
 		if err := r.Meta.PeerDown(ctx, p, now, "did not return after the collector restarted"); err != nil {
@@ -92,12 +102,64 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	}
 	for i := range unsynced {
 		p := &unsynced[i]
-		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID), seq); err != nil { //nolint:gosec // after 1970
+		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID), seq, p.Standby()); err != nil { //nolint:gosec // after 1970
 			return err
 		}
 		if err := r.Meta.PeerSynced(ctx, p.Collector, p.ID, p.SessionID); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (r *Runner) prune(ctx context.Context, now time.Time) error {
+	cut, err := r.Routes.Thin(ctx, now, r.Retention)
+	if !cut.IsZero() {
+		r.Log.Warn("history reached its disk budget, dropped the oldest part", "oldest", cut)
+	}
+	return errors.Join(err, r.Meta.Prune(ctx, time.Duration(r.Retention.Days+8)*24*time.Hour))
+}
+
+func (r *Runner) sample(ctx context.Context, now time.Time) error {
+	vs, err := r.standbys(ctx)
+	if err != nil {
+		return err
+	}
+	return r.Routes.SampleCounts(ctx, now, vs)
+}
+
+func (r *Runner) standbys(ctx context.Context) ([]routestore.View, error) {
+	cs, err := r.Meta.Standbys(ctx, time.Time{})
+	vs := make([]routestore.View, len(cs))
+	for i, c := range cs {
+		vs[i] = routestore.View(c)
+	}
+	return vs, err
+}
+
+// handoverGrace is long enough for every server to notice a new speaker and
+// write its changes to history, so that the copy made then leaves no gap.
+const handoverGrace = 2 * ingest.StandbyTTL
+
+// Speakers replaces speakers that no longer see their view and brings history
+// up to date with the new ones.
+func (r *Runner) Speakers(ctx context.Context, _ time.Time) error {
+	if err := r.Meta.Elect(ctx); err != nil {
+		return err
+	}
+	hs, err := r.Meta.Handovers(ctx, cmp.Or(r.Grace, handoverGrace))
+	if err != nil {
+		return err
+	}
+	for i := range hs {
+		h := &hs[i]
+		if err := r.Routes.Handover(ctx, routestore.View{Collector: h.Collector, PeerID: h.PeerID}, h.Since); err != nil {
+			return err
+		}
+		if err := r.Meta.HandoverDone(ctx, h); err != nil {
+			return err
+		}
+		r.Log.Info("another collector now records a router", "collector", h.Collector, "peer", h.PeerID)
 	}
 	return nil
 }
@@ -113,7 +175,11 @@ func (r *Runner) Keyframe(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	start := time.Now()
-	if err := r.Routes.Keyframe(ctx, now); err != nil {
+	vs, err := r.standbys(ctx)
+	if err != nil {
+		return err
+	}
+	if err := r.Routes.Keyframe(ctx, now, vs); err != nil {
 		return err
 	}
 	r.Log.Info("wrote keyframe", "took", time.Since(start).Round(time.Millisecond))

@@ -153,13 +153,14 @@ func TestCatalog(t *testing.T) {
 func TestVolumeAndSessions(t *testing.T) {
 	l := newLab(t)
 	l.cfg.MinRoutes, l.cfg.StormPerMinute, l.cfg.FlapChanges = 2, 2, 5
+	l.cfg.CollectorGrace = 0
 	ctx := t.Context()
 	now := time.Now()
 	l.Announce(now.Add(-3*time.Hour), v4, "", "20.0.0.0/16", testdb.Path("3356 5", 3356, 5))
 	for i := range 4 {
 		l.Announce(now.Add(-9*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1), testdb.Path("3356 5", 3356, 5))
 	}
-	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-8*time.Minute)))
+	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-8*time.Minute), nil))
 	for i := range 6 {
 		at := now.Add(-2*time.Minute + time.Duration(i)*time.Second)
 		if i%2 == 0 {
@@ -171,7 +172,7 @@ func TestVolumeAndSessions(t *testing.T) {
 	for i := range 4 {
 		l.Withdraw(now.Add(-2*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1))
 	}
-	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-30*time.Second)))
+	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-30*time.Second), nil))
 
 	p := &metastore.Peer{Collector: "col-1", ID: "p2", RouterName: "pe9", Families: []string{}}
 	for i := range int64(3) {

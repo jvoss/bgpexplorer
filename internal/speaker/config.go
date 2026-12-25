@@ -30,6 +30,7 @@ type Neighbor struct {
 	LocalASN    uint32       // Zero uses the speaker's ASN.
 	Password    string       // TCP MD5 (RFC 2385).
 	Families    []bgp.Family
+	Site        string
 	Addresses   []netip.Addr // Other addresses the router uses as next hop.
 	AddPath     bool
 	HoldTime    time.Duration

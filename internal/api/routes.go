@@ -27,7 +27,10 @@ func (s *Server) registerRoutes(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/routes/count", "count-routes", "Count matching routes", "Routes", s.countRoutes)
 	add(api, auth.Viewer, http.MethodGet, "/routes/lookup", "lookup", "Longest-match lookup with path selection explained", "Routes", s.lookup)
 	add(api, auth.Viewer, http.MethodGet, "/routes/detail", "route-detail", "All paths for one destination, ranked", "Routes", s.detail)
-	add(api, auth.Viewer, http.MethodGet, "/routes/routers", "router-views", "How each router reaches a destination, and where the traffic leaves", "Routes", s.routerViews)
+	add(api, auth.Viewer, http.MethodGet, "/routes/routers", "router-views", "How the routers reach a destination, and where the traffic leaves", "Routes", s.routerViews)
+	add(api, auth.Viewer, http.MethodGet, "/routes/router", "router-view", "How one router decides, with every path it received", "Routes", s.routerView)
+	add(api, auth.Viewer, http.MethodGet, "/routes/destinations", "search-destinations", "Search routes, one entry for each destination", "Routes", s.searchDestinations)
+	add(api, auth.Viewer, http.MethodGet, "/routes/history", "route-history", "Changes grouped by what happened, however many routers took part", "Routes", s.history)
 	add(api, auth.Viewer, http.MethodGet, "/events", "events", "Route changes, newest first", "Routes", s.events)
 	add(api, auth.Viewer, http.MethodGet, "/diff", "diff", "What differs between two points in time", "Routes", s.diff)
 }
@@ -36,6 +39,27 @@ func (s *Server) registerRoutes(api huma.API) {
 type QueryInput struct {
 	Q      string `query:"q" maxLength:"1000" doc:"Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:\"^65001\". All terms must match" example:"within:10.0.0.0/8 rt:65000:100"`
 	Family string `query:"family" maxLength:"40" doc:"Address family"`
+}
+
+// once leaves out copies of views that several collectors record, so that a
+// redundant setup gives the same answers as a simple one. Naming a collector
+// asks for its own record. Changes need no such care: history has one copy.
+func (s *Server) once(ctx context.Context, f *routestore.Filter, at time.Time, copies bool) error {
+	if copies || f.Collector != "" || f.PeerID != "" {
+		return nil
+	}
+	var err error
+	f.Skip, err = s.standbys(ctx, at)
+	return err
+}
+
+func (s *Server) standbys(ctx context.Context, at time.Time) ([]routestore.View, error) {
+	cs, err := s.meta.Standbys(ctx, at)
+	vs := make([]routestore.View, len(cs))
+	for i, c := range cs {
+		vs[i] = routestore.View(c)
+	}
+	return vs, err
 }
 
 func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter, error) {
@@ -56,16 +80,24 @@ func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter
 }
 
 func (s *Server) vrfByName(ctx context.Context, name string) (metastore.VRF, error) {
-	vs, err := s.meta.VRFs(ctx)
-	if err != nil {
-		return metastore.VRF{}, err
+	v, err := s.meta.VRFByName(ctx, name)
+	if errors.Is(err, metastore.ErrNotFound) {
+		return v, search.ErrUnknownVRF
 	}
-	for _, v := range vs {
-		if strings.EqualFold(v.Name, name) {
-			return v, nil
+	return v, err
+}
+
+// related returns the catalog entries that the routes' targets belong to.
+func (s *Server) related(ctx context.Context, rs []routestore.Route) ([]metastore.VRF, error) {
+	seen, rts := map[string]bool{}, []string{}
+	for i := range rs {
+		for _, t := range rs[i].RouteTargets {
+			if !seen[t] {
+				seen[t], rts = true, append(rts, t)
+			}
 		}
 	}
-	return metastore.VRF{}, search.ErrUnknownVRF
+	return s.meta.VRFsWithTargets(ctx, rts)
 }
 
 // fail passes on errors that already are responses.
@@ -79,6 +111,7 @@ func (s *Server) fail(ctx context.Context, err error) error {
 
 type searchIn struct {
 	QueryInput
+	Copies bool      `query:"copies" doc:"When several collectors watch the same router, include the copy of each"`
 	At     time.Time `query:"at" doc:"Show routes as they were at this time. Leave out for now"`
 	Cursor string    `query:"cursor" maxLength:"2000" doc:"next_cursor of the previous page"`
 	Limit  int       `query:"limit" default:"100" minimum:"1" maximum:"1000"`
@@ -95,6 +128,9 @@ func (s *Server) searchRoutes(ctx context.Context, in *searchIn) (*out[routePage
 		return nil, s.fail(ctx, err)
 	}
 	f.At = in.At
+	if err := s.once(ctx, f, in.At, in.Copies); err != nil {
+		return nil, s.failure(ctx, err)
+	}
 	rs, next, err := s.routes.Routes(ctx, f, in.Cursor, in.Limit)
 	if err != nil {
 		return nil, s.failure(ctx, err)
@@ -104,7 +140,8 @@ func (s *Server) searchRoutes(ctx context.Context, in *searchIn) (*out[routePage
 
 type countIn struct {
 	QueryInput
-	At time.Time `query:"at"`
+	Copies bool      `query:"copies" doc:"When several collectors watch the same router, include the copy of each"`
+	At     time.Time `query:"at"`
 }
 
 func (s *Server) countRoutes(ctx context.Context, in *countIn) (*out[routestore.Totals], error) {
@@ -113,6 +150,9 @@ func (s *Server) countRoutes(ctx context.Context, in *countIn) (*out[routestore.
 		return nil, s.fail(ctx, err)
 	}
 	f.At = in.At
+	if err := s.once(ctx, f, in.At, in.Copies); err != nil {
+		return nil, s.failure(ctx, err)
+	}
 	t, err := s.routes.Count(ctx, f)
 	return &out[routestore.Totals]{t}, s.failure(ctx, err)
 }
@@ -215,10 +255,6 @@ func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destinatio
 		return nil, s.failure(ctx, err)
 	}
 	f.At, f.Router = in.At, in.Router
-	vrfs, err := s.meta.VRFs(ctx)
-	if err != nil {
-		return nil, s.failure(ctx, err)
-	}
 	if in.VRF != "" {
 		v, err := s.vrfByName(ctx, in.VRF)
 		if errors.Is(err, search.ErrUnknownVRF) {
@@ -232,7 +268,14 @@ func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destinatio
 		}
 		f.RouteTargets = v.Import
 	}
+	if err := s.once(ctx, f, in.At, false); err != nil {
+		return nil, s.failure(ctx, err)
+	}
 	rs, _, err := s.routes.Routes(ctx, f, "", maxPaths)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	vrfs, err := s.related(ctx, rs)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -274,6 +317,9 @@ type detailIn struct {
 
 func (s *Server) detail(ctx context.Context, in *detailIn) (*out[Destination], error) {
 	f := &routestore.Filter{Families: []string{in.Family}, NLRI: in.NLRI, RD: in.RD, At: in.At}
+	if err := s.once(ctx, f, in.At, false); err != nil {
+		return nil, s.failure(ctx, err)
+	}
 	rs, _, err := s.routes.Routes(ctx, f, "", maxPaths)
 	if err != nil {
 		return nil, s.failure(ctx, err)
@@ -281,7 +327,7 @@ func (s *Server) detail(ctx context.Context, in *detailIn) (*out[Destination], e
 	if len(rs) == 0 {
 		return nil, huma.Error404NotFound("No peer announced this route at that time.")
 	}
-	vrfs, err := s.meta.VRFs(ctx)
+	vrfs, err := s.related(ctx, rs)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -371,14 +417,23 @@ func (s *Server) diff(ctx context.Context, in *diffIn) (*out[list[routestore.Cha
 	if err != nil {
 		return nil, err
 	}
-	cs, err := s.routes.Diff(ctx, f, from, to, in.Limit)
+	before, err := s.standbys(ctx, from)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	after, err := s.standbys(ctx, to)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	cs, err := s.routes.Diff(ctx, f, from, to, before, after, in.Limit)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
 	return items(cs), nil
 }
 
-type viewsIn struct {
+// ViewsInput names a destination in one routing table.
+type ViewsInput struct {
 	Address string    `query:"address" maxLength:"64" doc:"IP address or prefix. Each router uses its own longest match"`
 	VRF     string    `query:"vrf" maxLength:"100" doc:"Look in this VRF of the catalog instead of the global table"`
 	Family  string    `query:"family" maxLength:"40" doc:"With nlri: compare one exact route instead of an address"`
@@ -392,16 +447,48 @@ var (
 	vpnTables    = []string{"vpnv4", "vpnv6", "l2vpn-evpn"}
 )
 
-func (s *Server) routerViews(ctx context.Context, in *viewsIn) (*out[perspective.Result], error) {
+func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[perspective.Fleet], error) {
+	res, err := s.views(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return &out[perspective.Fleet]{res.Fleet()}, nil
+}
+
+type viewIn struct {
+	ViewsInput
+	Router string `query:"router" required:"true" maxLength:"200" doc:"Router name"`
+}
+
+func (s *Server) routerView(ctx context.Context, in *viewIn) (*out[perspective.View], error) {
+	res, err := s.views(ctx, &in.ViewsInput)
+	if err != nil {
+		return nil, err
+	}
+	for i := range res.Routers {
+		if res.Routers[i].Router == in.Router {
+			return &out[perspective.View]{res.Routers[i]}, nil
+		}
+	}
+	return nil, huma.Error404NotFound("No router has this name.")
+}
+
+func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result, error) {
 	f, err := s.viewFilter(ctx, in)
 	if err != nil {
 		return nil, s.fail(ctx, err)
 	}
 	f.At = in.At
-	const enough = 20000 // Covering routes times routers; far beyond real networks.
-	rs, _, err := s.routes.Routes(ctx, f, "", enough)
+	if err := s.once(ctx, f, in.At, false); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	const enough = 200000 // Covering routes times views, for a few thousand routers.
+	rs, more, err := s.routes.Routes(ctx, f, "", enough)
 	if err != nil {
 		return nil, s.failure(ctx, err)
+	}
+	if more != "" { // A partial answer would blame routers for routes that were left out.
+		return nil, huma.Error422UnprocessableEntity("Too many routes cover this destination. Name an exact route.")
 	}
 	if in.NLRI == "" && in.VRF == "" { // A monitored VRF table is not the global one.
 		rs = slices.DeleteFunc(rs, func(r routestore.Route) bool { return r.PeerRD != "" })
@@ -414,10 +501,78 @@ func (s *Server) routerViews(ctx context.Context, in *viewsIn) (*out[perspective
 	ps = slices.DeleteFunc(ps, func(p metastore.Peer) bool {
 		return len(p.Families) > 0 && !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
 	})
-	return &out[perspective.Result]{perspective.Build(rs, ps)}, nil
+	res := perspective.Build(rs, ps)
+	return &res, nil
 }
 
-func (s *Server) viewFilter(ctx context.Context, in *viewsIn) (*routestore.Filter, error) {
+type destinationsIn struct {
+	QueryInput
+	Copies bool      `query:"copies" doc:"When several collectors watch the same router, include the copy of each"`
+	At     time.Time `query:"at"`
+	Cursor string    `query:"cursor" maxLength:"2000"`
+	Limit  int       `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+}
+
+type destinationPage struct {
+	Items      []routestore.DestinationSummary `json:"items"`
+	NextCursor string                          `json:"next_cursor,omitempty"`
+}
+
+func (s *Server) searchDestinations(ctx context.Context, in *destinationsIn) (*out[destinationPage], error) {
+	f, err := s.filter(ctx, &in.QueryInput)
+	if err != nil {
+		return nil, s.fail(ctx, err)
+	}
+	f.At = in.At
+	if err := s.once(ctx, f, in.At, in.Copies); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	ds, next, err := s.routes.Destinations(ctx, f, in.Cursor, in.Limit)
+	if err != nil {
+		return nil, s.fail(ctx, err)
+	}
+	return &out[destinationPage]{destinationPage{ds, next}}, nil
+}
+
+type historyIn struct {
+	QueryInput
+	RangeInput
+	NLRI  string `query:"nlri" maxLength:"400" doc:"Exact route key"`
+	RD    string `query:"rd" maxLength:"64"`
+	Marks int    `query:"marks" default:"0" minimum:"0" maximum:"500" doc:"Also count the changes in this many equal intervals"`
+	Limit int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+}
+
+type historyOut struct {
+	Marks   []routestore.Mark   `json:"marks" doc:"Intervals with at least one change"`
+	Moments []routestore.Moment `json:"moments" doc:"Newest first"`
+}
+
+func (s *Server) history(ctx context.Context, in *historyIn) (*out[historyOut], error) {
+	f, err := s.filter(ctx, &in.QueryInput)
+	if err != nil {
+		return nil, s.fail(ctx, err)
+	}
+	from, to, err := in.bounds()
+	if err != nil {
+		return nil, err
+	}
+	if in.NLRI != "" {
+		f.NLRI, f.RD = in.NLRI, in.RD
+	}
+	h := historyOut{Marks: []routestore.Mark{}}
+	if h.Moments, err = s.routes.Moments(ctx, f, from, to, in.Limit); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if in.Marks > 0 {
+		if h.Marks, err = s.routes.Marks(ctx, f, from, to, in.Marks); err != nil {
+			return nil, s.failure(ctx, err)
+		}
+	}
+	return &out[historyOut]{h}, nil
+}
+
+func (s *Server) viewFilter(ctx context.Context, in *ViewsInput) (*routestore.Filter, error) {
 	if in.NLRI != "" {
 		if in.Family == "" || in.Address != "" {
 			return nil, huma.Error422UnprocessableEntity("Send either an address, or a family and an nlri.")

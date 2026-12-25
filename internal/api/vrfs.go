@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -18,10 +19,7 @@ import (
 
 func (s *Server) registerVRFs(api huma.API) {
 	const tag = "VRFs"
-	add(api, auth.Viewer, http.MethodGet, "/vrfs", "list-vrfs", "List the VRF catalog", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.VRF]], error) {
-		vs, err := s.meta.VRFs(ctx)
-		return items(vs), s.failure(ctx, err)
-	})
+	add(api, auth.Viewer, http.MethodGet, "/vrfs", "list-vrfs", "Search the VRF catalog", tag, s.listVRFs)
 	add(api, auth.Operator, http.MethodPost, "/vrfs", "create-vrf", "Add a VRF", tag, func(ctx context.Context, in *VRFBody) (*out[metastore.VRF], error) {
 		return s.saveVRF(ctx, 0, &in.Body)
 	})
@@ -42,6 +40,30 @@ func (s *Server) registerVRFs(api huma.API) {
 		return &empty{}, nil
 	})
 	add(api, auth.Viewer, http.MethodGet, "/route-targets", "route-targets", "Route targets seen in the network and the VRFs they belong to", tag, s.targets)
+}
+
+type vrfsIn struct {
+	Q     string `query:"q" maxLength:"200" doc:"Text in the name, customer, description or a route target"`
+	After string `query:"after" maxLength:"100" doc:"Continue after this name"`
+	Limit int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+}
+
+type vrfPage struct {
+	Items []metastore.VRF `json:"items"`
+	Total int             `json:"total" doc:"Matches in all"`
+}
+
+func (s *Server) listVRFs(ctx context.Context, in *vrfsIn) (*out[vrfPage], error) {
+	q := strings.TrimSpace(in.Q)
+	vs, err := s.meta.FindVRFs(ctx, q, in.After, in.Limit)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	n, err := s.meta.CountVRFs(ctx, q)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	return &out[vrfPage]{vrfPage{append([]metastore.VRF{}, vs...), n}}, nil
 }
 
 // IDInput names a record.
@@ -131,8 +153,8 @@ func (s *Server) importVRFs(ctx context.Context, in *importIn) (*out[importResul
 
 type vrfDetail struct {
 	VRF     metastore.VRF       `json:"vrf"`
-	Members []routestore.Member `json:"members" doc:"Routers whose routes the VRF imports, by next hop and distinguisher"`
-	Totals  routestore.Totals   `json:"totals"`
+	Members []routestore.Member `json:"members" doc:"Where the VRF lives: next hops and distinguishers that export its targets"`
+	Totals  routestore.Totals   `json:"totals" doc:"Routes the VRF imports"`
 	Sources []VRFRef            `json:"sources" doc:"VRFs that export into this one"`
 	Targets []VRFRef            `json:"targets" doc:"VRFs that import from this one"`
 }
@@ -143,7 +165,7 @@ func (s *Server) vrf(ctx context.Context, in *IDInput) (*out[vrfDetail], error) 
 		return nil, s.failure(ctx, err)
 	}
 	d := vrfDetail{VRF: v, Members: []routestore.Member{}, Sources: []VRFRef{}, Targets: []VRFRef{}}
-	all, err := s.meta.VRFs(ctx)
+	all, err := s.meta.VRFsWithTargets(ctx, append(slices.Clone(v.Import), v.Export...))
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -165,7 +187,11 @@ func (s *Server) vrf(ctx context.Context, in *IDInput) (*out[vrfDetail], error) 
 		}
 	}
 	if len(v.Import) > 0 {
-		if d.Totals, err = s.routes.Count(ctx, &routestore.Filter{RouteTargets: v.Import}); err != nil {
+		f := &routestore.Filter{RouteTargets: v.Import}
+		if err = s.once(ctx, f, time.Time{}, false); err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		if d.Totals, err = s.routes.Count(ctx, f); err != nil {
 			return nil, s.failure(ctx, err)
 		}
 	}
@@ -192,14 +218,23 @@ type Edge struct {
 type topologyOut struct {
 	VRFs  []VRFRef `json:"vrfs"`
 	Edges []Edge   `json:"edges"`
+	Total int      `json:"total" doc:"VRFs that match, of which vrfs holds the first"`
 }
 
-func (s *Server) topology(ctx context.Context, _ *empty) (*out[topologyOut], error) {
-	vs, err := s.meta.VRFs(ctx)
+func (s *Server) topology(ctx context.Context, in *struct {
+	Q     string `query:"q" maxLength:"200" doc:"Text in the name, customer, description or a route target"`
+	Limit int    `query:"limit" default:"40" minimum:"1" maximum:"500"`
+}) (*out[topologyOut], error) {
+	q := strings.TrimSpace(in.Q)
+	vs, err := s.meta.FindVRFs(ctx, q, "", in.Limit)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	t := topologyOut{VRFs: make([]VRFRef, len(vs)), Edges: []Edge{}}
+	n, err := s.meta.CountVRFs(ctx, q)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	t := topologyOut{VRFs: make([]VRFRef, len(vs)), Edges: []Edge{}, Total: n}
 	importers := map[string][]int64{}
 	for i := range vs {
 		t.VRFs[i] = VRFRef{vs[i].ID, vs[i].Name, vs[i].Customer}
@@ -234,30 +269,61 @@ type TargetInfo struct {
 	ExportedBy []VRFRef `json:"exported_by"`
 }
 
-func (s *Server) targets(ctx context.Context, _ *empty) (*out[list[TargetInfo]], error) {
+type targetsIn struct {
+	Q       string `query:"q" maxLength:"100" doc:"Part of a route target"`
+	Unknown bool   `query:"unknown" doc:"Only targets that the catalog lacks"`
+	Offset  int    `query:"offset" minimum:"0" maximum:"200000"`
+	Limit   int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+}
+
+type targetPage struct {
+	Items   []TargetInfo `json:"items"`
+	Total   int          `json:"total" doc:"Matches in all"`
+	Unknown int          `json:"unknown" doc:"Targets in the network that the catalog lacks"`
+}
+
+func (s *Server) targets(ctx context.Context, in *targetsIn) (*out[targetPage], error) {
 	use, err := remember(ctx, &s.cache, "targets", statsTTL, func(ctx context.Context) ([]routestore.TargetUse, error) {
-		return s.routes.RouteTargets(ctx, 5000)
+		return s.routes.RouteTargets(ctx, routestore.AllTargets)
 	})
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	vs, err := s.meta.VRFs(ctx)
+	known, err := s.meta.KnownTargets(ctx)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	imp, exp := map[string][]VRFRef{}, map[string][]VRFRef{}
-	for i := range vs {
-		ref := VRFRef{vs[i].ID, vs[i].Name, vs[i].Customer}
-		for _, t := range vs[i].Import {
-			imp[t] = append(imp[t], ref)
+	page := targetPage{Items: []TargetInfo{}}
+	rts := []string{}
+	for _, u := range use {
+		if !known[u.RouteTarget] {
+			page.Unknown++
+		} else if in.Unknown {
+			continue
 		}
-		for _, t := range vs[i].Export {
-			exp[t] = append(exp[t], ref)
+		if !strings.Contains(u.RouteTarget, strings.TrimSpace(in.Q)) {
+			continue
+		}
+		if page.Total++; page.Total > in.Offset && len(page.Items) < in.Limit {
+			page.Items = append(page.Items, TargetInfo{TargetUse: u, ImportedBy: []VRFRef{}, ExportedBy: []VRFRef{}})
+			rts = append(rts, u.RouteTarget)
 		}
 	}
-	ts := make([]TargetInfo, len(use))
-	for i, u := range use {
-		ts[i] = TargetInfo{u, append([]VRFRef{}, imp[u.RouteTarget]...), append([]VRFRef{}, exp[u.RouteTarget]...)}
+	vs, err := s.meta.VRFsWithTargets(ctx, rts)
+	if err != nil {
+		return nil, s.failure(ctx, err)
 	}
-	return items(ts), nil
+	for i := range page.Items {
+		t := &page.Items[i]
+		for j := range vs {
+			ref := VRFRef{vs[j].ID, vs[j].Name, vs[j].Customer}
+			if slices.Contains(vs[j].Import, t.RouteTarget) {
+				t.ImportedBy = append(t.ImportedBy, ref)
+			}
+			if slices.Contains(vs[j].Export, t.RouteTarget) {
+				t.ExportedBy = append(t.ExportedBy, ref)
+			}
+		}
+	}
+	return &out[targetPage]{page}, nil
 }

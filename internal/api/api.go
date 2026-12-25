@@ -18,6 +18,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
@@ -56,6 +57,8 @@ type Server struct {
 	requests *auth.Limiter
 	logins   *auth.Limiter // Failed logins, by address and by account.
 	inFlight *concurrency
+	hub      *live.Hub
+	closing  <-chan struct{}
 	cache    cache
 
 	duration *prometheus.HistogramVec
@@ -68,12 +71,15 @@ type Deps struct {
 	RPKI   *rpki.Validator
 	Box    *alert.Box
 	Sender *alert.Sender
+	Hub    *live.Hub
+	// Closing ends open streams, which would otherwise hold up a shutdown.
+	Closing <-chan struct{}
 }
 
 // New returns the API and web interface as one handler.
 func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
@@ -114,6 +120,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	api.UseMiddleware(s.observe, s.authorize(api))
 	s.registerAuth(api)
 	s.registerRoutes(api)
+	s.registerStream(api)
 	s.registerVRFs(api)
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
@@ -203,12 +210,16 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			fail(c, http.StatusTooManyRequests, "Too many requests. Slow down and try again.")
 			return
 		}
-		if !s.inFlight.enter(p.Name) {
+		slot, limit := p.Name, maxConcurrent
+		if c.Operation().OperationID == streamID {
+			slot, limit = "stream:"+p.Name, maxStreams
+		}
+		if !s.inFlight.enter(slot, limit) {
 			c.SetHeader("Retry-After", "1")
 			fail(c, http.StatusTooManyRequests, "Too many requests at the same time. Wait for some to finish.")
 			return
 		}
-		defer s.inFlight.leave(p.Name)
+		defer s.inFlight.leave(slot)
 		next(huma.WithValue(c, principalKey, p))
 	}
 }
@@ -246,6 +257,9 @@ func (s *Server) principal(c huma.Context) (auth.Principal, error) {
 func (s *Server) observe(c huma.Context, next func(huma.Context)) {
 	start := time.Now()
 	next(c)
+	if c.Operation().OperationID == streamID {
+		return // Its length says nothing about speed.
+	}
 	s.duration.WithLabelValues(c.Operation().OperationID, http.StatusText(c.Status())).Observe(time.Since(start).Seconds())
 }
 
@@ -345,7 +359,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), addressKey, s.clientIP(r)), requestTimeout)
+		limit := requestTimeout
+		if r.URL.Path == streamURL {
+			limit = streamLife + time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), addressKey, s.clientIP(r)), limit)
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

@@ -51,6 +51,9 @@ const (
 var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown}
 var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost}
 
+// manyTargets is how many unknown route targets are reported one by one.
+const manyTargets = 25
+
 const (
 	ongoingQuiet = 10 * time.Minute
 	eventQuiet   = 24 * time.Hour
@@ -63,6 +66,9 @@ const (
 
 // Config tunes the detectors.
 type Config struct {
+	// CollectorGrace is how long a collector may be away. Heartbeats arrive
+	// twice a minute, and a server restart takes seconds.
+	CollectorGrace time.Duration
 	TransitFree    []uint32
 	FlapChanges    uint64        // Changes of one path...
 	FlapWindow     time.Duration // ...within this time.
@@ -75,7 +81,7 @@ type Config struct {
 // DefaultConfig holds the shipped thresholds. The MAC values are the defaults
 // of RFC 7432 section 15.1.
 func DefaultConfig() Config {
-	return Config{
+	return Config{CollectorGrace: time.Minute,
 		TransitFree: []uint32{174, 701, 1299, 2914, 3257, 3320, 3356, 3491, 5511, 6453, 6461, 6762, 6830, 7018, 12956},
 		FlapChanges: 10, FlapWindow: 10 * time.Minute, StormPerMinute: 1000, MinRoutes: 100, MACMoves: 5, MACWindow: 180 * time.Second,
 	}
@@ -116,6 +122,13 @@ func (p *pass) add(a metastore.Anomaly, details map[string]any, id ...string) {
 	a.Details, a.LastSeen = b, p.to
 	a.Fingerprint = a.Kind + "|" + strings.Join(id, "|")
 	p.found = append(p.found, a)
+}
+
+// repeated reports a finding that another collector's copy of the same view
+// brings up as well.
+func (p *pass) repeated(collector, id string) bool {
+	x, ok := p.peers[collector+"/"+id]
+	return ok && x.Standby()
 }
 
 func (p *pass) peerName(collector, id string) string {
@@ -222,7 +235,7 @@ func (d *Detector) invalid(ctx context.Context, p *pass) error {
 	for i := range pairs {
 		x := &pairs[i]
 		pfx := netip.PrefixFrom(x.Addr.Unmap(), int(x.Len))
-		if st, _ := d.rpki.Validate(pfx, x.Origin); st != rpki.Invalid {
+		if st, _ := d.rpki.Validate(pfx, x.Origin); st != rpki.Invalid || p.repeated(x.Collector, x.PeerID) {
 			continue
 		}
 		k := key{x.Collector, x.PeerID}
@@ -258,6 +271,9 @@ var hygieneTitles = map[string]string{
 func (d *Detector) hygiene(ctx context.Context, p *pass) error {
 	hs, err := d.routes.HygieneIssues(ctx, p.from, p.to)
 	for _, h := range hs {
+		if p.repeated(h.Collector, h.PeerID) {
+			continue
+		}
 		p.add(metastore.Anomaly{Kind: KindHygiene, Severity: Info, Family: h.Family, Collector: h.Collector, PeerID: h.PeerID,
 			Title: p.peerName(h.Collector, h.PeerID) + " " + hygieneTitles[h.Rule]},
 			map[string]any{"rule": h.Rule, "count": h.Count, "examples": h.Examples}, h.Rule, h.Collector, h.PeerID, h.Family)
@@ -285,7 +301,7 @@ func (p *pass) settling(collector, id string) bool {
 func (d *Detector) storms(ctx context.Context, p *pass) error {
 	ss, err := d.routes.Storms(ctx, p.to, d.cfg.StormPerMinute)
 	for _, s := range ss {
-		if p.settling(s.Collector, s.PeerID) {
+		if p.settling(s.Collector, s.PeerID) || p.repeated(s.Collector, s.PeerID) {
 			continue
 		}
 		p.add(metastore.Anomaly{Kind: KindStorm, Severity: Warning, Collector: s.Collector, PeerID: s.PeerID,
@@ -298,7 +314,7 @@ func (d *Detector) storms(ctx context.Context, p *pass) error {
 func (d *Detector) sizes(ctx context.Context, p *pass) error {
 	cs, err := d.routes.SizeChanges(ctx, p.to, 10*time.Minute, d.cfg.MinRoutes)
 	for _, c := range cs {
-		if p.settling(c.Collector, c.PeerID) {
+		if p.settling(c.Collector, c.PeerID) || p.repeated(c.Collector, c.PeerID) {
 			continue
 		}
 		kind, severity, verb := KindMassWithdrawal, Critical, "fell"
@@ -315,6 +331,9 @@ func (d *Detector) sizes(ctx context.Context, p *pass) error {
 func (d *Detector) defaults(ctx context.Context, p *pass) error {
 	ds, err := d.routes.LostDefaults(ctx, p.from, p.to)
 	for _, x := range ds {
+		if p.repeated(x.Collector, x.PeerID) {
+			continue
+		}
 		p.add(metastore.Anomaly{Kind: KindDefaultLost, Severity: Warning, Family: x.Family, NLRI: x.NLRI, RD: x.RD, Collector: x.Collector, PeerID: x.PeerID,
 			Title: p.peerName(x.Collector, x.PeerID) + " withdrew its default route"}, map[string]any{}, x.Collector, x.PeerID, x.Family, x.RD, x.NLRI)
 	}
@@ -357,15 +376,23 @@ func (d *Detector) targets(ctx context.Context, p *pass) error {
 			owner[t] = v
 		}
 	}
-	use, err := d.routes.RouteTargets(ctx, 5000)
+	use, err := d.routes.RouteTargets(ctx, routestore.AllTargets)
 	if err != nil {
 		return err
 	}
-	for _, u := range use {
-		if !known[u.RouteTarget] {
-			p.add(metastore.Anomaly{Kind: KindUnknownTarget, Severity: Info, Title: fmt.Sprintf("Route target %s is not in the VRF catalog", u.RouteTarget)},
-				map[string]any{"route_target": u.RouteTarget, "routes": u.Routes, "families": u.Families, "rds": u.RDs, "next_hops": u.NextHops}, u.RouteTarget)
+	use = slices.DeleteFunc(use, func(u routestore.TargetUse) bool { return known[u.RouteTarget] })
+	if len(use) > manyTargets { // The catalog is incomplete. One finding says so better than thousands.
+		examples := make([]string, manyTargets)
+		for i := range examples {
+			examples[i] = use[i].RouteTarget
 		}
+		p.add(metastore.Anomaly{Kind: KindUnknownTarget, Severity: Info, Title: fmt.Sprintf("%d route targets are not in the VRF catalog", len(use))},
+			map[string]any{"count": len(use), "examples": examples}, "many")
+		use = nil
+	}
+	for _, u := range use {
+		p.add(metastore.Anomaly{Kind: KindUnknownTarget, Severity: Info, Title: fmt.Sprintf("Route target %s is not in the VRF catalog", u.RouteTarget)},
+			map[string]any{"route_target": u.RouteTarget, "routes": u.Routes, "families": u.Families, "rds": u.RDs, "next_hops": u.NextHops}, u.RouteTarget)
 	}
 	rds, err := d.routes.RDTargets(ctx)
 	if err != nil {
@@ -401,8 +428,11 @@ func sorted(m map[string]bool) []string {
 func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	for _, x := range p.peers {
 		if !x.Up {
-			p.add(metastore.Anomaly{Kind: KindSessionDown, Severity: Critical, Collector: x.Collector, PeerID: x.ID,
-				Title: fmt.Sprintf("Session with %s is down", x.RouterName)},
+			severity, title := Critical, fmt.Sprintf("Session with %s is down", x.RouterName)
+			if x.LiveCopies > 0 {
+				severity, title = Warning, fmt.Sprintf("%s lost its session with collector %s. Another collector still sees it", x.RouterName, x.Collector)
+			}
+			p.add(metastore.Anomaly{Kind: KindSessionDown, Severity: severity, Collector: x.Collector, PeerID: x.ID, Title: title},
 				map[string]any{"reason": x.DownReason, "since": x.Since, "address": x.Address}, x.Collector, x.ID)
 		}
 	}
@@ -425,7 +455,8 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	}
 	cs, err := d.meta.Collectors(ctx)
 	for _, c := range cs {
-		if !c.Connected {
+		// Collectors reconnect within seconds when a server restarts.
+		if !c.Connected && time.Since(c.LastSeen) >= d.cfg.CollectorGrace {
 			p.add(metastore.Anomaly{Kind: KindCollectorDown, Severity: Critical, Collector: c.ID, Title: fmt.Sprintf("Collector %s is offline", c.ID)},
 				map[string]any{"last_seen": c.LastSeen}, c.ID)
 		}

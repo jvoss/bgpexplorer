@@ -23,10 +23,10 @@ type concurrency struct {
 	n  map[string]int
 }
 
-func (c *concurrency) enter(key string) bool {
+func (c *concurrency) enter(key string, limit int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.n[key] >= maxConcurrent {
+	if c.n[key] >= limit {
 		return false
 	}
 	c.n[key]++

@@ -209,16 +209,11 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 
 func (d *Dispatcher) vrf(ctx context.Context) search.VRFTargets {
 	return func(name string) ([]string, error) {
-		vs, err := d.meta.VRFs(ctx)
-		if err != nil {
-			return nil, err
+		v, err := d.meta.VRFByName(ctx, name)
+		if errors.Is(err, metastore.ErrNotFound) {
+			return nil, search.ErrUnknownVRF
 		}
-		for i := range vs {
-			if strings.EqualFold(vs[i].Name, name) {
-				return vs[i].Import, nil
-			}
-		}
-		return nil, search.ErrUnknownVRF
+		return v.Import, err
 	}
 }
 

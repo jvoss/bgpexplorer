@@ -3,6 +3,7 @@ package routestore
 import (
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -11,7 +12,7 @@ type Route struct {
 	ID        string    `ch:"-" json:"id" doc:"Position in the change log. Opaque and increasing"`
 	Time      time.Time `ch:"ts" json:"time" doc:"When this row was recorded"`
 	Seq       uint64    `ch:"seq" json:"-"`
-	Kind      string    `ch:"kind" json:"kind" enum:"announce,withdraw,keyframe"`
+	Kind      string    `ch:"kind" json:"kind" enum:"announce,withdraw"`
 	Withdrawn uint8     `ch:"withdrawn" json:"-"`
 	ChangedAt time.Time `ch:"changed_at" json:"changed_at" doc:"When the route last changed"`
 	SessionID uint64    `ch:"session_id" json:"-"`
@@ -65,7 +66,6 @@ type Route struct {
 	MACMobility      *uint32  `ch:"mac_mobility" json:"mac_mobility,omitempty"`
 	MACSticky        uint8    `ch:"mac_sticky" json:"mac_sticky,omitempty"`
 	OtherAttributes  []string `ch:"other_attributes" json:"other_attributes"`
-	AttrHash         uint64   `ch:"attr_hash" json:"-"`
 }
 
 const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collector, source, router, router_name,
@@ -73,7 +73,10 @@ const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collecto
  evpn_type, esi, ethernet_tag, mac, gateway, labels, origin, as_path, as_path_asns, as_path_length, origin_as,
  next_hop, med, local_pref, atomic_aggregate, aggregator, communities, large_communities, ext_communities,
  route_targets, originator_id, cluster_list, aigp, pmsi_tunnel, prefix_sid, encapsulation, router_mac,
- mac_mobility, mac_sticky, other_attributes, attr_hash`
+ mac_mobility, mac_sticky, other_attributes`
+
+// storedColumns are those a table holds; the others follow from them.
+var storedColumns = strings.NewReplacer("ts, seq, kind, withdrawn, changed_at,", "seq, withdrawn,", " as_path,", " as_path_text,").Replace(routeColumns)
 
 // finish fills derived fields after a scan.
 func finish(rs []Route) {

@@ -1,7 +1,9 @@
 package api_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +26,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -50,7 +54,7 @@ func setup(t *testing.T) *env {
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
 	require.NoError(t, err)
-	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {
@@ -294,13 +298,28 @@ func TestRoutes(t *testing.T) {
 	assert.Equal(t, "ripe", look[0].Origins[0].ROAs[0].TA)
 	assert.Empty(t, get[page[api.Destination]](e, "/routes/lookup?address=9.9.9.9").Items)
 
-	views := get[perspective.Result](e, "/routes/routers?address=20.1.2.3")
+	views := get[perspective.Fleet](e, "/routes/routers?address=20.1.2.3")
 	require.Len(t, views.Routers, 2)
 	assert.Equal(t, "20.1.0.0/16", views.Routers[0].Prefix)
 	assert.Equal(t, "20.0.0.0/8", views.Routers[1].Prefix, "rr2 lacks the specific")
-	assert.Len(t, get[perspective.Result](e, "/routes/routers?family=ipv4-unicast&nlri=20.1.0.0/16").Routers, 1)
+	assert.Len(t, get[perspective.Fleet](e, "/routes/routers?family=ipv4-unicast&nlri=20.1.0.0/16").Routers, 1)
 	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/routers?nlri=x", nil).Code)
 	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/routers", nil).Code)
+
+	v := get[perspective.View](e, "/routes/router?address=20.1.2.3&router=rr1")
+	assert.Equal(t, "20.1.0.0/16", v.Selected[0].NLRI)
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/routes/router?address=20.1.2.3&router=nobody", nil).Code)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/router?address=x&router=rr1", nil).Code)
+	ds := get[page[routestore.DestinationSummary]](e, "/routes/destinations?limit=1")
+	require.Len(t, ds.Items, 1)
+	assert.EqualValues(t, 2, ds.Items[0].Routers)
+	assert.Len(t, get[page[routestore.DestinationSummary]](e, "/routes/destinations?limit=5&cursor="+url.QueryEscape(ds.NextCursor)).Items, 1)
+	hist := get[struct {
+		Marks   []routestore.Mark
+		Moments []routestore.Moment
+	}](e, "/routes/history?nlri=20.0.0.0/8&marks=60")
+	assert.NotEmpty(t, hist.Marks)
+	assert.NotEmpty(t, hist.Moments)
 
 	d := get[api.Destination](e, "/routes/detail?family=ipv4-unicast&nlri=20.0.0.0/8&at="+past)
 	assert.Equal(t, rpki.Invalid, d.Origins[0].State)
@@ -323,6 +342,7 @@ func TestRoutes(t *testing.T) {
 		"/routes?q=hello": "not recognized", "/routes?q=vrf:NOPE": "no VRF named", "/routes?cursor=zzz": "cursor", "/routes?limit=100000": "limit",
 		"/routes?q=ipv4-unicast&family=vpnv4": "different address family", "/routes/count?q=hello": "not recognized", "/routes/lookup?address=x": "not an IP address",
 		"/events?before=x": "event ID", "/events?q=hello": "not recognized", "/diff?from=2999-01-01T00:00:00Z": "before its end", "/diff?q=hello&from=" + past: "not recognized", "/routes?bogus=1": "bogus",
+		"/routes/destinations?q=hello": "not recognized", "/routes/destinations?cursor=zzz": "cursor", "/routes/history?q=hello": "not recognized", "/routes/history?from=2999-01-01T00:00:00Z": "before its end",
 	} {
 		w := e.as(auth.Viewer, "GET", path, nil)
 		assert.Equal(t, 422, w.Code, path)
@@ -357,7 +377,7 @@ func TestVRFs(t *testing.T) {
 		Sources, Targets []api.VRFRef
 	}
 	d := get[detail](e, fmt.Sprintf("/vrfs/%d", hub))
-	assert.Len(t, d.Members, 3)
+	assert.Len(t, d.Members, 1, "where its own routes come from")
 	assert.Equal(t, uint64(3), d.Totals.Paths)
 	assert.Equal(t, "RED", d.Sources[0].Name)
 	assert.Empty(t, d.Targets)
@@ -369,9 +389,29 @@ func TestVRFs(t *testing.T) {
 	assert.Len(t, look[0].ImportedBy, 2)
 	assert.Equal(t, "RED", look[0].ExportedBy[0].Name)
 	assert.Empty(t, get[page[api.Destination]](e, "/routes/lookup?address=10.0.0.1&vrf=NONE").Items)
-	assert.Len(t, get[perspective.Result](e, "/routes/routers?address=10.0.0.1&vrf=RED").Routers, 1)
+	assert.Len(t, get[perspective.Fleet](e, "/routes/routers?address=10.0.0.1&vrf=RED").Routers, 1)
 	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/routes/routers?address=10.0.0.1&vrf=NONE", nil).Code)
 	assert.Len(t, get[page[routestore.Route]](e, "/routes?q=vrf:HUB").Items, 3)
+
+	type found struct {
+		Items []metastore.VRF
+		Total int
+	}
+	for q, want := range map[string]string{"q=hu": "HUB", "q=acme&after=HUB&limit=1": "NONE", "q=65000:2": "HUB"} {
+		p := get[found](e, "/vrfs?"+q)
+		require.Len(t, p.Items, 1, q)
+		assert.Equal(t, want, p.Items[0].Name)
+	}
+	assert.Equal(t, 3, get[found](e, "/vrfs?limit=1").Total)
+	assert.Empty(t, get[found](e, "/vrfs?q=%25").Items, "a percent sign is only a percent sign")
+	unknown := get[struct {
+		Items          []api.TargetInfo
+		Total, Unknown int
+	}](e, "/route-targets?unknown=true")
+	require.Len(t, unknown.Items, 1)
+	assert.Equal(t, "65000:9", unknown.Items[0].RouteTarget)
+	assert.Equal(t, 1, unknown.Unknown)
+	assert.Len(t, get[page[api.TargetInfo]](e, "/route-targets?q=:1&offset=0").Items, 1)
 
 	topo := get[struct{ Edges []api.Edge }](e, "/vrfs/topology")
 	assert.Equal(t, []api.Edge{{From: red, To: hub, RouteTargets: []string{"65000:1"}}}, topo.Edges)
@@ -414,7 +454,7 @@ func TestNetworkAndAnalytics(t *testing.T) {
 		e.feed.Withdraw(now.Add(-time.Duration(10-i)*time.Minute+time.Second), "ipv4-unicast", "", "20.0.0.0/8")
 	}
 	e.feed.Announce(now.Add(-time.Minute), "ipv4-unicast", "", "20.0.0.0/8")
-	require.NoError(t, e.routes.SampleCounts(ctx, now))
+	require.NoError(t, e.routes.SampleCounts(ctx, now, nil))
 	require.NoError(t, e.rpki.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"20.0.0.0/8","maxLength":8}]}`)))
 	_, err := e.meta.RecordAnomalies(ctx, []metastore.Anomaly{{Fingerprint: "x", Kind: "route-leak", Severity: "critical", Title: "Leak", LastSeen: now, Details: json.RawMessage(`{"leaker":1}`)}})
 	require.NoError(t, err)
@@ -563,4 +603,55 @@ func TestAlerts(t *testing.T) {
 	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", rp, nil).Code)
 	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", path, nil).Code)
 	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", path, nil).Code)
+}
+
+func (e *env) hub() *live.Hub {
+	h := live.NewHub(e.meta, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(e.t.Context())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	e.t.Cleanup(func() { cancel(); <-done })
+	return h
+}
+
+func TestStream(t *testing.T) {
+	e := setup(t)
+	srv := httptest.NewServer(e.h)
+	t.Cleanup(srv.Close) // After the bodies are closed, which it waits for.
+	open := func(key string) *http.Response {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/stream?watch=20.1.2.3", nil)
+		require.NoError(t, err)
+		r.Header.Set("Authorization", "Bearer "+key)
+		res, err := http.DefaultClient.Do(r)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = res.Body.Close() })
+		return res
+	}
+	assert.Equal(t, 401, open("nonsense").StatusCode) //nolint:bodyclose // closed when the test ends
+	res := open(e.keys[auth.Viewer])                  //nolint:bodyclose // closed when the test ends
+	require.Equal(t, 200, res.StatusCode)
+	assert.Equal(t, "text/event-stream", res.Header.Get("Content-Type"))
+	in := bufio.NewScanner(res.Body)
+	update := func() (u live.Update) {
+		for in.Scan() {
+			if d, ok := strings.CutPrefix(in.Text(), "data: "); ok {
+				require.NoError(t, json.Unmarshal([]byte(d), &u))
+				return u
+			}
+		}
+		t.Fatal("the stream ended")
+		return u
+	}
+	go func() { // The hub may not be listening yet.
+		for t.Context().Err() == nil {
+			_ = e.meta.Notify(t.Context(), `{"topic":"routes","n":7,"k":["20.0.0.0/8"]}`)
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
+	seen := live.Update{}
+	for !slices.Contains(seen.Topics, "routes") {
+		seen = update()
+	}
+	assert.Zero(t, seen.Routes%7)
+	assert.True(t, seen.Watched)
 }

@@ -63,7 +63,7 @@ func Routes(t *testing.T) *routestore.Store {
 	s, err := routestore.Open(context.Background(), RoutesDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
-	require.NoError(t, s.Migrate(context.Background(), 30))
+	require.NoError(t, s.Migrate(context.Background(), routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 60}))
 	return s
 }
 

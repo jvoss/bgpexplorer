@@ -13,6 +13,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/detect"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
 )
 
@@ -28,7 +29,7 @@ type Config struct {
 	Roles      []string
 	ClickHouse string
 	Postgres   string
-	Retention  int // Days.
+	Retention  routestore.Retention
 
 	HTTPListen     string
 	TLSCert        string
@@ -129,7 +130,12 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		Roles:      r.list("ROLES", "api,ingest,jobs"),
 		ClickHouse: r.need("CLICKHOUSE_DSN"),
 		Postgres:   r.need("POSTGRES_DSN"),
-		Retention:  r.number("RETENTION_DAYS", 90, 1, 3650),
+		Retention: routestore.Retention{
+			Days:           r.number("RETENTION_DAYS", 90, 1, 3650),
+			DailySnapshots: r.number("SNAPSHOT_DAILY_DAYS", 7, 1, 3650),
+			StatsDays:      r.number("STATS_RETENTION_DAYS", 730, 1, 3650),
+			MaxBytes:       uint64(r.number("HISTORY_MAX_GB", 0, 0, 1<<20)) << 30, //nolint:gosec // not negative
+		},
 
 		HTTPListen: r.str("HTTP_LISTEN", ":8080"),
 		TLSCert:    r.str("TLS_CERT", ""),

@@ -2,6 +2,7 @@ package metastore
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,50 @@ func (s *Store) VRFs(ctx context.Context) ([]VRF, error) {
 // VRF returns one entry.
 func (s *Store) VRF(ctx context.Context, id int64) (VRF, error) {
 	return one[VRF](ctx, s, vrfSelect+" WHERE v.id = $1 GROUP BY v.id", id)
+}
+
+// VRFByName finds an entry whatever the case of its name.
+func (s *Store) VRFByName(ctx context.Context, name string) (VRF, error) {
+	return one[VRF](ctx, s, vrfSelect+" WHERE lower(v.name) = lower($1) GROUP BY v.id ORDER BY v.name = $1 DESC, v.id LIMIT 1", name)
+}
+
+// FindVRFs returns entries whose name, customer, description or one of whose
+// route targets contains a text, in name order after a given name.
+func (s *Store) FindVRFs(ctx context.Context, text, after string, limit int) ([]VRF, error) {
+	return collect[VRF](ctx, s, vrfSelect+` WHERE v.id IN (SELECT v.id FROM vrfs v WHERE v.name > $2 AND ($1 = '' OR v.name ILIKE $3 OR v.customer ILIKE $3
+		  OR v.description ILIKE $3 OR v.id IN (SELECT vrf_id FROM vrf_targets WHERE rt LIKE $3)) ORDER BY v.name LIMIT $4)
+		GROUP BY v.id ORDER BY v.name`, text, after, "%"+escapeLike.Replace(text)+"%", limit)
+}
+
+var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// CountVRFs returns the number of entries FindVRFs would list in all.
+func (s *Store) CountVRFs(ctx context.Context, text string) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM vrfs v WHERE $1 = '' OR v.name ILIKE $2 OR v.customer ILIKE $2
+		OR v.description ILIKE $2 OR v.id IN (SELECT vrf_id FROM vrf_targets WHERE rt LIKE $2)`, text, "%"+escapeLike.Replace(text)+"%").Scan(&n)
+	return n, wrap("count VRFs", err)
+}
+
+// VRFsWithTargets returns the entries that import or export any of the targets.
+func (s *Store) VRFsWithTargets(ctx context.Context, rts []string) ([]VRF, error) {
+	if len(rts) == 0 {
+		return []VRF{}, nil
+	}
+	return collect[VRF](ctx, s, vrfSelect+" WHERE v.id IN (SELECT vrf_id FROM vrf_targets WHERE rt = ANY($1)) GROUP BY v.id ORDER BY v.name", rts)
+}
+
+// KnownTargets returns every route target in the catalog.
+func (s *Store) KnownTargets(ctx context.Context) (map[string]bool, error) {
+	type row struct {
+		RT string `db:"rt"`
+	}
+	rows, err := collect[row](ctx, s, "SELECT DISTINCT rt FROM vrf_targets")
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		out[r.RT] = true
+	}
+	return out, err
 }
 
 // SaveVRF creates an entry when its ID is zero, and replaces it otherwise.

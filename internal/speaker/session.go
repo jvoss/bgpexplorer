@@ -286,7 +286,7 @@ func (s *session) negotiate(o *bgp.BGPOpen) error {
 	}
 	s.peer = &pb.Peer{
 		Source: "bgp", Router: s.addr.String(), RouterName: name, Address: s.addr.String(),
-		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses),
+		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses), Site: s.neighbor.Site,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	peerid.Assign(s.peer)

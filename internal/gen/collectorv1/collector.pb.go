@@ -333,6 +333,7 @@ type Peer struct {
 	LocalAsn      uint32                 `protobuf:"varint,11,opt,name=local_asn,json=localAsn,proto3" json:"local_asn,omitempty"`
 	Families      []string               `protobuf:"bytes,12,rep,name=families,proto3" json:"families,omitempty"`
 	Addresses     []string               `protobuf:"bytes,13,rep,name=addresses,proto3" json:"addresses,omitempty"` // Other addresses of the router, such as loopbacks.
+	Site          string                 `protobuf:"bytes,14,opt,name=site,proto3" json:"site,omitempty"`           // Where the router stands, from the configuration.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -456,6 +457,13 @@ func (x *Peer) GetAddresses() []string {
 		return x.Addresses
 	}
 	return nil
+}
+
+func (x *Peer) GetSite() string {
+	if x != nil {
+		return x.Site
+	}
+	return ""
 }
 
 type Route struct {
@@ -1182,7 +1190,7 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"attributes\x18\x04 \x03(\v2\x18.collector.v1.AttributesR\n" +
 	"attributes\x12+\n" +
 	"\x06routes\x18\x05 \x03(\v2\x13.collector.v1.RouteR\x06routes\x121\n" +
-	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\xd8\x02\n" +
+	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\xec\x02\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
@@ -1199,7 +1207,8 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	" \x01(\x04R\tsessionId\x12\x1b\n" +
 	"\tlocal_asn\x18\v \x01(\rR\blocalAsn\x12\x1a\n" +
 	"\bfamilies\x18\f \x03(\tR\bfamilies\x12\x1c\n" +
-	"\taddresses\x18\r \x03(\tR\taddresses\"\xb3\x02\n" +
+	"\taddresses\x18\r \x03(\tR\taddresses\x12\x12\n" +
+	"\x04site\x18\x0e \x01(\tR\x04site\"\xb3\x02\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\rR\x04peer\x12\x1e\n" +
 	"\n" +

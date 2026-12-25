@@ -27,6 +27,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -65,7 +66,7 @@ func (s *stack) listen(addr string) {
 	l, err := lc.Listen(s.t.Context(), "tcp", addr)
 	require.NoError(s.t, err)
 	s.addr = l.Addr().String()
-	is := ingest.New(s.routes, s.meta, false, prometheus.NewRegistry(), quiet)
+	is := ingest.New(s.routes, s.meta, live.NewPublisher(s.meta, quiet), false, prometheus.NewRegistry(), quiet)
 	is.SetHeartbeat(20 * time.Millisecond)
 	s.srv = is.GRPC(credentials.NewTLS(tc))
 	go func(g *grpc.Server) { _ = g.Serve(l) }(s.srv)
@@ -327,7 +328,7 @@ func TestInsecureMode(t *testing.T) {
 	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	s.addr = l.Addr().String()
-	s.srv = ingest.New(s.routes, s.meta, true, prometheus.NewRegistry(), quiet).GRPC(insecure.NewCredentials())
+	s.srv = ingest.New(s.routes, s.meta, live.NewPublisher(s.meta, quiet), true, prometheus.NewRegistry(), quiet).GRPC(insecure.NewCredentials())
 	go func() { _ = s.srv.Serve(l) }()
 	t.Cleanup(s.srv.Stop)
 	st := s.dial("")

@@ -45,7 +45,21 @@ type Filter struct {
 	RouteTargets []string // Any may be present.
 	ExcludeRDs   []string
 
+	// Skip leaves out views that another collector already covers.
+	Skip []View
+
 	At time.Time // Zero means now.
+}
+
+// View names what one collector records of one peer.
+type View struct{ Collector, PeerID string }
+
+func skip(q *query, vs []View) string {
+	names := make([]string, len(vs))
+	for i, v := range vs {
+		names[i] = v.Collector + "\n" + v.PeerID
+	}
+	return "concat(toString(collector), '\n', toString(peer_id)) NOT IN (" + q.list(names) + ")"
 }
 
 // conditions returns predicates on the route key, and predicates on content.
@@ -81,6 +95,10 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 	if len(f.ExcludeRDs) > 0 {
 		add("rd NOT IN (" + q.list(f.ExcludeRDs) + ")")
+	}
+
+	if len(f.Skip) > 0 {
+		add(skip(q, f.Skip))
 	}
 
 	has := func(cond string) { content = append(content, cond) }

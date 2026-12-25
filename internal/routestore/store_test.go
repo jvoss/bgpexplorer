@@ -41,7 +41,7 @@ func (f *feeder) put(at time.Time, p *pb.Peer, family, rd, prefix string, withdr
 	if !withdrawn {
 		b.Attributes = []*pb.Attributes{a}
 	}
-	require.NoError(f.t, f.s.Insert(f.t.Context(), "col-1", b))
+	require.NoError(f.t, f.s.Insert(f.t.Context(), "col-1", b, nil))
 }
 
 func path(text string, hash uint64, asns ...uint32) routeOpt {
@@ -176,10 +176,10 @@ func TestTimeMachine(t *testing.T) {
 	at := func(h float64) time.Time { return t0.Add(time.Duration(h * float64(time.Hour))) }
 	f.put(at(0), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65002", 1, 65001, 65002))
 	f.put(at(0), peerA, "ipv4-unicast", "", "198.51.100.0/24", false) // Never changes.
-	require.NoError(t, s.Keyframe(t.Context(), at(2)))
+	require.NoError(t, s.Keyframe(t.Context(), at(2), nil))
 	f.put(at(4), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65666", 2, 65001, 65666))
 	f.put(at(6), peerA, "ipv4-unicast", "", "203.0.113.0/24", true)
-	require.NoError(t, s.Keyframe(t.Context(), at(8)))
+	require.NoError(t, s.Keyframe(t.Context(), at(8), nil))
 	f.put(at(10), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65002", 1, 65001, 65002))
 
 	flt := routestore.Filter{NLRI: "203.0.113.0/24"}
@@ -217,7 +217,7 @@ func TestTimeMachine(t *testing.T) {
 	assert.Len(t, newer, 1)
 
 	d := func(a, b float64, f routestore.Filter) []routestore.Change {
-		cs, err := s.Diff(t.Context(), &f, at(a), at(b), 100)
+		cs, err := s.Diff(t.Context(), &f, at(a), at(b), nil, nil, 100)
 		require.NoError(t, err)
 		return cs
 	}
@@ -248,10 +248,10 @@ func TestSweepDedupAndCompact(t *testing.T) {
 
 	seq := uint64(time.Now().UnixNano())
 	for range 2 { // Idempotent.
-		require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "ipv4-unicast", 200, seq))
+		require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "ipv4-unicast", 200, seq, false))
 	}
 	assert.Equal(t, []string{"198.51.100.0/24", "2001:db8::/32"}, nlris(list(t, s, routestore.Filter{})))
-	require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "", 201, seq+1))
+	require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "", 201, seq+1, false))
 	assert.Empty(t, list(t, s, routestore.Filter{}))
 	require.NoError(t, s.Compact(t.Context()))
 	assert.Empty(t, list(t, s, routestore.Filter{}))
@@ -262,17 +262,17 @@ func TestSweepDedupAndCompact(t *testing.T) {
 	// A redelivered batch is stored once.
 	b := &pb.Batch{BootId: 9, Seq: 9, Peers: []*pb.Peer{peerA}, Attributes: []*pb.Attributes{{}},
 		Routes: []*pb.Route{{Seq: seq + 5, Family: "ipv4-unicast", Nlri: "192.0.2.0/24"}}}
-	require.NoError(t, s.Insert(t.Context(), "col-1", b))
-	require.NoError(t, s.Insert(t.Context(), "col-1", b))
+	require.NoError(t, s.Insert(t.Context(), "col-1", b, nil))
+	require.NoError(t, s.Insert(t.Context(), "col-1", b, nil))
 	h, err = s.History(t.Context(), &routestore.Filter{NLRI: "192.0.2.0/24"}, now, time.Now().Add(time.Hour), 0, 0, 100)
 	require.NoError(t, err)
 	assert.Len(t, h, 1)
 
-	require.NoError(t, s.Insert(t.Context(), "col-1", &pb.Batch{}))
+	require.NoError(t, s.Insert(t.Context(), "col-1", &pb.Batch{}, nil))
 	b.Routes[0].Peer = 7
-	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b), routestore.ErrInvalidBatch)
+	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b, nil), routestore.ErrInvalidBatch)
 	b.Routes[0].Peer, b.Routes[0].Attributes = 0, 7
-	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b), routestore.ErrInvalidBatch)
+	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b, nil), routestore.ErrInvalidBatch)
 }
 
 func TestAnalytics(t *testing.T) {
@@ -289,10 +289,10 @@ func TestAnalytics(t *testing.T) {
 		r.Evpn, r.Labels, a.Encapsulation = &pb.Evpn{RouteType: 5}, []uint32{50001}, "vxlan"
 	})
 
-	fam, err := s.Families(ctx)
+	fam, err := s.Families(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, fam, 3)
-	require.NoError(t, s.SampleCounts(ctx, time.Now().Add(-time.Second)))
+	require.NoError(t, s.SampleCounts(ctx, time.Now().Add(-time.Second), nil))
 	pc, err := s.PeerCounts(ctx)
 	require.NoError(t, err)
 	assert.Len(t, pc, 3)
@@ -358,7 +358,97 @@ func TestOpenErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "hunter2")
 	s := testdb.Routes(t)
-	require.Error(t, s.Migrate(context.Background(), 0))
-	require.NoError(t, s.Migrate(context.Background(), 30), "migrations can run again")
+	require.Error(t, s.Migrate(context.Background(), routestore.Retention{}))
+	require.NoError(t, s.Migrate(context.Background(), routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 60}), "migrations can run again")
 	require.NoError(t, s.Ping(context.Background()))
+}
+
+func TestRetention(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	ctx := t.Context()
+	noon := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	day := func(n int) time.Time { return noon.Add(-time.Duration(n) * 24 * time.Hour) }
+	const days = 25
+	for n := days; n >= 1; n-- {
+		f.put(day(n), peerA, "ipv4-unicast", "", "10.0.0.0/8", false, path("65001", 0, uint32(65000+n)))
+		require.NoError(t, s.Keyframe(ctx, day(n).Add(time.Hour), nil))
+	}
+	count := func() int {
+		n := 0
+		for d := days; d >= 1; d-- { // The state each evening rests on whichever snapshot is left.
+			rs := list(t, s, routestore.Filter{At: day(d).Add(2 * time.Hour)})
+			if len(rs) == 1 && rs[0].OriginAS == uint32(65000+d) {
+				n++
+			}
+		}
+		return n
+	}
+	require.Equal(t, days, count())
+	full, err := s.Coverage(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, days, full.Events)
+	assert.WithinDuration(t, day(days), full.Oldest, time.Second)
+
+	keep := routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 30}
+	cut, err := s.Thin(ctx, time.Now(), keep)
+	require.NoError(t, err)
+	assert.True(t, cut.IsZero())
+	assert.Equal(t, days, count(), "thinned snapshots lose nothing")
+	thin, err := s.Coverage(ctx)
+	require.NoError(t, err)
+	assert.Less(t, thin.Bytes, full.Bytes)
+
+	keep.MaxBytes = 1 // Nothing fits, so only the newest snapshots stay.
+	cut, err = s.Thin(ctx, time.Now(), keep)
+	require.NoError(t, err)
+	assert.False(t, cut.IsZero())
+	assert.Equal(t, uint32(65001), list(t, s, routestore.Filter{At: day(1).Add(2 * time.Hour)})[0].OriginAS)
+	left, err := s.Coverage(ctx)
+	require.NoError(t, err)
+	assert.Less(t, left.Events, uint64(5))
+}
+
+func TestFleetQueries(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	at := time.Now().Add(-10 * time.Minute).Truncate(10 * time.Second)
+	for i := range 6 {
+		n := string(rune('0' + i))
+		p := &pb.Peer{Id: "p" + n, Source: "bgp", Router: "10.0.0." + n, RouterName: "pe" + n, Address: "10.0.0." + n, Rib: "adj-in-pre", SessionId: 1}
+		f.put(at, p, "ipv4-unicast", "", "10.0.0.0/8", false)
+		f.put(at, p, "ipv4-unicast", "", "10.1.0.0/16", false)
+		f.put(at.Add(time.Minute), p, "ipv4-unicast", "", "10.1.0.0/16", i%2 == 1, path("65009", 0, 65009))
+	}
+	ds, next, err := s.Destinations(t.Context(), &routestore.Filter{}, "", 1)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.Equal(t, "10.0.0.0/8", ds[0].NLRI)
+	assert.EqualValues(t, 6, ds[0].Routers)
+	assert.Equal(t, []uint32{65002}, ds[0].OriginASNs)
+	ds, next, err = s.Destinations(t.Context(), &routestore.Filter{}, next, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "10.1.0.0/16", ds[0].NLRI)
+	assert.EqualValues(t, 3, ds[0].Routers)
+	assert.Empty(t, next)
+	ds, _, err = s.Destinations(t.Context(), &routestore.Filter{Prefix: netip.MustParsePrefix("10.1.2.3/32"), Match: routestore.MatchLongest}, "", 5)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.Equal(t, "10.1.0.0/16", ds[0].NLRI)
+	_, _, err = s.Destinations(t.Context(), &routestore.Filter{}, "?", 5)
+	require.ErrorIs(t, err, routestore.ErrBadCursor)
+
+	flt := &routestore.Filter{NLRI: "10.1.0.0/16"}
+	ms, err := s.Moments(t.Context(), flt, at.Add(-time.Minute), at.Add(5*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, ms, 3, "eighteen changes are three things that happened")
+	kinds := map[string]uint64{}
+	for _, m := range ms {
+		kinds[m.Kind+" "+m.ASPath] = m.Routers
+	}
+	assert.Equal(t, map[string]uint64{"withdraw ": 3, "announce 65009": 3, "announce 65001 65002": 6}, kinds)
+	marks, err := s.Marks(t.Context(), flt, at.Add(-time.Minute), at.Add(5*time.Minute), 6)
+	require.NoError(t, err)
+	require.Len(t, marks, 2)
+	assert.EqualValues(t, 6, marks[0].Routers)
 }

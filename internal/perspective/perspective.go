@@ -62,6 +62,7 @@ type Hop struct {
 // View is one router's answer.
 type View struct {
 	Router       string             `json:"router" doc:"Name"`
+	Site         string             `json:"site,omitempty"`
 	Addresses    []string           `json:"addresses"`
 	Collectors   []string           `json:"collectors"`
 	Up           bool               `json:"up" doc:"Whether any session with the router is up now"`
@@ -117,6 +118,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 		p := &peers[i]
 		n := get(p.RouterName, p.Router, p.Collector)
 		n.Up = n.Up || p.Up
+		n.Site = cmp.Or(n.Site, p.Site)
 		for _, a := range p.Addresses {
 			n.own(a)
 		}
@@ -227,7 +229,7 @@ func (n *node) choose() {
 	if n.Basis == NoRoute {
 		return
 	}
-	chosen := use[n.Basis]
+	chosen := distinct(use[n.Basis])
 	verdicts := bestpath.Rank(chosen)
 	n.Prefix = chosen[0].Prefix
 	if n.Prefix == "" {
@@ -238,7 +240,7 @@ func (n *node) choose() {
 		n.Selected = chosen // Every entry of the Loc-RIB is in use.
 	}
 	// Candidates come from what the router received, if it tells us.
-	received := use[Estimated]
+	received := distinct(use[Estimated])
 	if n.Basis != Estimated && len(received) > 0 {
 		verdicts = bestpath.Rank(received)
 	} else {
@@ -249,6 +251,24 @@ func (n *node) choose() {
 			return same(&s, &received[i])
 		})})
 	}
+}
+
+// distinct drops paths that another collector recorded as well. Copies are
+// left out long before this when both see the router under one address.
+func distinct(rs []routestore.Route) []routestore.Route {
+	seen, out := map[string]string{}, rs[:0:0]
+	for i := range rs {
+		k := pathKey(&rs[i]) + "|" + rs[i].NextHop + "|" + rs[i].RIB
+		if rs[i].Source == "bmp" {
+			k += "|" + rs[i].PeerAddr
+		}
+		if c, ok := seen[k]; ok && c != rs[i].Collector {
+			continue
+		}
+		seen[k] = rs[i].Collector
+		out = append(out, rs[i])
+	}
+	return out
 }
 
 // same matches a selected path with the received path it came from. Policy can

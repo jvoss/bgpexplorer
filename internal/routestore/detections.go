@@ -18,6 +18,9 @@ const detectionLimit = 500
 // counts as a change. It keeps an initial table load from alarming.
 const settled = 10 * time.Minute
 
+// before limits changes to a window whose end belongs to the next one.
+func (q *query) before(from, to time.Time) string { return q.during(from, to.Add(-1)) }
+
 // OriginChange is a known prefix with a new origin AS, or a new prefix inside
 // a known one with an unrelated origin.
 type OriginChange struct {
@@ -45,11 +48,10 @@ func (o *OriginChange) Parent() netip.Prefix {
 
 // announced yields each prefix and origin first announced in the window.
 func announced(q *query, from, to time.Time) string {
-	f, t := q.time(from), q.time(to)
 	return fmt.Sprintf(`SELECT family, prefix_addr, prefix_len, origin_as AS origin, argMax(as_path, seq) AS path, argMax(as_path_asns, seq) AS asns,
 		  argMax(toString(collector), seq) AS collector, argMax(toString(peer_id), seq) AS peer_id
-		FROM route_events WHERE ts >= %s AND ts < %s AND kind = 'announce' AND origin_as != 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
-		GROUP BY family, prefix_addr, prefix_len, origin_as`, f, t)
+		FROM route_events WHERE %s AND withdrawn = 0 AND origin_as != 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
+		GROUP BY family, prefix_addr, prefix_len, origin_as`, q.before(from, to))
 }
 
 // NewOrigins finds known prefixes announced by an AS that never announced them
@@ -110,8 +112,8 @@ type OriginPair struct {
 func (s *Store) OriginPairs(ctx context.Context, from, to time.Time, limit int) ([]OriginPair, error) {
 	q := newQuery()
 	return fetch[OriginPair](ctx, s, fmt.Sprintf(`SELECT DISTINCT collector, peer_id, family, prefix_addr, prefix_len, origin_as FROM route_events
-		WHERE ts >= %s AND ts < %s AND kind = 'announce' AND length(as_path_asns) > 0 AND family IN ('ipv4-unicast', 'ipv6-unicast') LIMIT %d`,
-		q.time(from), q.time(to), limit), q)
+		WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 0 AND family IN ('ipv4-unicast', 'ipv6-unicast') LIMIT %d`,
+		q.before(from, to), limit), q)
 }
 
 // Hygiene counts routes of one peer that break a common filtering rule.
@@ -148,8 +150,8 @@ func (s *Store) HygieneIssues(ctx context.Context, from, to time.Time) ([]Hygien
 		    if(arrayExists(a -> a IN (0, 23456) OR a BETWEEN 64496 AND 65551 OR a >= 4200000000, as_path_asns), 'bogon-asn', ''),
 		    if((family = 'ipv4-unicast' AND prefix_len > 24) OR (family = 'ipv6-unicast' AND prefix_len > 48), 'too-specific', ''),
 		    if(as_path_length >= 50, 'long-path', '')])) AS rule
-		  FROM route_events WHERE ts >= %s AND ts < %s AND kind = 'announce' AND notEmpty(as_path_asns) AND family IN ('ipv4-unicast', 'ipv6-unicast'))
-		GROUP BY rule, collector, peer_id, family ORDER BY c DESC LIMIT %d`, strings.Join(ranges, " OR "), q.time(from), q.time(to), detectionLimit)
+		  FROM route_events WHERE %s AND withdrawn = 0 AND notEmpty(as_path_asns) AND family IN ('ipv4-unicast', 'ipv6-unicast'))
+		GROUP BY rule, collector, peer_id, family ORDER BY c DESC LIMIT %d`, strings.Join(ranges, " OR "), q.before(from, to), detectionLimit)
 	return fetch[Hygiene](ctx, s, sql, q)
 }
 
@@ -176,9 +178,9 @@ func (s *Store) Leaks(ctx context.Context, from, to time.Time, transitFree []uin
 		       any(toString(collector)) AS collector, any(toString(peer_id)) AS peer_id
 		FROM (SELECT nlri, as_path, collector, peer_id, arrayCompact(as_path_asns) AS p, arrayFilter(i -> has(top, p[i]), arrayEnumerate(p)) AS idx,
 		        p[arrayFirst(i -> i > idx[1] AND NOT has(top, p[i]), arrayEnumerate(p))] AS leaker
-		      FROM route_events WHERE ts >= %s AND ts < %s AND kind = 'announce' AND family IN ('ipv4-unicast', 'ipv6-unicast')
+		      FROM route_events WHERE %s AND withdrawn = 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
 		        AND length(idx) >= 2 AND idx[-1] - idx[1] + 1 > length(idx))
-		GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.time(from), q.time(to), detectionLimit)
+		GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.before(from, to), detectionLimit)
 	return fetch[Leak](ctx, s, sql, q)
 }
 
@@ -252,9 +254,9 @@ func (s *Store) MACMoves(ctx context.Context, now time.Time, window time.Duratio
 	q := newQuery()
 	sql := fmt.Sprintf(`SELECT mac, rt, toUInt64(uniqExact(mac_mobility) - 1) AS moves, arraySort(groupUniqArray(10)(toString(next_hop))) AS next_hops
 		FROM (SELECT mac, toString(route_targets[1]) AS rt, ifNull(mac_mobility, 0) AS mac_mobility, next_hop FROM route_events
-		      WHERE ts >= %s AND ts < %s AND family = 'l2vpn-evpn' AND evpn_type = 2 AND kind = 'announce' AND esi = '')
+		      WHERE %s AND family = 'l2vpn-evpn' AND evpn_type = 2 AND withdrawn = 0 AND esi = '')
 		GROUP BY mac, rt HAVING moves >= %d AND length(next_hops) > 1 ORDER BY moves DESC LIMIT %d`,
-		q.time(now.Add(-window)), q.time(now), moves, detectionLimit)
+		q.before(now.Add(-window), now), moves, detectionLimit)
 	return fetch[MACMove](ctx, s, sql, q)
 }
 
@@ -285,7 +287,7 @@ type RDTargets struct {
 func (s *Store) RDTargets(ctx context.Context) ([]RDTargets, error) {
 	return fetch[RDTargets](ctx, s, `SELECT toString(rd) AS rd, arraySort(groupUniqArray(toString(rt))) AS rts,
 		arraySort(groupUniqArray(10)(toString(next_hop))) AS next_hops
-		FROM rib FINAL ARRAY JOIN route_targets AS rt WHERE rd != '' GROUP BY rd HAVING length(rts) > 1 LIMIT 50000`, newQuery())
+		FROM rib FINAL ARRAY JOIN route_targets AS rt WHERE rd != '' GROUP BY rd HAVING length(rts) > 1 LIMIT 500000`, newQuery())
 }
 
 // LostDefault is a peer that withdrew its default route.
@@ -302,7 +304,7 @@ type LostDefault struct {
 func (s *Store) LostDefaults(ctx context.Context, from, to time.Time) ([]LostDefault, error) {
 	q := newQuery()
 	return fetch[LostDefault](ctx, s, fmt.Sprintf(`SELECT toString(collector) AS collector, toString(peer_id) AS peer_id, toString(family) AS family, nlri, toString(rd) AS rd
-		FROM route_events WHERE ts >= %s AND ts < %s AND kind != 'keyframe' AND prefix_len = 0
+		FROM route_events WHERE %s AND prefix_len = 0
 		  AND nlri IN ('0.0.0.0/0', '::/0', '[5]:[0]:[0]:[0.0.0.0]', '[5]:[0]:[0]:[::]')
-		GROUP BY collector, peer_id, family, nlri, rd HAVING argMax(withdrawn, seq) = 1 LIMIT %d`, q.time(from), q.time(to), detectionLimit), q)
+		GROUP BY collector, peer_id, family, nlri, rd HAVING argMax(withdrawn, seq) = 1 LIMIT %d`, q.before(from, to), detectionLimit), q)
 }

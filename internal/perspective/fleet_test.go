@@ -1,0 +1,90 @@
+package perspective_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/perspective"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+)
+
+func TestFleet(t *testing.T) {
+	const sites, each = 20, 20
+	var peers []metastore.Peer
+	var routes []routestore.Route
+	for s := range sites {
+		for n := range each {
+			name, addr := fmt.Sprintf("s%c-edge%d", 'a'+s, n), fmt.Sprintf("10.%d.%d.1", s, n)
+			peers = append(peers, peer(name, addr))
+			exit, asn := fmt.Sprintf("10.%d.0.1", s%2), uint32(1299+s%2)
+			if s == 5 && n == 7 {
+				exit, asn = "10.0.0.1", 1299 // Everyone else at the site uses the other exit.
+			}
+			if s == 6 && n == 3 {
+				continue // Lost the route.
+			}
+			routes = append(routes, route(name, addr, "8.8.8.0/24", exit, []uint32{asn, 15169}, func(r *routestore.Route) { r.ChangedAt = time.Unix(int64(n), 0) }))
+		}
+	}
+	res := perspective.Build(routes, peers)
+	f := res.Fleet()
+	require.Len(t, f.Routers, sites*each)
+	require.Len(t, f.Exits, 3)
+	assert.Equal(t, 1299, int(f.Exits[0].NeighborAS))
+	assert.Equal(t, 200, f.Exits[0].Routers)
+	require.Len(t, f.Paths, 2, "four hundred routers share two paths")
+	assert.Equal(t, []int{200, 199}, []int{f.Paths[0].Routers, f.Paths[1].Routers})
+	odd := map[string]string{}
+	for i := range f.Routers {
+		if r := f.Routers[i]; r.Odd != "" {
+			odd[r.Router] = r.Odd
+		}
+	}
+	assert.Equal(t, map[string]string{"sf-edge7": "19 of 20 routers at sf use another exit", "sg-edge3": "No route, while 399 of 400 routers have one"}, odd)
+	r := f.Routers[1]
+	assert.Equal(t, "sa", r.Site)
+	assert.Equal(t, []string{"sa-edge0"}, r.Via)
+	assert.Equal(t, time.Unix(1, 0), r.ChangedAt)
+}
+
+func TestSites(t *testing.T) {
+	var peers []metastore.Peer
+	for i, name := range []string{"ams2-edge1", "cr1.fra2.example.net", "core.example", "10", "2001:db8::1"} {
+		peers = append(peers, peer(name, fmt.Sprintf("10.0.0.%d", i+1)))
+	}
+	peers = append(peers, metastore.Peer{RouterName: "x1", Router: "10.0.0.9", Site: "Berlin"})
+	res := perspective.Build(nil, peers)
+	got := map[string]string{}
+	for _, r := range res.Fleet().Routers {
+		got[r.Router] = r.Site
+		assert.Equal(t, -1, r.Path)
+	}
+	assert.Equal(t, map[string]string{"ams2-edge1": "ams", "cr1.fra2.example.net": "fra", "core.example": "core", "10": "", "2001:db8::1": "", "x1": "Berlin"}, got)
+}
+
+func TestOddTraffic(t *testing.T) {
+	peers := []metastore.Peer{peer("a", "10.0.0.1"), peer("b", "10.0.0.2"), peer("c", "10.0.0.3")}
+	res := perspective.Build([]routestore.Route{
+		route("a", "10.0.0.1", "8.8.8.0/24", "10.0.0.2", []uint32{1, 2}),
+		route("b", "10.0.0.2", "8.8.8.0/24", "10.0.0.1", []uint32{1, 2}),
+	}, peers)
+	f := res.Fleet()
+	assert.Equal(t, "Traffic loops", f.Routers[0].Odd)
+	assert.Empty(t, f.Routers[2].Odd, "three routers have no usual behavior")
+}
+
+// Two collectors may see one router under different addresses.
+func TestCopiesAreNotMultipath(t *testing.T) {
+	r := route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", []uint32{1, 2})
+	c := r
+	c.Collector, c.Router, c.PeerAddr = "c2", "10.9.9.9", "10.9.9.9"
+	res := perspective.Build([]routestore.Route{r, c}, nil)
+	assert.Len(t, res.Routers[0].Selected, 1)
+	assert.Len(t, res.Routers[0].Candidates, 1)
+	assert.Equal(t, []string{"c1", "c2"}, res.Routers[0].Collectors)
+}

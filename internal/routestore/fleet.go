@@ -1,0 +1,116 @@
+package routestore
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"time"
+)
+
+// DestinationSummary is one destination, however many routers carry it.
+type DestinationSummary struct {
+	Family     string     `ch:"family" json:"family"`
+	PrefixAddr netip.Addr `ch:"prefix_addr" json:"-"`
+	PrefixLen  uint8      `ch:"prefix_len" json:"-"`
+	NLRI       string     `ch:"nlri" json:"nlri"`
+	RD         string     `ch:"rd" json:"rd,omitempty"`
+	Routers    uint64     `ch:"routers" json:"routers" doc:"Routers with a matching path"`
+	Paths      uint64     `ch:"paths" json:"paths" doc:"Matching paths in all views"`
+	ASPaths    []string   `ch:"as_paths" json:"as_paths" doc:"Most common AS paths"`
+	ASPathN    uint64     `ch:"as_path_n" json:"as_path_count" doc:"Distinct AS paths"`
+	NextHops   uint64     `ch:"next_hops" json:"next_hop_count" doc:"Distinct next hops"`
+	OriginASNs []uint32   `ch:"origins" json:"origin_asns"`
+	RTs        []string   `ch:"rts" json:"route_targets"`
+	ChangedAt  time.Time  `ch:"last_change" json:"changed_at"`
+}
+
+const groupKey = "family, prefix_addr, prefix_len, nlri, rd"
+
+// Destinations is like Routes, with one row for each destination.
+func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit int) ([]DestinationSummary, string, error) {
+	q := newQuery()
+	page := ""
+	if after != "" {
+		c, err := decodeCursor(after)
+		if err != nil {
+			return nil, "", err
+		}
+		page = fmt.Sprintf(" AND (%s) > (%s, toIPv6(%s), %s, %s, %s)", groupKey, q.str(c.Family), q.str(c.Addr), q.arg("UInt8", c.Len), q.str(c.NLRI), q.str(c.RD))
+	}
+	keys, err := s.state(ctx, q, f, groupKey)
+	if err != nil {
+		return nil, "", err
+	}
+	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at")
+	if err != nil {
+		return nil, "", err
+	}
+	best := ""
+	if f.Match == MatchLongest {
+		best = " QUALIFY prefix_len = max(prefix_len) OVER (PARTITION BY family, rd)"
+	}
+	sql := fmt.Sprintf(`SELECT %[1]s, uniqExact(router_name) AS routers, count() AS paths, topK(3)(as_path) AS as_paths, uniqExact(as_path) AS as_path_n,
+		uniqExact(next_hop) AS next_hops, arraySort(groupUniqArrayIf(5)(origin_as, origin_as != 0)) AS origins,
+		arraySort(groupUniqArrayArray(10)(route_targets)) AS rts, max(changed_at) AS last_change
+		FROM (%[2]s) WHERE (%[1]s) IN (SELECT %[1]s FROM (SELECT DISTINCT %[1]s FROM (%[3]s) WHERE 1%[4]s%[5]s) ORDER BY %[1]s LIMIT %[6]d)
+		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, keys, page, best, limit+1)
+	rows, err := fetch[DestinationSummary](ctx, s, sql, q)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		l := &rows[limit-1]
+		next = encodeCursor(&Route{Family: l.Family, PrefixAddr: l.PrefixAddr, PrefixLen: l.PrefixLen, NLRI: l.NLRI, RD: l.RD})
+	}
+	return rows, next, nil
+}
+
+// Moment is one thing that happened to a destination. Routers that made the
+// same change within seconds of each other share a moment.
+type Moment struct {
+	Time     time.Time `ch:"t" json:"time" doc:"When the last router had changed"`
+	Began    time.Time `ch:"began" json:"began"`
+	Kind     string    `ch:"what" json:"kind" enum:"announce,withdraw"`
+	Family   string    `ch:"family" json:"family"`
+	NLRI     string    `ch:"nlri" json:"nlri"`
+	RD       string    `ch:"rd" json:"rd,omitempty"`
+	ASPath   string    `ch:"path" json:"as_path"`
+	NextHops []string  `ch:"hops" json:"next_hops" doc:"At most five"`
+	Routers  uint64    `ch:"routers" json:"routers"`
+	Names    []string  `ch:"names" json:"router_names" doc:"At most five"`
+	Changes  uint64    `ch:"changes" json:"changes" doc:"Changes in all views"`
+}
+
+const momentSeconds = 10
+
+// Moments returns grouped changes, newest first.
+func (s *Store) Moments(ctx context.Context, f *Filter, from, to time.Time, limit int) ([]Moment, error) {
+	q := newQuery()
+	key, content := f.conditions(q)
+	conds := append(append(key, content...), q.during(from, to))
+	return fetch[Moment](ctx, s, fmt.Sprintf(`SELECT max(ts) AS t, min(ts) AS began, if(any(withdrawn) = 1, 'withdraw', 'announce') AS what, family, nlri, rd,
+		if(any(withdrawn) = 1, '', as_path) AS path, arraySort(groupUniqArrayIf(5)(next_hop, withdrawn = 0)) AS hops, uniqExact(router_name) AS routers,
+		arraySort(groupUniqArray(5)(router_name)) AS names, count() AS changes
+		FROM route_events WHERE %s
+		GROUP BY toStartOfInterval(toDateTime(ts), INTERVAL %d SECOND), family, nlri, rd, withdrawn, if(withdrawn = 1, '', as_path) AS as_path
+		ORDER BY t DESC, nlri, path LIMIT %d`, where(conds), momentSeconds, limit), q)
+}
+
+// Mark counts the changes in one interval.
+type Mark struct {
+	Time    time.Time `ch:"t" json:"time" doc:"Start of the interval"`
+	Changes uint64    `ch:"changes" json:"changes"`
+	Routers uint64    `ch:"routers" json:"routers"`
+}
+
+// Marks divides a time range into equal intervals and counts their changes.
+func (s *Store) Marks(ctx context.Context, f *Filter, from, to time.Time, n int) ([]Mark, error) {
+	q := newQuery()
+	key, content := f.conditions(q)
+	conds := append(append(key, content...), q.during(from, to))
+	step := max(1, int64(to.Sub(from).Seconds())/int64(n))
+	return fetch[Mark](ctx, s, fmt.Sprintf(`SELECT toStartOfInterval(toDateTime(ts), INTERVAL %d SECOND) AS t, count() AS changes, uniqExact(router_name) AS routers
+		FROM route_events WHERE %s GROUP BY t ORDER BY t`, step, where(conds)), q)
+}

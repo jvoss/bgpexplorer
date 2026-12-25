@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/server"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
 )
@@ -35,7 +36,7 @@ func TestConfig(t *testing.T) {
 	assert.Equal(t, "postgres://x", c.Postgres)
 	assert.Equal(t, []string{"api", "jobs"}, c.Roles)
 	assert.Equal(t, []uint32{174, 3356}, c.Detect.TransitFree)
-	assert.Equal(t, 90, c.Retention)
+	assert.Equal(t, routestore.Retention{Days: 90, DailySnapshots: 7, StatsDays: 730}, c.Retention)
 
 	_, err = server.LoadConfig(env(map[string]string{
 		"BGPX_ROLES": "api,ingest,cook", "BGPX_RETENTION_DAYS": "0", "BGPX_TRUSTED_PROXIES": "x", "BGPX_TLS_CERT": "x", "BGPX_ALLOW_PLAIN_HTTP": "maybe",

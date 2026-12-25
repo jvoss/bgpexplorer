@@ -83,5 +83,5 @@ func (f *Feed) put(at time.Time, family, rd, nlri string, withdrawn bool, opts .
 	if !withdrawn {
 		b.Attributes = []*pb.Attributes{a}
 	}
-	require.NoError(f.T, f.Store.Insert(f.T.Context(), "col-1", b))
+	require.NoError(f.T, f.Store.Insert(f.T.Context(), "col-1", b, nil))
 }

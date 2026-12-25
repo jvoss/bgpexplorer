@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
@@ -34,6 +36,7 @@ type Server struct {
 
 	routes   *routestore.Store
 	meta     *metastore.Store
+	pub      *live.Publisher
 	log      *slog.Logger
 	insecure bool
 	beat     time.Duration
@@ -46,9 +49,9 @@ type Server struct {
 
 // New returns a server. With allowInsecure it accepts collectors that present
 // no certificate, for development.
-func New(routes *routestore.Store, meta *metastore.Store, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
+func New(routes *routestore.Store, meta *metastore.Store, pub *live.Publisher, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
 	s := &Server{
-		routes: routes, meta: meta, log: log, insecure: allowInsecure, beat: heartbeat,
+		routes: routes, meta: meta, pub: pub, log: log, insecure: allowInsecure, beat: heartbeat,
 		streams:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "bgpx_ingest_streams", Help: "Connected collectors."}),
 		batches:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_batches_total", Help: "Batches stored."}, []string{"collector"}),
 		stored:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_route_changes_total", Help: "Route changes stored."}, []string{"collector"}),
@@ -106,7 +109,11 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	defer func() {
 		s.streams.Dec()
 		log.Info("collector disconnected")
-		_ = s.meta.CollectorOffline(context.WithoutCancel(ctx), id)
+		// Another collector may see the same routers. If this fails, the
+		// periodic job catches up.
+		if s.meta.CollectorOffline(context.WithoutCancel(ctx), id) == nil {
+			_ = s.meta.Elect(context.WithoutCancel(ctx))
+		}
 	}()
 
 	hbDone := make(chan struct{})
@@ -116,7 +123,7 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	if err := st.Send(&pb.StreamResponse{}); err != nil {
 		return fmt.Errorf("acknowledge hello: %w", err)
 	}
-	sync := syncTracker{}
+	sync, idle := syncTracker{}, standby{}
 	for {
 		req, err := st.Recv()
 		if errors.Is(err, io.EOF) || ctx.Err() != nil {
@@ -129,7 +136,7 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		if b.GetSeq() == 0 {
 			return status.Error(codes.InvalidArgument, "expected a batch")
 		}
-		if err := s.store(ctx, id, b, sync, log); err != nil {
+		if err := s.store(ctx, id, b, sync, &idle, log); err != nil {
 			// The collector keeps the batch and sends it again.
 			log.Error("could not store batch", "error", err, "seq", b.GetSeq())
 			return status.Error(codes.Unavailable, "storage is unavailable")
@@ -175,8 +182,11 @@ func (s *Server) heartbeat(ctx context.Context, id string, done <-chan struct{})
 	}
 }
 
-func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTracker, log *slog.Logger) error {
-	err := s.routes.Insert(ctx, id, b)
+func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTracker, idle *standby, log *slog.Logger) error {
+	if err := idle.refresh(ctx, s.meta, id); err != nil {
+		return err
+	}
+	err := s.routes.Insert(ctx, id, b, idle.peers)
 	if errors.Is(err, routestore.ErrInvalidBatch) {
 		// Retrying cannot help, and refusing would wedge the collector.
 		s.rejected.Inc()
@@ -186,8 +196,9 @@ func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTra
 	if err != nil {
 		return err
 	}
+	s.announce(b)
 	for _, c := range b.GetControls() {
-		if err := s.control(ctx, id, c, sync); err != nil {
+		if err := s.control(ctx, id, c, sync, idle); err != nil {
 			return err
 		}
 	}
@@ -200,27 +211,56 @@ func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTra
 	return nil
 }
 
-func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syncTracker) error {
+// announce tells open pages which destinations changed.
+func (s *Server) announce(b *pb.Batch) {
+	if len(b.GetRoutes()) == 0 {
+		return
+	}
+	s.pub.Changed(len(b.GetRoutes()), func(yield func(string) bool) {
+		for _, r := range b.GetRoutes() {
+			if !yield(r.GetNlri()) {
+				return
+			}
+			if a, ok := netip.AddrFromSlice(r.GetAddr()); ok && r.GetEvpn() != nil { // Its NLRI is not a prefix.
+				if !yield(netip.PrefixFrom(a.Unmap(), int(r.GetPrefixLen())).String()) {
+					return
+				}
+			}
+		}
+	})
+}
+
+func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syncTracker, idle *standby) error {
 	at := time.Unix(0, int64(c.GetSeq())) //nolint:gosec // nanoseconds fit until 2262
 	switch v := c.GetBody().(type) {
 	case *pb.Control_PeerUp:
 		p := record(id, v.PeerUp.GetPeer())
 		p.Since = at
 		sync.start(p)
-		return s.meta.PeerUp(ctx, p)
+		if err := s.meta.PeerUp(ctx, p); err != nil {
+			return err
+		}
+		return idle.elect(ctx, s.meta)
 	case *pb.Control_PeerDown:
 		p := v.PeerDown.GetPeer()
 		// Routes first: if the second step fails, the retry repeats both.
-		if err := s.routes.Sweep(ctx, id, p.GetId(), "", p.GetSessionId()+1, c.GetSeq()); err != nil {
+		covered, err := s.meta.Covered(ctx, id, p.GetId())
+		if err != nil {
 			return err
 		}
-		return s.meta.PeerDown(ctx, record(id, p), at, v.PeerDown.GetReason())
+		if err := s.routes.Sweep(ctx, id, p.GetId(), "", p.GetSessionId()+1, c.GetSeq(), covered); err != nil {
+			return err
+		}
+		if err := s.meta.PeerDown(ctx, record(id, p), at, v.PeerDown.GetReason()); err != nil {
+			return err
+		}
+		return idle.elect(ctx, s.meta)
 	case *pb.Control_EndOfRib:
 		// The initial table of this family is complete, so anything left from
 		// an earlier session is gone. Other families wait for their own marker
 		// or the periodic job.
 		p := v.EndOfRib.GetPeer()
-		if err := s.routes.Sweep(ctx, id, p.GetId(), v.EndOfRib.GetFamily(), p.GetSessionId(), c.GetSeq()); err != nil {
+		if err := s.routes.Sweep(ctx, id, p.GetId(), v.EndOfRib.GetFamily(), p.GetSessionId(), c.GetSeq(), idle.peers[p.GetId()]); err != nil {
 			return err
 		}
 		if !sync.done(p, v.EndOfRib.GetFamily()) {
@@ -229,6 +269,33 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		return s.meta.PeerSynced(ctx, id, p.GetId(), int64(p.GetSessionId())) //nolint:gosec // nanoseconds fit until 2262
 	}
 	return nil
+}
+
+// StandbyTTL is how long a server may keep treating a peer as on standby
+// after it became the speaker.
+const StandbyTTL = 3 * time.Second
+
+// standby remembers which of a collector's peers are on standby.
+type standby struct {
+	peers map[string]bool
+	at    time.Time
+}
+
+func (s *standby) refresh(ctx context.Context, m *metastore.Store, collector string) error {
+	if time.Since(s.at) < StandbyTTL {
+		return nil
+	}
+	peers, err := m.StandbyPeers(ctx, collector)
+	if err != nil {
+		return err
+	}
+	s.peers, s.at = peers, time.Now()
+	return nil
+}
+
+func (s *standby) elect(ctx context.Context, m *metastore.Store) error {
+	s.at = time.Time{}
+	return m.Elect(ctx)
 }
 
 // syncTracker holds, per session, the families still sending their initial
@@ -265,7 +332,7 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 	return &metastore.Peer{
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
-		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(),
+		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Site: p.GetSite(),
 		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

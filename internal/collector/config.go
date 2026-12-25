@@ -67,6 +67,7 @@ type Neighbor struct {
 	LocalASN     uint32        `yaml:"local_asn"`
 	PasswordFile string        `yaml:"password_file"`
 	Families     []string      `yaml:"families"`
+	Site         string        `yaml:"site"`      // Groups routers in the interface.
 	Addresses    []string      `yaml:"addresses"` // Loopbacks and other addresses the router uses as next hop.
 	AddPath      bool          `yaml:"add_path"`
 	HoldTime     time.Duration `yaml:"hold_time"`
@@ -79,6 +80,7 @@ type Neighbor struct {
 type BMPRouter struct {
 	Name      string   `yaml:"name"`
 	Address   string   `yaml:"address"`
+	Site      string   `yaml:"site"`
 	Addresses []string `yaml:"addresses"`
 }
 
@@ -162,7 +164,7 @@ func (c *Config) Speaker() (speaker.Config, error) {
 }
 
 func (n *Neighbor) convert() (speaker.Neighbor, error) {
-	out := speaker.Neighbor{
+	out := speaker.Neighbor{Site: n.Site,
 		Name: n.Name, ASN: n.ASN, LocalASN: n.LocalASN, AddPath: n.AddPath, HoldTime: n.HoldTime,
 		Connect: n.Connect, Port: n.Port, TTLSecurity: n.TTLSecurity,
 	}
@@ -207,7 +209,7 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
 		}
-		out = append(out, bmp.Router{Name: r.Name, Prefix: p, Addresses: as})
+		out = append(out, bmp.Router{Name: r.Name, Site: r.Site, Prefix: p, Addresses: as})
 	}
 	return out, nil
 }

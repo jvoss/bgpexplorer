@@ -15,9 +15,13 @@ type FamilyCount struct {
 }
 
 // Families returns the size of each family in the live table.
-func (s *Store) Families(ctx context.Context) ([]FamilyCount, error) {
+func (s *Store) Families(ctx context.Context, without []View) ([]FamilyCount, error) {
+	q, cond := newQuery(), "1"
+	if len(without) > 0 {
+		cond = skip(q, without)
+	}
 	return fetch[FamilyCount](ctx, s, `SELECT family, count() AS paths, uniq(rd, nlri) AS destinations, uniq(collector, peer_id) AS peers
-		FROM rib FINAL GROUP BY family ORDER BY paths DESC`, newQuery())
+		FROM rib FINAL WHERE `+cond+` GROUP BY family ORDER BY paths DESC`, q)
 }
 
 // PeerCount is the number of routes from one peer in one family.
@@ -81,11 +85,14 @@ type SizePoint struct {
 
 // Sizes returns table sizes over time, by family.
 func (s *Store) Sizes(ctx context.Context, f SeriesFilter) ([]SizePoint, error) {
-	q := newQuery()
+	q, idle := newQuery(), "standby = 0"
+	if f.Collector != "" || f.PeerID != "" {
+		idle = "1" // Naming a collector asks for its own copy.
+	}
 	sql := fmt.Sprintf(`SELECT t, family, toUInt64(avg(total)) AS routes FROM (
 		  SELECT toStartOfInterval(ts, INTERVAL %d SECOND) AS t, ts, family, sum(routes) AS total
-		  FROM rib_counts WHERE %s GROUP BY ts, family)
-		GROUP BY t, family ORDER BY t, family`, f.seconds(), f.conditions(q, "ts"))
+		  FROM rib_counts WHERE %s AND %s GROUP BY ts, family)
+		GROUP BY t, family ORDER BY t, family`, f.seconds(), f.conditions(q, "ts"), idle)
 	return fetch[SizePoint](ctx, s, sql, q)
 }
 
@@ -161,15 +168,19 @@ type Flapper struct {
 // Flappers ranks destinations by number of changes since a time.
 func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, limit int) ([]Flapper, error) {
 	q := newQuery()
-	t := q.time(since)
+	t := q.u64(nanos(since))
 	sql := fmt.Sprintf(`SELECT family, nlri, rd, max(n) AS changes, sum(w) AS withdraws,
-		  count() AS peers, max(m) AS last
-		FROM (SELECT family, nlri, rd, count() AS n, countIf(kind = 'withdraw') AS w, max(ts) AS m
-		      FROM route_events WHERE ts >= %s AND kind != 'keyframe'
+		  uniqExact(view) AS peers, max(m) AS last
+		FROM (SELECT family, nlri, rd, count() AS n, countIf(withdrawn = 1) AS w, max(ts) AS m,
+		        any((router_name, rib, peer_addr, peer_rd)) AS view
+		      FROM route_events WHERE seq >= %s
 		      GROUP BY family, nlri, rd, collector, peer_id, path_id HAVING n >= %s)
 		GROUP BY family, nlri, rd ORDER BY changes DESC, nlri LIMIT %d`, t, q.u64(minChanges), limit)
 	return fetch[Flapper](ctx, s, sql, q)
 }
+
+// AllTargets is a limit no provider reaches.
+const AllTargets = 200000
 
 // TargetUse describes where a route target appears.
 type TargetUse struct {
@@ -180,7 +191,7 @@ type TargetUse struct {
 	NextHops    []string `ch:"next_hops" json:"next_hops" doc:"Up to 20 next hops"`
 }
 
-// RouteTargets lists every route target in the live table.
+// RouteTargets lists the route targets in the live table, most used first.
 func (s *Store) RouteTargets(ctx context.Context, limit int) ([]TargetUse, error) {
 	return fetch[TargetUse](ctx, s, fmt.Sprintf(`SELECT toString(rt) AS rt, uniq(family, rd, nlri) AS routes,
 		arraySort(groupUniqArray(toString(family))) AS families, arraySort(groupUniqArray(20)(toString(rd))) AS rds,
@@ -220,11 +231,12 @@ type Coverage struct {
 	Bytes  uint64    `ch:"bytes" json:"bytes"`
 }
 
-// Coverage reads table metadata only, so it is cheap at any size.
+// Coverage reads metadata only, so it is cheap at any size.
 func (s *Store) Coverage(ctx context.Context) (Coverage, error) {
 	var out []Coverage
-	err := s.selectInto(ctx, &out, `SELECT toDateTime(min(min_time), 'UTC') AS oldest, sum(rows) AS events, sum(bytes_on_disk) AS bytes
-		FROM system.parts WHERE active AND database = currentDatabase() AND table = 'route_events'`, newQuery())
+	err := s.selectInto(ctx, &out, `SELECT toDateTime(intDiv(min(seq), 1000000000), 'UTC') AS oldest, count() AS events,
+		(SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = currentDatabase() AND table IN ('route_events', 'route_snapshots')) AS bytes
+		FROM route_events`, newQuery())
 	if err != nil || len(out) == 0 {
 		return Coverage{}, err
 	}

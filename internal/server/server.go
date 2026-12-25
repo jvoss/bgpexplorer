@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"time"
 
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/credentials"
@@ -17,6 +16,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/pki"
@@ -88,19 +88,25 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		return obs.Serve(ctx, c.MetricsListen, reg, func(ctx context.Context) error { return errors.Join(meta.Ping(ctx), routes.Ping(ctx)) })
 	})
 	if c.has(RoleAPI) {
-		h := api.New(api.Deps{Routes: routes, Meta: meta, RPKI: validator, Box: box, Sender: sender}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
+		hub := live.NewHub(meta, log)
+		g.Go(func() error { hub.Run(ctx); return nil })
+		h := api.New(api.Deps{Routes: routes, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
 		})
 	}
 	if c.has(RoleIngest) {
-		g.Go(func() error { return serveIngest(ctx, c, ingest.New(routes, meta, c.IngestInsecure, reg, log), log) })
+		pub := live.NewPublisher(meta, log)
+		g.Go(func() error { pub.Run(ctx); return nil })
+		g.Go(func() error {
+			return serveIngest(ctx, c, ingest.New(routes, meta, pub, c.IngestInsecure, reg, log), log)
+		})
 	}
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
-			Retention: time.Duration(c.Retention) * 24 * time.Hour, Log: log}
+			Retention: c.Retention, Log: log}
 		g.Go(func() error { return runner.Run(ctx) })
 	}
 	return g.Wait() //nolint:wrapcheck // every part wraps its own

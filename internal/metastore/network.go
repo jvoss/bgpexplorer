@@ -3,6 +3,9 @@ package metastore
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,31 +69,118 @@ type Peer struct {
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
+	Site       string    `db:"site" json:"site,omitempty" doc:"From the collector configuration"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`
 	Flaps      int64     `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
 	DownReason string    `db:"down_reason" json:"down_reason,omitempty"`
 	Synced     bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
+	Speaker    string    `db:"speaker" json:"speaker" doc:"Collector whose copy of this view is used. Another one than collector means that this copy is on standby"`
+	LiveCopies int64     `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
 }
 
-const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, up, since, session_id, flaps, down_reason, synced"
+// Standby reports whether another collector's copy of this view is in use.
+func (p *Peer) Standby() bool { return p.Speaker != "" && p.Speaker != p.Collector }
+
+// Copy names one collector's record of a view.
+type Copy struct {
+	Collector string `db:"collector"`
+	PeerID    string `db:"id"`
+}
+
+// Standbys lists the copies that repeat what another collector records, now or
+// at a past time.
+func (s *Store) Standbys(ctx context.Context, at time.Time) ([]Copy, error) {
+	if at.IsZero() {
+		return collect[Copy](ctx, s, "SELECT collector, id FROM peer_views WHERE speaker != collector ORDER BY collector, id")
+	}
+	return collect[Copy](ctx, s, `SELECT p.collector, p.id FROM peers p JOIN LATERAL (
+		SELECT collector FROM speakers s WHERE s.view = p.view AND s.since <= $1 ORDER BY since DESC LIMIT 1) s ON s.collector != p.collector
+		ORDER BY p.collector, p.id`, at)
+}
+
+// StandbyPeers returns the IDs of one collector's peers that are on standby.
+func (s *Store) StandbyPeers(ctx context.Context, collector string) (map[string]bool, error) {
+	cs, err := collect[Copy](ctx, s, `SELECT p.collector, p.id FROM peers p JOIN LATERAL (
+		SELECT collector FROM speakers s WHERE s.view = p.view ORDER BY since DESC LIMIT 1) s ON s.collector != p.collector
+		WHERE p.collector = $1`, collector)
+	out := make(map[string]bool, len(cs))
+	for _, c := range cs {
+		out[c.PeerID] = true
+	}
+	return out, err
+}
+
+const live = "%[1]s.up AND EXISTS (SELECT 1 FROM collectors c WHERE c.id = %[1]s.collector AND c.connected AND c.last_seen > now() - interval '90 seconds')"
+
+// Covered reports whether another collector sees the same view now.
+func (s *Store) Covered(ctx context.Context, collector, peerID string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM peers p JOIN peers o ON o.view = p.view AND o.collector != p.collector
+		WHERE p.collector = $1 AND p.id = $2 AND `+fmt.Sprintf(live, "o")+`)`, collector, peerID).Scan(&ok)
+	return ok, wrap("look for another copy", err)
+}
+
+// Elect names a speaker for every view that has none, or whose speaker no
+// longer sees it while another collector does. A returning collector does not
+// take over again.
+func (s *Store) Elect(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO speakers (view, since, collector, peer_id, recorded)
+		SELECT c.view, clock_timestamp(), c.collector, c.id, s.collector IS NULL
+		FROM (SELECT DISTINCT ON (view) view, collector, id, live FROM (SELECT p.*, `+fmt.Sprintf(live, "p")+` AS live FROM peers p) p
+		      ORDER BY view, live DESC, synced DESC, since, collector) c
+		LEFT JOIN LATERAL (SELECT collector FROM speakers s WHERE s.view = c.view ORDER BY since DESC LIMIT 1) s ON true
+		WHERE s.collector IS NULL OR (c.live AND c.collector != s.collector AND NOT EXISTS (
+		  SELECT 1 FROM peers p WHERE p.view = c.view AND p.collector = s.collector AND `+fmt.Sprintf(live, "p")+`))
+		ON CONFLICT DO NOTHING`)
+	return wrap("elect speakers", err)
+}
+
+// Handover is a change of speaker that history does not show yet.
+type Handover struct {
+	View      string    `db:"view"`
+	Since     time.Time `db:"since"`
+	Collector string    `db:"collector"`
+	PeerID    string    `db:"peer_id"`
+}
+
+// Handovers lists changes of speaker older than a grace period, in which every
+// server learns of them.
+func (s *Store) Handovers(ctx context.Context, grace time.Duration) ([]Handover, error) {
+	return collect[Handover](ctx, s, "SELECT view, since, collector, peer_id FROM speakers WHERE NOT recorded AND since < now() - $1::interval ORDER BY since", grace)
+}
+
+// HandoverDone marks a change of speaker as recorded.
+func (s *Store) HandoverDone(ctx context.Context, h *Handover) error {
+	return s.exec(ctx, "UPDATE speakers SET recorded = true WHERE view = $1 AND since = $2", h.View, h.Since)
+}
+
+// view identifies what a peer record watches. Two sessions with one router
+// count as the same view only when they carry the same families.
+func (p *Peer) view() string {
+	fams := slices.Sorted(slices.Values(p.Families))
+	b, _ := json.Marshal([]string{p.RouterName, p.Source, p.RIB, p.VRFRD, p.Address, strings.Join(fams, ",")}) //nolint:errchkjson // strings always encode
+	return string(b)
+}
+
+const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, site, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
-	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peers ORDER BY collector, router_name, address, vrf_rd, rib")
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views ORDER BY collector, router_name, address, vrf_rd, rib")
 }
 
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, up, since, session_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, site, view, up, since, session_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, $17, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, site = excluded.site, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Site, p.view()); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")
@@ -124,11 +214,11 @@ func (s *Store) PeerSynced(ctx context.Context, collector, id string, session in
 // while without a complete End-of-RIB, and sessions that a restarted collector
 // did not bring back.
 func (s *Store) Stale(ctx context.Context, grace time.Duration) (unsynced, orphaned []Peer, err error) {
-	unsynced, err = collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peers WHERE up AND NOT synced AND since < now() - $1::interval", grace)
+	unsynced, err = collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE up AND NOT synced AND since < now() - $1::interval", grace)
 	if err != nil {
 		return nil, nil, err
 	}
-	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peers p WHERE up AND EXISTS (
+	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peer_views p WHERE up AND EXISTS (
 		SELECT 1 FROM collectors c WHERE c.id = p.collector AND p.session_id < c.boot_id AND to_timestamp(c.boot_id / 1e9) < now() - $1::interval)`, grace)
 	return unsynced, orphaned, err
 }

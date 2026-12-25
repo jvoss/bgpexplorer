@@ -232,10 +232,13 @@ func (p *Pipeline) control(c *pb.Control) {
 	p.flushLocked()
 }
 
-// tick returns the current time in nanoseconds, forced to increase.
+// tick returns the current time in nanoseconds, forced to increase. It counts
+// whole microseconds, because digits below that are noise that does not
+// compress.
 func (p *Pipeline) tick() uint64 {
-	now := uint64(time.Now().UnixNano())
-	p.lastTS = max(now, p.lastTS+1)
+	const step = uint64(time.Microsecond)
+	now := uint64(time.Now().UnixNano()) / step * step
+	p.lastTS = max(now, p.lastTS+step)
 	return p.lastTS
 }
 

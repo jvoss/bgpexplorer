@@ -117,7 +117,13 @@ type overviewOut struct {
 
 func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], error) {
 	o, err := remember(ctx, &s.cache, "overview", 5*time.Second, func(ctx context.Context) (o overviewOut, err error) {
-		if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, s.routes.Families); err != nil {
+		if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, func(ctx context.Context) ([]routestore.FamilyCount, error) {
+			vs, err := s.standbys(ctx, time.Time{})
+			if err != nil {
+				return nil, err
+			}
+			return s.routes.Families(ctx, vs)
+		}); err != nil {
 			return o, err
 		}
 		if o.History, err = s.routes.Coverage(ctx); err != nil {
@@ -151,8 +157,7 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 				o.Offline++
 			}
 		}
-		vs, err := s.meta.VRFs(ctx)
-		o.VRFs = len(vs)
+		o.VRFs, err = s.meta.CountVRFs(ctx, "")
 		n, at := s.rpki.Status()
 		if o.ROAs = n; n > 0 {
 			o.ROAsLoaded = &at

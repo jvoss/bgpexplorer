@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-//go:embed schema/*.sql
+//go:embed schema/*.sql schema/columns.inc
 var schemaFS embed.FS
 
 // ErrQueryTooExpensive reports that a query hit its time or memory limit.
@@ -73,31 +74,43 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
-// Migrate creates missing tables and applies the retention period.
-func (s *Store) Migrate(ctx context.Context, retentionDays int) error {
-	if retentionDays < 1 {
+// Migrate creates missing tables and applies the retention periods.
+func (s *Store) Migrate(ctx context.Context, keep Retention) error {
+	if keep.Days < 1 || keep.StatsDays < 1 || keep.DailySnapshots < 1 {
 		return errors.New("retention must be at least one day")
 	}
-	files, err := schemaFS.ReadDir("schema")
+	columns, err := schemaFS.ReadFile("schema/columns.inc")
 	if err != nil {
 		return fmt.Errorf("read schema: %w", err)
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Name() < files[j].Name() })
+	files, err := fs.Glob(schemaFS, "schema/*.sql")
+	if err != nil {
+		return fmt.Errorf("read schema: %w", err)
+	}
+	sort.Strings(files)
 	for _, f := range files {
-		b, err := schemaFS.ReadFile("schema/" + f.Name())
+		b, err := schemaFS.ReadFile(f)
 		if err != nil {
 			return fmt.Errorf("read schema: %w", err)
 		}
-		for _, stmt := range statements(string(b)) {
+		for _, stmt := range statements(strings.ReplaceAll(string(b), "{{columns}}", strings.TrimSpace(string(columns)))) {
 			if err := s.conn.Exec(ctx, stmt); err != nil {
-				return fmt.Errorf("apply %s: %w", f.Name(), err)
+				return fmt.Errorf("apply %s: %w", f, err)
 			}
 		}
 	}
-	for table, col := range map[string]string{"route_events": "ts", "churn_1m": "minute", "rib_counts": "ts", "keyframes": "ts"} {
-		q := fmt.Sprintf("ALTER TABLE %s MODIFY TTL toDateTime(%s) + INTERVAL %d DAY", table, col, retentionDays)
-		if err := s.conn.Exec(ctx, q); err != nil {
-			return fmt.Errorf("set retention on %s: %w", table, err)
+	// The state on the first day of the period needs the snapshot before it,
+	// which can be a week older.
+	history := keep.Days + 8
+	for _, t := range []struct {
+		table, col string
+		days       int
+	}{
+		{"route_events", "intDiv(seq, 1000000000)", history}, {"route_snapshots", "taken", history}, {"keyframes", "ts", history},
+		{"churn_1m", "minute", keep.StatsDays}, {"rib_counts", "ts", keep.StatsDays}, {"prefix_origins", "last_seen", keep.StatsDays},
+	} {
+		if err := s.conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s MODIFY TTL toDateTime(%s) + INTERVAL %d DAY", t.table, t.col, t.days)); err != nil {
+			return fmt.Errorf("set retention on %s: %w", t.table, err)
 		}
 	}
 	return nil
