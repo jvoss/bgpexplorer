@@ -197,8 +197,8 @@ type SizeChange struct {
 func (s *Store) SizeChanges(ctx context.Context, now time.Time, window time.Duration, minRoutes uint64) ([]SizeChange, error) {
 	q := newQuery()
 	sql := fmt.Sprintf(`SELECT toString(collector) AS collector, toString(peer_id) AS peer_id, toString(family) AS family, argMin(routes, ts) AS before,
-		  if(max(ts) = (SELECT max(ts) FROM rib_counts), argMax(routes, ts), 0) AS after
-		FROM rib_counts WHERE ts >= %s AND ts <= %s GROUP BY collector, peer_id, family
+		  if(max(ts) = (SELECT max(ts) FROM rib_counts WHERE ts <= %[2]s), argMax(routes, ts), 0) AS after
+		FROM rib_counts WHERE ts >= %[1]s AND ts <= %[2]s GROUP BY collector, peer_id, family
 		HAVING (before >= %[3]s AND after < before * 0.7) OR (after >= %[3]s AND before > 0 AND after > before * 1.5 AND after - before >= %[3]s)
 		LIMIT %[4]d`, q.time(now.Add(-window)), q.time(now), q.u64(minRoutes), detectionLimit)
 	return fetch[SizeChange](ctx, s, sql, q)

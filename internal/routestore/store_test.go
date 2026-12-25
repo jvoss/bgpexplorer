@@ -3,6 +3,7 @@ package routestore_test
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/netip"
 	"testing"
 	"time"
@@ -490,4 +491,21 @@ func TestPresenceConditions(t *testing.T) {
 		_, _, err := s.Routes(t.Context(), &routestore.Filter{Texts: map[string]string{name: "10.0.0.1"}}, "", 1)
 		require.NoError(t, err, name)
 	}
+}
+
+// A measurement can arrive while the detectors work on an earlier moment. It
+// must not make every table look empty.
+func TestSizeChangesIgnoreLaterMeasurements(t *testing.T) {
+	s := testdb.Routes(t)
+	now := time.Now().Truncate(time.Second)
+	f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p1", RouterName: "rr1", SessionId: 1}}
+	for i := range 5 {
+		f.Announce(now.Add(-time.Hour), "ipv4-unicast", "", fmt.Sprintf("20.%d.0.0/16", i))
+	}
+	for _, at := range []time.Duration{-2 * time.Minute, -time.Minute, 5 * time.Second} {
+		require.NoError(t, s.SampleCounts(t.Context(), now.Add(at), nil))
+	}
+	cs, err := s.SizeChanges(t.Context(), now, 10*time.Minute, 3)
+	require.NoError(t, err)
+	assert.Empty(t, cs)
 }

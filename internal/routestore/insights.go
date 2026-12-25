@@ -117,11 +117,12 @@ func (l *Loss) table(q *query, families []string) string {
 	if len(families) > 0 {
 		in = "family IN (" + q.list(families) + ")"
 	}
-	// The usual first steps of the decision are enough to tell where most goes.
+	// What routers turned down counts too: it is where they would go. The usual
+	// first steps of the decision are enough to tell where most goes.
 	rank := "(-toInt64(ifNull(local_pref, 100)), toInt64(as_path_length))"
-	return fmt.Sprintf(`(SELECT family, rd, nlri, countIf(%[1]s) AS gone, countIf(NOT (%[1]s)) AS others,
-		  minIf(%[2]s, %[1]s) AS was, minIf(%[2]s, NOT (%[1]s)) AS next, argMinIf(%[3]s, %[2]s, NOT (%[1]s)) AS to
-		FROM rib FINAL WHERE %[4]s AND evpn_type IN (0, 2, 5) AND %[5]s%[6]s GROUP BY family, rd, nlri HAVING gone > 0)`, hit, rank, alt, inUse, in, cond)
+	return fmt.Sprintf(`(SELECT family, rd, nlri, countIf((%[1]s) AND %[4]s) AS gone, countIf(NOT (%[1]s)) AS others,
+		  minIf(%[2]s, (%[1]s) AND %[4]s) AS was, minIf(%[2]s, NOT (%[1]s)) AS next, argMinIf(%[3]s, %[2]s, NOT (%[1]s)) AS to
+		FROM rib FINAL WHERE rib NOT LIKE 'adj-out%%' AND evpn_type IN (0, 2, 5) AND %[5]s%[6]s GROUP BY family, rd, nlri HAVING gone > 0)`, hit, rank, alt, inUse, in, cond)
 }
 
 // WhatIf answers what would happen to the destinations behind something.

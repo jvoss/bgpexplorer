@@ -116,8 +116,13 @@ func TestNeighborsAndWhatIf(t *testing.T) {
 	assert.Equal(t, []string{"20.2.0.0/16"}, o.Examples)
 	assert.Equal(t, []routestore.Alternative{{Family: v4, To: "ams1", Destinations: 1}}, w.Alternatives, "by the name of the router")
 	assert.True(t, w.Hidden)
+	// What a router received and turned down is an alternative.
+	bmp := &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "ams1/174", Source: "bmp", Router: "10.0.0.2", RouterName: "ams1", Address: "203.0.113.1", Asn: 174, SessionId: 1, Rib: "adj-in-pre"}}
+	bmp.Announce(at, v4, "", "20.2.0.0/16", testdb.Path("174 2914 15169 15169", 174, 2914, 15169, 15169), testdb.NextHop("203.0.113.1"))
+	w = get[outcome](e, "/insights/what-if?router=fra1")
+	assert.Equal(t, []uint64{2, 1, 1, 0}, []uint64{w.Outcomes[0].Affected, w.Outcomes[0].Stay, w.Outcomes[0].Move, w.Outcomes[0].Lost})
 	w = get[outcome](e, "/insights/what-if?asn=3356&family=ipv4-unicast")
-	assert.Equal(t, []uint64{3, 2}, []uint64{w.Outcomes[0].Affected, w.Outcomes[0].Lost})
+	assert.Equal(t, []uint64{3, 1}, []uint64{w.Outcomes[0].Affected, w.Outcomes[0].Lost})
 	assert.Equal(t, "174", w.Alternatives[0].To)
 	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/insights/what-if?router=nope", nil).Code)
 	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/insights/what-if", nil).Code)
