@@ -90,12 +90,12 @@ describe("guests", () => {
   });
   test("ask an administrator when they have an account", async () => {
     as("limited", { vrfs: ["RED"] });
-    await open("/peering");
+    await open("/collectors");
     expect(screen.getByText(/Ask an administrator/)).toBeInTheDocument();
   });
   test("do not get buttons that would be refused", async () => {
     as("viewer");
-    await open("/peering");
+    await open("/collectors");
     expect(screen.queryByRole("button", { name: /^(Add .*|Edit|Delete|Turn off)$/ })).toBeNull();
   });
   test("have no password here with single sign-on", async () => {

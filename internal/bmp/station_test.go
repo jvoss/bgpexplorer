@@ -61,7 +61,7 @@ func TestGoBGPAsMonitoredRouter(t *testing.T) {
 	}
 	port := freePort(t)
 	router := testbgp.Start(t, testbgp.Options{ASN: 65000, RouterID: "10.255.0.100", ListenPort: port})
-	addr, ok := st.Addr().(*net.TCPAddr)
+	addr, ok := st.Addrs()[0].(*net.TCPAddr)
 	require.True(t, ok)
 	require.NoError(t, router.AddBmp(t.Context(), &api.AddBmpRequest{
 		Address: "127.0.0.1", Port: uint32(addr.Port), SysName: "ignored",
@@ -119,7 +119,7 @@ func freePort(t *testing.T) int {
 func dial(t *testing.T, s *bmp.Station) net.Conn {
 	t.Helper()
 	d := net.Dialer{}
-	c, err := d.DialContext(t.Context(), "tcp", s.Addr().String())
+	c, err := d.DialContext(t.Context(), "tcp", s.Addrs()[0].String())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 	return c
@@ -330,4 +330,24 @@ func TestAddPathByDirection(t *testing.T) {
 	assert.Equal(t, uint32(7), rec.All()[0].Route.GetPathId())
 	assert.Equal(t, "203.0.113.0/24", rec.All()[0].Route.GetNlri())
 	assert.Zero(t, rec.All()[1].Route.GetPathId())
+}
+
+func TestSeveralAddresses(t *testing.T) {
+	s := bmp.New(nil, &testbgp.Recorder{}, quiet)
+	require.Error(t, s.Listen(t.Context(), "127.0.0.1:0", "192.0.2.1:0"), "all or none")
+	require.NoError(t, s.Listen(t.Context(), "127.0.0.1:0", "[::1]:0"))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error)
+	go func() { done <- s.Serve(ctx) }()
+	require.Len(t, s.Addrs(), 2)
+	for _, a := range s.Addrs() {
+		d := net.Dialer{}
+		c, err := d.DialContext(t.Context(), "tcp", a.String())
+		require.NoError(t, err)
+		_, err = c.Read(make([]byte, 1))
+		require.ErrorIs(t, err, io.EOF, "it is not on the list, but somebody answers")
+		_ = c.Close()
+	}
+	cancel()
+	require.NoError(t, <-done)
 }

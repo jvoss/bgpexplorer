@@ -195,6 +195,7 @@ func TestRedundantCollectors(t *testing.T) {
 	// The second one leaves, and the first speaks again. What it said long ago
 	// and did not take back in public must not come to life.
 	put("c1", "10.3.0.0/16", "65003", false)
+	time.Sleep(1100 * time.Millisecond) // A copy leaves alone what arrived in the last second.
 	require.NoError(t, meta.CollectorOffline(ctx, "c2", ""))
 	require.NoError(t, r.Speakers(ctx, time.Now()))
 	want := []string{"c1 10.1.0.0/16 65001", "c1 10.3.0.0/16 65003"}
@@ -206,6 +207,25 @@ func TestRedundantCollectors(t *testing.T) {
 	assert.Len(t, d, 2, "one route went and one came")
 	require.NoError(t, routes.Handover(ctx, []routestore.Takeover{{View: routestore.View{Collector: "c1", PeerID: "p"}, Since: time.Now().Add(-time.Microsecond)}}))
 	assert.Equal(t, want, state(time.Now()), "a repeated copy changes nothing")
+
+	// To remove the one that stands by is no change of the network either.
+	up("c2")
+	put("c2", "10.1.0.0/16", "65001", false)
+	n := changes()
+	require.NoError(t, meta.CollectorOffline(ctx, "c2", ""))
+	require.NoError(t, meta.DeleteCollector(ctx, "c2"))
+	require.NoError(t, r.Withdraw(ctx, time.Now()))
+	assert.Equal(t, n, changes(), "history shows no withdrawal")
+	assert.Equal(t, want, state(time.Now()))
+	all, _, err = routes.Routes(ctx, &routestore.Filter{}, "", 10)
+	require.NoError(t, err)
+	assert.Len(t, all, 2, "its copies are gone")
+	// The other one is alone, so its routes are gone for everybody.
+	require.NoError(t, meta.CollectorOffline(ctx, "c1", ""))
+	require.NoError(t, meta.RevokeCollector(ctx, "c1"))
+	require.NoError(t, r.Withdraw(ctx, time.Now()))
+	assert.Empty(t, state(time.Now().Add(time.Millisecond)))
+	assert.Greater(t, changes(), n)
 }
 
 // After an outage of the server, a collector sends what it kept. Until then

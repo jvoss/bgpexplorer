@@ -25,6 +25,8 @@ import (
 
 const defaultImage = "ghcr.io/jvoss/bgpx-collector"
 
+const noSecretKey = "Set BGPX_SECRET_KEY on the server first. It protects the key that the server proves itself with." //nolint:gosec // no secret, only its name
+
 // The address becomes part of a command that people paste into a shell.
 var hostPort = regexp.MustCompile(`^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]{1,5})$`)
 
@@ -63,7 +65,7 @@ func (s *Server) registerCollectors(api huma.API) {
 		}
 		return done(ctx, "collector.delete", in.ID, nil, s.meta.DeleteCollector(ctx, in.ID))
 	})
-	add(api, auth.Admin, http.MethodPost, "/collectors/{id}/revoke", "revoke-collector", "Cut a collector off at once and withdraw its routes", tag, func(ctx context.Context, in *byID) (*empty, error) {
+	add(api, auth.Admin, http.MethodPost, "/collectors/{id}/revoke", "revoke-collector", "Cut a collector off at once and withdraw its routes. It can be repeated", tag, func(ctx context.Context, in *byID) (*empty, error) {
 		return done(ctx, "collector.revoke", in.ID, nil, s.meta.RevokeCollector(ctx, in.ID))
 	})
 	add(api, auth.Admin, http.MethodPost, "/collectors/{id}/restore", "restore-collector", "Let a collector in again", tag, func(ctx context.Context, in *byID) (*empty, error) {
@@ -71,6 +73,13 @@ func (s *Server) registerCollectors(api huma.API) {
 	})
 	add(api, auth.Admin, http.MethodGet, "/collector-joining", "collector-joining", "How collectors join, who asks to, and which codes are open", tag, s.joining)
 	add(api, auth.Admin, http.MethodPut, "/collector-joining", "set-collector-joining", "Decide whether and from where collectors may ask to join", tag, s.setJoining)
+	add(api, auth.Admin, http.MethodPost, "/collector-joining/server-key", "replace-server-key", "Give the server a new key. Every collector that joined has to be told its fingerprint, and keeps its own key", tag, func(ctx context.Context, _ *empty) (*empty, error) {
+		fp, err := ingest.NewServerIdentity(ctx, s.meta, s.box)
+		if errors.Is(err, alert.ErrNoKey) {
+			return nil, huma.Error409Conflict(noSecretKey)
+		}
+		return done(ctx, "collector.server_key", "", map[string]any{"key": fp}, err)
+	})
 	add(api, auth.Admin, http.MethodPost, "/collector-joining/requests/{key}/accept", "accept-collector", "Let a collector in. Compare its key first", tag, func(ctx context.Context, in *struct {
 		Key  string `path:"key" maxLength:"60"`
 		Body NewCollector
@@ -101,9 +110,11 @@ func (s *Server) removable(ctx context.Context, id string) error {
 	}
 	for i := range cs {
 		switch c := &cs[i]; {
-		case c.ID != id || c.Joined:
+		case c.ID != id || (c.Joined && !c.Certified):
+		case c.Joined && !c.Revoked:
+			return huma.Error409Conflict("A certificate for this name exists. If the collector were removed, that certificate would work again. Revoke its access instead.")
 		case c.Revoked:
-			return huma.Error409Conflict("This collector has a certificate. If it were removed, it could connect again. Leave it here, revoked.")
+			return huma.Error409Conflict("A certificate for this name exists. If the collector were removed, it could connect again. Leave it here, revoked.")
 		case c.Connected:
 			return huma.Error409Conflict("Stop this collector first, or revoke its access.")
 		}
@@ -153,10 +164,11 @@ func (s *Server) joinFailure(ctx context.Context, err error) error {
 
 type joiningOut struct {
 	metastore.Joining
-	Problem  string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
-	Image    string                    `json:"image" doc:"The container image of the collector that fits this server"`
-	Requests []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
-	Codes    []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
+	Problem    string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
+	Unreadable bool                      `json:"unreadable,omitempty" doc:"A new server key would help"`
+	Image      string                    `json:"image" doc:"The container image of the collector that fits this server"`
+	Requests   []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
+	Codes      []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
 }
 
 func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error) {
@@ -173,10 +185,11 @@ func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error
 		case errors.Is(err, metastore.ErrUnavailable):
 			return nil, s.failure(ctx, err)
 		case errors.Is(err, alert.ErrNoKey):
-			o.Problem = "Set BGPX_SECRET_KEY on the server first. It protects the key that the server proves itself with."
+			o.Problem = noSecretKey
 		default:
 			s.log.Error("could not read the server's key for collectors", "error", err)
-			o.Problem = "The server's key cannot be read. Was BGPX_SECRET_KEY changed?"
+			o.Problem = "The server's key cannot be read. Was BGPX_SECRET_KEY changed? Set the old one again, or make a new server key."
+			o.Unreadable = true
 		}
 	}
 	var err error
@@ -231,7 +244,7 @@ type codeOut struct {
 func (s *Server) createCode(ctx context.Context, in *struct {
 	Body struct {
 		NewCollector
-		Hours int `json:"hours,omitempty" minimum:"1" maximum:"720" default:"24" doc:"How long the code works"`
+		Hours int `json:"hours,omitempty" minimum:"1" maximum:"168" default:"24" doc:"How long the code works"`
 	}
 }) (*out[codeOut], error) {
 	c, err := settings(in.Body.ID, &in.Body.CollectorInput)

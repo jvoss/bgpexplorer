@@ -148,8 +148,22 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 // maxSweeps is how many sessions are cleaned up in one statement.
 const maxSweeps = 2000
 
-// Withdraw withdraws the routes of sessions that have ended.
+// Withdraw withdraws the routes of sessions that have ended, and those of
+// collectors that were revoked or removed.
 func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
+	ps, err := r.Meta.StartPurges(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range ps {
+		p := &ps[i]
+		if err := r.Routes.Purge(ctx, p.Collector, p.Covered, p.Asked); err != nil {
+			return err
+		}
+		if err := r.Meta.PurgeDone(ctx, p); err != nil {
+			return err
+		}
+	}
 	for {
 		ws, err := r.Meta.Sweeps(ctx, maxSweeps)
 		if err != nil || len(ws) == 0 {

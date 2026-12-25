@@ -61,7 +61,7 @@ func run(path string, check bool, log *slog.Logger) error {
 		for range hup {
 			next, err := load(path)
 			if err == nil {
-				err = s.Reload(ctx, next)
+				err = s.Reload(next)
 			}
 			if err != nil {
 				log.Error("reload failed, keeping the running configuration", "error", err)

@@ -48,6 +48,6 @@ cat <<END
 Ready. Next:
   1. docker compose up -d --wait
   2. docker compose exec server /bgpx-server user create YOURNAME admin
-  3. Open https://$site and add a collector under Peering.
+  3. Open https://$site and add a collector under Collectors.
 Keep a copy of secrets/ in a safe place.
 END

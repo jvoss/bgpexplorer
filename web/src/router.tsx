@@ -13,7 +13,7 @@ import { Insights } from "./pages/Insights";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { Monitors } from "./pages/Monitors";
 import { Network } from "./pages/Network";
-import { Peering } from "./pages/Peering";
+import { Collectors } from "./pages/Collectors";
 import { Reach } from "./pages/Reach";
 import { Reference } from "./pages/Reference";
 import { Search } from "./pages/Search";
@@ -79,7 +79,7 @@ const vrfs = createRoute({ ...at, path: "/vrfs", component: VRFs, validateSearch
 const vrf = createRoute({ ...at, path: "/vrfs/$id", component: VRFDetail });
 const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
 const network = createRoute({ ...at, path: "/network", component: Network });
-const peering = createRoute({ ...at, path: "/peering", component: Peering });
+const collectors = createRoute({ ...at, path: "/collectors", component: Collectors });
 const egress = createRoute({ ...at, path: "/egress", component: Egress });
 const asNames = createRoute({ ...at, path: "/as-names", component: ASNames });
 const communities = createRoute({ ...at, path: "/communities", component: Communities });
@@ -112,7 +112,7 @@ export const routeTree = root.addChildren([
   vrf,
   targets,
   network,
-  peering,
+  collectors,
   egress,
   asNames,
   communities,

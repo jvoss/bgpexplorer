@@ -44,7 +44,7 @@ func stations(t *testing.T, rec *testbgp.Recorder) (bgpAddr, bmpAddr string) {
 	go func() { _ = s.Serve(ctx); done <- struct{}{} }()
 	go func() { _ = m.Serve(ctx); done <- struct{}{} }()
 	t.Cleanup(func() { cancel(); <-done; <-done })
-	return s.Addrs()[0].String(), m.Addr().String()
+	return s.Addrs()[0].String(), m.Addrs()[0].String()
 }
 
 func TestNetworkTalksRealProtocols(t *testing.T) {

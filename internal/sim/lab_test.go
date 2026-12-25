@@ -22,7 +22,7 @@ func TestLabWritesUsableFiles(t *testing.T) {
 	second, err := collector.LoadConfig(filepath.Join(lab.Dir, "edge-2.yaml"))
 	require.NoError(t, err)
 	assert.Len(t, second.BGP.Neighbors, 7, "only the redundant sessions")
-	neighbors, locations := sim.Peering()
+	neighbors, locations := sim.Neighbors()
 	assert.Len(t, neighbors["neighbors"], 2)
 	assert.Greater(t, len(locations["locations"].([]any)), 20)
 	assert.Error(t, sim.Lab{Dir: "/proc/nope"}.Write())

@@ -64,11 +64,11 @@ type Station struct {
 	idle     time.Duration
 	patience time.Duration
 
-	mu       sync.Mutex
-	routers  []Router
-	listener net.Listener
-	conns    map[net.Conn]*monitor
-	wg       sync.WaitGroup
+	mu        sync.Mutex
+	routers   []Router
+	listeners []net.Listener
+	conns     map[net.Conn]*monitor
+	wg        sync.WaitGroup
 }
 
 // New returns a station that admits only the listed routers.
@@ -86,19 +86,32 @@ func (s *Station) SetTimeouts(message, idle time.Duration) {
 	s.patience, s.idle = cmp.Or(message, messageTimeout), idle
 }
 
-// Listen binds the station's address.
-func (s *Station) Listen(ctx context.Context, addr string) error {
+// Listen binds the station's addresses, all or none.
+func (s *Station) Listen(ctx context.Context, addrs ...string) error {
 	lc := net.ListenConfig{KeepAlive: keepAlive}
-	l, err := lc.Listen(ctx, "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for BMP on %s: %w", addr, err)
+	var ls []net.Listener
+	for _, addr := range addrs {
+		l, err := lc.Listen(ctx, "tcp", addr)
+		if err != nil {
+			for _, l := range ls {
+				_ = l.Close()
+			}
+			return fmt.Errorf("listen for BMP on %s: %w", addr, err)
+		}
+		ls = append(ls, l)
 	}
-	s.listener = l
+	s.listeners = ls
 	return nil
 }
 
-// Addr returns the bound address.
-func (s *Station) Addr() net.Addr { return s.listener.Addr() }
+// Addrs returns the bound addresses.
+func (s *Station) Addrs() []net.Addr {
+	out := make([]net.Addr, len(s.listeners))
+	for i, l := range s.listeners {
+		out[i] = l.Addr()
+	}
+	return out
+}
 
 // SetRouters replaces the admission list. Routers whose entry did not change
 // stay connected.
@@ -136,7 +149,9 @@ func (r *Router) about() *speaker.About {
 // Serve accepts sessions until the context ends.
 func (s *Station) Serve(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() {
-		_ = s.listener.Close()
+		for _, l := range s.listeners {
+			_ = l.Close()
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for c := range s.conns {
@@ -144,12 +159,21 @@ func (s *Station) Serve(ctx context.Context) error {
 		}
 	})
 	defer stop()
+	var accepting sync.WaitGroup
+	for _, l := range s.listeners {
+		accepting.Go(func() { s.accept(ctx, l) })
+	}
+	accepting.Wait()
+	s.wg.Wait()
+	return nil
+}
+
+func (s *Station) accept(ctx context.Context, l net.Listener) {
 	for {
-		conn, err := s.listener.Accept()
+		conn, err := l.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
-				s.wg.Wait()
-				return nil
+				return
 			}
 			s.log.Warn("BMP accept failed", "error", err)
 			time.Sleep(100 * time.Millisecond)

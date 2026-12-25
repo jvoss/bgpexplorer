@@ -27,10 +27,10 @@ var siteNames = map[string]string{
 	"rr1": "Route reflectors",
 }
 
-// Peering is what the lab sets up on the server, as an operator would: the
+// Neighbors is what the lab sets up on the server, as an operator would: the
 // fleet connects from two ranges, brings its own names, and the city follows
 // from the address.
-func Peering() (neighbors, locations map[string]any) {
+func Neighbors() (neighbors, locations map[string]any) {
 	places := make([]any, 0, len(cities))
 	for i, x := range cities {
 		places = append(places, map[string]any{"name": siteNames[x.code], "ranges": []string{fmt.Sprintf("127.0.%d.0/24", 16+i)}})

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { call, client, type Peer } from "../lib/api";
 import { familyName, RIBS } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
-import { CollectorState } from "./Collectors";
+import { CollectorState } from "./CollectorList";
 import { collectorsQuery, peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { Find } from "../ui/route";
@@ -213,7 +213,7 @@ function Collectors({ peers }: { peers: Peer[] }) {
       </Load>
       <p className="hint">
         A router can peer with several collectors. One of them records its changes and the others stand by, so nothing
-        is stored twice. Add and change collectors under <Link to="/peering">Peering</Link>.
+        is stored twice. Add and change collectors under <Link to="/collectors">Collectors</Link>.
       </p>
     </section>
   );
@@ -264,8 +264,8 @@ export function Network() {
         {(l) =>
           l.items.length === 0 ? (
             <Notice tone="info">
-              No router has connected yet. Add the first one under <Link to="/peering">Peering</Link>, then point its
-              BGP or BMP session at a collector.
+              No router has connected yet. Add the first one under <Link to="/collectors">Collectors</Link>, then point
+              its BGP or BMP session at a collector.
             </Notice>
           ) : (
             <Routers peers={l.items} />

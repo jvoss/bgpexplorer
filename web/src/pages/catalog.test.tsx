@@ -11,7 +11,7 @@ describe("peers", () => {
   const n = (more: Partial<Neighbor>): Neighbor => ({ ...some(items<Neighbor>("GET /neighbors")[0]), ...more });
   test("one router, with everything that BGP can set", async () => {
     on("POST /neighbors", refuse(422, "Not an address."));
-    const { user } = await open("/peering");
+    const { user } = await open("/collectors");
     await press(user, "Add peer");
     await fill(user, "Address or range", "10.1.0.1");
     await fill(user, "Router name", "r1");
@@ -54,7 +54,7 @@ describe("peers", () => {
   });
   test("a range for BMP", async () => {
     on("POST /neighbors", n({}));
-    const { user } = await open("/peering");
+    const { user } = await open("/collectors");
     await press(user, "Add peer");
     await press(user, "BMP feed");
     await fill(user, "Address or range", "10.0.0.0/8");
@@ -110,7 +110,7 @@ describe("peers", () => {
     });
     on("PUT /neighbors/{id}", n({}));
     on("DELETE /neighbors/{id}", undefined);
-    const { user } = await open("/peering");
+    const { user } = await open("/collectors");
     for (const t of ["Up", "Down", "2 of 3 up", "Waiting", "Off", "By address", "Any"])
       expect(screen.getAllByText(t).length).toBeGreaterThan(0);
     await pressIn(user, "10.0.0.1", "Edit");
@@ -144,11 +144,16 @@ describe("peers", () => {
         { ...c, id: "a", config_state: "failed", config_problem: "port in use", refused: "Its clock is 3h ahead." },
         { ...c, id: "b", config_state: "pending" },
         { ...c, id: "c", config_state: "pending" },
+        { ...c, id: "d", config_state: "problem", config_problem: "it could not listen for BGP" },
       ],
     });
-    await open("/peering");
+    await open("/collectors");
     expect(screen.getByText(/a could not apply the changes: port in use/)).toBeInTheDocument();
     expect(screen.getByText(/The server refuses a. Its clock is 3h ahead/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/d has the settings, but something does not work: it could not listen/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/use these settings/)).toBeNull();
     expect(screen.getByText(/b, c have yet to take over/)).toBeInTheDocument();
     expect(screen.getByText("No peer is set up here")).toBeInTheDocument();
     expect(screen.getByText("No location yet")).toBeInTheDocument();
@@ -162,7 +167,7 @@ describe("peers", () => {
     on("GET /collectors", {
       items: Array.from({ length: n }, (_, i) => ({ ...c, id: `c${i}`, config_state: "applied" })),
     });
-    await open("/peering");
+    await open("/collectors");
     expect(screen.getByText(new RegExp(text))).toBeInTheDocument();
   });
   test("locations", async () => {
@@ -170,7 +175,7 @@ describe("peers", () => {
     on("POST /locations", refuse(409, "Taken."));
     on("PUT /locations/{id}", l);
     on("DELETE /locations/{id}", undefined);
-    const { user } = await open("/peering");
+    const { user } = await open("/collectors");
     await press(user, "Add location");
     await fill(user, "Name", "Oslo");
     await fill(user, "Address ranges", "10.9.0.0/16 2001:db8::/32");

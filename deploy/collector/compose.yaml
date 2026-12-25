@@ -1,5 +1,5 @@
 # One collector, for people who prefer a compose file over the command that the web
-# interface shows under Peering, "Add collector". Take the values from there, write
+# interface shows under Collectors, "Add collector". Take the values from there, write
 # them into .env, and start it:
 #
 #   BGPX_SERVER=bgp.example.net:7443

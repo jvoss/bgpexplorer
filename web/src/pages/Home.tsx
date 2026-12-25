@@ -10,7 +10,7 @@ import { useAccess } from "../lib/session";
 import { Lines } from "../ui/Chart";
 import { SearchBox } from "../ui/SearchBox";
 import { tone } from "./Anomalies";
-import { WaitingCollectors } from "./Collectors";
+import { WaitingCollectors } from "./CollectorList";
 
 const EXAMPLES = [
   ["1.1.1.1", "an address"],

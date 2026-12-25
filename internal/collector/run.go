@@ -40,7 +40,7 @@ type Collector struct {
 	unsaved   error             // Why the server's part is not on disk.
 	unbound   map[string]string // Ports that could not be opened yet, and why.
 	restart   chan struct{}
-	bmpListen string
+	bmpListen []string
 }
 
 // errAgain asks for a fresh start with other settings.
@@ -81,7 +81,7 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
 		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location},
 		c.spool, m, log)
-	c.uplink.OnConfig(func(next *pb.Config) *pb.ConfigStatus { return c.Manage(ctx, next) })
+	c.uplink.OnConfig(c.Manage)
 
 	if cfg.speaks() {
 		sc, err := cfg.Speaker()
@@ -103,13 +103,13 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 		}
 		c.station = bmp.New(routers, c.pipeline, log)
 		c.station.SetTimeouts(0, cfg.BMP.IdleTimeout)
-		if err := c.station.Listen(ctx, cfg.BMP.Listen); err != nil {
+		c.bmpListen = append([]string{cfg.BMP.Listen}, cfg.BMP.also...)
+		if err := c.station.Listen(ctx, c.bmpListen...); err != nil {
 			if c.file.alone() {
 				return nil, fmt.Errorf("start BMP: %w", err)
 			}
 			c.unbound["BMP"] = notOpen(err)
 		}
-		c.bmpListen = cfg.BMP.Listen
 	}
 	return c, nil
 }
@@ -201,7 +201,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	}
 	if c.station != nil {
 		g.Go(func() error {
-			return c.serve(ctx, "BMP", func(ctx context.Context) error { return c.station.Listen(ctx, c.bmpListen) }, c.station.Serve)
+			return c.serve(ctx, "BMP", func(ctx context.Context) error { return c.station.Listen(ctx, c.bmpListen...) }, c.station.Serve)
 		})
 	}
 	g.Go(func() error { return c.uplink.Run(ctx) })

@@ -1,162 +1,78 @@
+import { Addr } from "../ui/NetBox";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { type SubmitEvent, useState } from "react";
-import { call, client, type Collector, type CollectorInput, type CollectorKey, type Joining } from "../lib/api";
-import { ago, stamp } from "../lib/format";
-import { collectorsQuery, joiningQuery } from "../lib/queries";
+import { type SubmitEvent, useId, useState } from "react";
+import { call, client, type Collector, type Location, type Neighbor, type NeighborInput } from "../lib/api";
+import { FAMILIES, familyName } from "../lib/bgp";
+import { count, plural } from "../lib/format";
+import { collectorsQuery } from "../lib/queries";
+import { term } from "../lib/scope";
 import { useCan } from "../lib/session";
-import { Choice, Confirm, Copy, Dialog, Empty, errorText, Load, Notice, Status, Table, TextField } from "../ui/base";
+import { Choice, Confirm, Dialog, Empty, errorText, Field, Load, Notice, Status, Table, TextField } from "../ui/base";
+import { Find } from "../ui/route";
+import { CollectorList } from "./CollectorList";
 
 const words = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean);
+const number = (s: string): number => (s === "" ? 0 : Number(s));
 const digits = (n: number | undefined): string => (n === undefined || n === 0 ? "" : String(n));
-const NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 
-export function CollectorState({ of }: { of: Collector }) {
-  if (of.revoked) return <Status tone="warning">Access revoked</Status>;
-  return of.connected ? <Status tone="good">Online</Status> : <Status tone="critical">Offline</Status>;
+const neighborsQuery = { queryKey: ["neighbors"], queryFn: () => call(client.GET("/api/v1/neighbors")) } as const;
+const locationsQuery = { queryKey: ["locations"], queryFn: () => call(client.GET("/api/v1/locations")) } as const;
+
+interface NeighborFormProps {
+  of: Neighbor | undefined;
+  locations: Location[];
+  collectors: Collector[];
+  onClose: () => void;
 }
 
-/** What the fields of a collector hold while somebody types. */
-interface Draft {
-  location: string;
-  asn: string;
-  routerID: string;
-  bmp: boolean;
-  bmpPort: string;
-  bgpPort: string;
-  listen: string;
-  maxPrefixes: string;
-}
-
-const draft = (c?: Collector): Draft => ({
-  location: c?.location ?? "",
-  asn: digits(c?.asn),
-  routerID: c?.router_id ?? "",
-  bmp: (c?.bmp_port ?? 0) > 0,
-  bmpPort: digits(c?.bmp_port) || "11019",
-  bgpPort: digits(c?.bgp_port) || "179",
-  listen: (c?.listen ?? []).join(" "),
-  maxPrefixes: digits(c?.max_prefixes),
-});
-
-const input = (d: Draft): CollectorInput => ({
-  location: d.location,
-  asn: Number(d.asn),
-  router_id: d.routerID,
-  bgp_port: Number(d.bgpPort),
-  bmp_port: d.bmp ? Number(d.bmpPort) : 0,
-  listen: words(d.listen),
-  max_prefixes: Number(d.maxPrefixes),
-});
-
-function Settings({ of: d, onChange }: { of: Draft; onChange: (d: Draft) => void }) {
-  const set = (key: keyof Draft) => (value: string) => onChange({ ...d, [key]: value });
-  return (
-    <>
-      <TextField label="Location" value={d.location} onChange={set("location")} hint="Where the collector stands" />
-      <TextField
-        label="AS number"
-        type="number"
-        value={d.asn}
-        onChange={set("asn")}
-        hint="That it uses for BGP, usually your own. Left empty, it takes no BGP"
-      />
-      {d.asn !== "" && (
-        <TextField
-          label="Router ID"
-          value={d.routerID}
-          onChange={set("routerID")}
-          required
-          hint="An IPv4 address that no router uses, usually that of the collector"
-        />
-      )}
-      <label className="check">
-        <input type="checkbox" checked={d.bmp} onChange={(e) => onChange({ ...d, bmp: e.target.checked })} /> Receive
-        BMP
-      </label>
-      <details>
-        <summary>More settings</summary>
-        <div className="more-settings">
-          <TextField label="BGP port" type="number" value={d.bgpPort} onChange={set("bgpPort")} />
-          {d.bmp && <TextField label="BMP port" type="number" value={d.bmpPort} onChange={set("bmpPort")} />}
-          <TextField
-            label="Addresses to listen on"
-            value={d.listen}
-            onChange={set("listen")}
-            hint="Left empty, all of the machine"
-          />
-          <TextField
-            label="Most routes of one router"
-            type="number"
-            value={d.maxPrefixes}
-            onChange={set("maxPrefixes")}
-            hint="Left empty, 5 million. A router that sends more is disconnected"
-          />
-        </div>
-      </details>
-    </>
-  );
-}
-
-function Edit({ of, onClose }: { of: Collector; onClose: () => void }) {
-  const [d, setDraft] = useState(draft(of));
+export function NeighborForm({ of, locations, collectors, onClose }: NeighborFormProps) {
+  const [protocol, setProtocol] = useState<Neighbor["protocol"]>(of?.protocol ?? "bgp");
+  const [address, setAddress] = useState(of?.address ?? "");
+  const [name, setName] = useState(of?.name ?? "");
+  const [description, setDescription] = useState(of?.description ?? "");
+  const [location, setLocation] = useState(of?.location ?? "");
+  const [asn, setASN] = useState(digits(of?.asn));
+  const [on, setOn] = useState(of?.collectors ?? []);
+  const [families, setFamilies] = useState(of?.families ?? []);
+  const [password, setPassword] = useState<string>();
+  const [addresses, setAddresses] = useState((of?.addresses ?? []).join(" "));
+  const [localASN, setLocalASN] = useState(digits(of?.local_asn));
+  const [hold, setHold] = useState(digits(of?.hold_time));
+  const [ttl, setTTL] = useState(digits(of?.ttl_security));
+  const [port, setPort] = useState(digits(of?.port));
+  const [connect, setConnect] = useState(of?.connect ?? false);
+  const [addPath, setAddPath] = useState(of?.add_path ?? false);
+  const places = useId();
   const queries = useQueryClient();
+  const range = address.includes("/");
+  const bgp = protocol === "bgp";
   const save = useMutation({
-    mutationFn: () => call(client.PUT("/api/v1/collectors/{id}", { params: { path: { id: of.id } }, body: input(d) })),
-    onSuccess: async () => {
-      await queries.invalidateQueries();
-      onClose();
-    },
-  });
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    save.mutate();
-  };
-  return (
-    <Dialog title={`Edit ${of.id}`} onClose={onClose}>
-      <form onSubmit={submit}>
-        {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
-        <Settings of={d} onChange={setDraft} />
-        <p className="hint">Its sessions with routers start again, unless only the location changes.</p>
-        <div className="actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={save.isPending}>
-            Save collector
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-/** The part of an address that can be a router ID. */
-const v4 = (address: string): string => /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(address)?.[1] ?? "";
-
-function Replace({ name, on, onChange }: { name: string; on: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="check">
-      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} /> Take the place of the
-      collector {name} that exists already. Its key or certificate stops working
-    </label>
-  );
-}
-
-function Accept({ of, taken, onClose }: { of: CollectorKey; taken: string[]; onClose: () => void }) {
-  const [name, setName] = useState(of.name);
-  const [replace, setReplace] = useState(false);
-  const [d, setDraft] = useState({ ...draft(), location: of.location, routerID: v4(of.remote_address) });
-  const queries = useQueryClient();
-  const exists = taken.includes(name);
-  const save = useMutation({
-    mutationFn: () =>
-      call(
-        client.POST("/api/v1/collector-joining/requests/{key}/accept", {
-          params: { path: { key: of.fingerprint } },
-          body: { id: name, replace: exists && replace, ...input(d) },
+    mutationFn: () => {
+      const body: NeighborInput = {
+        protocol,
+        address,
+        name,
+        description,
+        location,
+        collectors: on,
+        addresses: words(addresses),
+        enabled: of?.enabled ?? true,
+        ...(bgp && {
+          asn: number(asn),
+          families,
+          local_asn: number(localASN),
+          hold_time: number(hold),
+          ttl_security: number(ttl),
+          port: number(port),
+          connect: connect && !range,
+          add_path: addPath,
+          ...(password !== undefined && { password }),
         }),
-      ),
+      };
+      return of === undefined
+        ? call(client.POST("/api/v1/neighbors", { body }))
+        : call(client.PUT("/api/v1/neighbors/{id}", { params: { path: { id: of.id } }, body }));
+    },
     onSuccess: async () => {
       await queries.invalidateQueries();
       onClose();
@@ -166,170 +82,143 @@ function Accept({ of, taken, onClose }: { of: CollectorKey; taken: string[]; onC
     e.preventDefault();
     save.mutate();
   };
+  const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   return (
-    <Dialog title="Accept a collector" onClose={onClose}>
+    <Dialog title={of === undefined ? "Add a peer" : `Edit ${of.name === "" ? of.address : of.name}`} onClose={onClose}>
       <form onSubmit={submit}>
         {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
-        <Notice tone="info">
-          <p>
-            Is this really your collector? Compare its key with the one in its own log, which{" "}
-            <code>docker logs bgpx-collector</code> shows. Anybody can choose a name, but not a key.
-          </p>
-          <p>
-            <code className="fingerprint">{of.fingerprint}</code>
-          </p>
-          <p>It asks from {of.remote_address}.</p>
-        </Notice>
-        <TextField
-          label="Name"
-          value={name}
-          onChange={setName}
-          required
-          pattern="[a-z0-9][a-z0-9.\-]*"
-          autoComplete="off"
-          hint="Lowercase letters, digits, dots and dashes. It cannot change later"
+        <Choice
+          label="Protocol"
+          value={protocol}
+          options={[
+            ["bgp", "BGP session"],
+            ["bmp", "BMP feed"],
+          ]}
+          onChange={setProtocol}
         />
-        {exists && <Replace name={name} on={replace} onChange={setReplace} />}
-        <Settings of={d} onChange={setDraft} />
-        <div className="actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={save.isPending || (exists && !replace)}>
-            Accept collector
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-export function command(j: Joining, address: string, name: string, code?: string): string {
-  return [
-    "docker run -d --name bgpx-collector --network host",
-    "--restart unless-stopped --stop-timeout 30 --ulimit nofile=65536",
-    "--read-only --cap-drop ALL --security-opt no-new-privileges",
-    "-v bgpx-collector:/var/lib/bgpx",
-    `-e BGPX_SERVER=${address}`,
-    `-e BGPX_SERVER_KEY=${j.fingerprint}`,
-    ...(name === "" ? [] : [`-e BGPX_COLLECTOR_NAME=${name}`]),
-    ...(code === undefined ? [] : [`-e BGPX_JOIN_CODE=${code}`]),
-    j.image,
-  ].join(" \\\n  ");
-}
-
-type Way = "ask" | "code";
-
-function Add({ joining, taken, onClose }: { joining: Joining; taken: string[]; onClose: () => void }) {
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState(joining.address === "" ? `${location.hostname}:7443` : joining.address);
-  const [way, setWay] = useState<Way>("ask");
-  const [replace, setReplace] = useState(false);
-  const [d, setDraft] = useState(draft());
-  const queries = useQueryClient();
-  const exists = way === "code" && taken.includes(name);
-  const make = useMutation({
-    mutationFn: async () => {
-      const enabled = joining.enabled || way === "ask";
-      if (enabled !== joining.enabled || address !== joining.address) {
-        await call(client.PUT("/api/v1/collector-joining", { body: { enabled, ranges: joining.ranges, address } }));
-      }
-      if (way === "ask") return command(joining, address, name);
-      const body = { id: name, hours: 24, replace: exists && replace, ...input(d) };
-      const made = await call(client.POST("/api/v1/collector-joining/codes", { body }));
-      return command(joining, address, name, made.code);
-    },
-    onSuccess: () => queries.invalidateQueries(),
-  });
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    make.mutate();
-  };
-  if (make.data !== undefined) {
-    return (
-      <Dialog title="Start the collector" onClose={onClose}>
-        <p>Run this on the machine that your routers will connect to. It needs Docker.</p>
-        <pre className="command" aria-label="Command">
-          {make.data}
-        </pre>
-        <p>
-          <Copy text={make.data}>Copy command</Copy>
-        </p>
-        <p>
-          {way === "ask"
-            ? "It then waits for you to accept it, and appears here within seconds."
-            : "It is let in at once. The code works for one collector, within 24 hours, and is not shown again."}
-        </p>
-        <p className="hint">
-          The collector opens the connection, so only the server has to be reachable, at {address}.
-        </p>
+        <TextField
+          label="Address or range"
+          value={address}
+          onChange={setAddress}
+          required
+          autoComplete="off"
+          hint={
+            range
+              ? "Any router in this range can connect. Its own hostname becomes its name"
+              : "One router, like 10.1.0.1, or a range that any router can connect from, like 10.1.0.0/16"
+          }
+        />
+        <TextField label={range ? "Name of the range" : "Router name"} value={name} onChange={setName} />
+        <Field label="Location" hint="Left empty, the address decides, by the ranges of each location">
+          {(id, by) => (
+            <>
+              <input
+                id={id}
+                aria-describedby={by}
+                list={places}
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+              />
+              <datalist id={places}>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.name} />
+                ))}
+              </datalist>
+            </>
+          )}
+        </Field>
+        {bgp && <TextField label="AS number" type="number" value={asn} onChange={setASN} hint="Left empty, any AS" />}
+        {collectors.length > 0 && (
+          <fieldset>
+            <legend>Collectors (none means all)</legend>
+            {collectors.map((c) => (
+              <label key={c.id} className="check">
+                <input type="checkbox" checked={on.includes(c.id)} onChange={() => setOn(toggle(on, c.id))} /> {c.id}
+              </label>
+            ))}
+          </fieldset>
+        )}
         <details>
-          <summary>For BGP on port 179, the machine has to allow it first</summary>
-          <pre className="command">
-            {
-              "echo net.ipv4.ip_unprivileged_port_start=179 |\n  sudo tee /etc/sysctl.d/50-bgpx.conf\nsudo sysctl --system"
-            }
-          </pre>
+          <summary>More settings</summary>
+          <div className="more-settings">
+            <TextField label="Description" value={description} onChange={setDescription} />
+            {!range && (
+              <TextField
+                label="Other addresses of the router"
+                value={addresses}
+                onChange={setAddresses}
+                hint="Loopbacks that appear as next hops, separated by spaces"
+              />
+            )}
+            {bgp && (
+              <>
+                <fieldset>
+                  <legend>Address families (none means all)</legend>
+                  {Object.entries(FAMILIES).map(([f, label]) => (
+                    <label key={f} className="check">
+                      <input
+                        type="checkbox"
+                        checked={families.includes(f)}
+                        onChange={() => setFamilies(toggle(families, f))}
+                      />{" "}
+                      {label}
+                    </label>
+                  ))}
+                </fieldset>
+                <TextField
+                  label="TCP MD5 password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password ?? ""}
+                  onChange={setPassword}
+                  hint={of?.has_password === true ? "One is set. Type to replace it" : "Both sides need the same one"}
+                />
+                {of?.has_password === true && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={password === ""}
+                      onChange={(e) => setPassword(e.target.checked ? "" : undefined)}
+                    />{" "}
+                    Remove the password
+                  </label>
+                )}
+                <TextField
+                  label="Local AS number"
+                  type="number"
+                  value={localASN}
+                  onChange={setLocalASN}
+                  hint="Left empty, the collector's own"
+                />
+                <TextField label="Hold time in seconds" type="number" value={hold} onChange={setHold} />
+                <TextField
+                  label="TTL security, hops"
+                  type="number"
+                  value={ttl}
+                  onChange={setTTL}
+                  hint="Left empty, it is off"
+                />
+                <label className="check">
+                  <input type="checkbox" checked={addPath} onChange={(e) => setAddPath(e.target.checked)} /> Accept
+                  several paths per prefix (ADD-PATH)
+                </label>
+                {!range && (
+                  <label className="check">
+                    <input type="checkbox" checked={connect} onChange={(e) => setConnect(e.target.checked)} /> The
+                    collector opens the session
+                  </label>
+                )}
+                {!range && connect && <TextField label="Port" type="number" value={port} onChange={setPort} />}
+              </>
+            )}
+          </div>
         </details>
         <div className="actions">
-          <button type="button" className="primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </Dialog>
-    );
-  }
-  return (
-    <Dialog title="Add a collector" onClose={onClose}>
-      <form onSubmit={submit}>
-        {make.error !== null && <Notice tone="critical">{errorText(make.error)}</Notice>}
-        <Choice
-          label="How it gets in"
-          value={way}
-          options={[
-            ["ask", "I accept it here"],
-            ["code", "With a one-time code"],
-          ]}
-          onChange={setWay}
-        />
-        <p className="hint">
-          {way === "ask"
-            ? "The collector asks to join, and you accept it after you compared its key."
-            : "For setups without anybody at the screen. Whoever has the code can use it, once."}
-        </p>
-        <TextField
-          label="Name"
-          value={name}
-          onChange={setName}
-          required
-          pattern="[a-z0-9][a-z0-9.\-]*"
-          autoComplete="off"
-          hint="Such as fra-1. Lowercase letters, digits, dots and dashes"
-        />
-        {exists && <Replace name={name} on={replace} onChange={setReplace} />}
-        <TextField
-          label="Address of this server"
-          value={address}
-          onChange={setAddress}
-          required
-          hint="As the collector reaches it, with the port for collectors, which is not the one of this page"
-        />
-        {way === "code" && <Settings of={d} onChange={setDraft} />}
-        {way === "ask" && !joining.enabled && (
-          <Notice tone="info">
-            This also turns requests on. Anybody who reaches the port can then ask, but not join.
-          </Notice>
-        )}
-        <div className="actions">
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={make.isPending || !NAME.test(name) || (exists && !replace)}
-          >
-            Show command
+          <button type="submit" className="primary" disabled={save.isPending}>
+            Save peer
           </button>
         </div>
       </form>
@@ -337,14 +226,17 @@ function Add({ joining, taken, onClose }: { joining: Joining; taken: string[]; o
   );
 }
 
-function Rules({ of, onClose }: { of: Joining; onClose: () => void }) {
-  const [enabled, setEnabled] = useState(of.enabled);
-  const [ranges, setRanges] = useState(of.ranges.join(" "));
-  const [address, setAddress] = useState(of.address);
+function LocationForm({ of, onClose }: { of: Location | undefined; onClose: () => void }) {
+  const [name, setName] = useState(of?.name ?? "");
+  const [ranges, setRanges] = useState((of?.ranges ?? []).join(" "));
   const queries = useQueryClient();
   const save = useMutation({
-    mutationFn: () =>
-      call(client.PUT("/api/v1/collector-joining", { body: { enabled, ranges: words(ranges), address } })),
+    mutationFn: () => {
+      const body = { name, ranges: words(ranges) };
+      return of === undefined
+        ? call(client.POST("/api/v1/locations", { body }))
+        : call(client.PUT("/api/v1/locations/{id}", { params: { path: { id: of.id } }, body }));
+    },
     onSuccess: async () => {
       await queries.invalidateQueries();
       onClose();
@@ -355,34 +247,22 @@ function Rules({ of, onClose }: { of: Joining; onClose: () => void }) {
     save.mutate();
   };
   return (
-    <Dialog title="Who may ask to join" onClose={onClose}>
+    <Dialog title={of === undefined ? "Add a location" : `Edit ${of.name}`} onClose={onClose}>
       <form onSubmit={submit}>
         {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
-        <label className="check">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> New collectors may
-          ask to join
-        </label>
-        <p className="hint">
-          Turned off, only one-time codes let new collectors in. Collectors that you accepted stay connected.
-        </p>
+        <TextField label="Name" value={name} onChange={setName} required />
         <TextField
-          label="From these addresses"
+          label="Address ranges"
           value={ranges}
           onChange={setRanges}
-          hint="Such as 10.0.0.0/8 192.0.2.7. Left empty, from anywhere"
-        />
-        <TextField
-          label="Address of this server"
-          value={address}
-          onChange={setAddress}
-          hint="As collectors reach it, such as bgp.example.net:7443"
+          hint="Routers that connect from here belong to this location, like 10.1.0.0/16 2001:db8:1::/48. The most specific range wins"
         />
         <div className="actions">
           <button type="button" onClick={onClose}>
             Cancel
           </button>
           <button type="submit" className="primary" disabled={save.isPending}>
-            Save
+            Save location
           </button>
         </div>
       </form>
@@ -390,230 +270,152 @@ function Rules({ of, onClose }: { of: Joining; onClose: () => void }) {
   );
 }
 
-function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) => void }) {
-  const queries = useQueryClient();
-  const refuse = useMutation({
-    mutationFn: (key: string) =>
-      call(client.POST("/api/v1/collector-joining/requests/{key}/refuse", { params: { path: { key } } })),
-    onSuccess: () => queries.invalidateQueries(),
-  });
-  const forget = useMutation({
-    mutationFn: (id: number) =>
-      call(client.DELETE("/api/v1/collector-joining/codes/{id}", { params: { path: { id } } })),
-    onSuccess: () => queries.invalidateQueries(),
-  });
-  const failed = refuse.error ?? forget.error;
-  return (
-    <>
-      {failed !== null && <Notice tone="critical">{errorText(failed)}</Notice>}
-      {of.requests.length > 0 && (
-        <Table
-          label="Requests to join"
-          rows={of.requests}
-          id={(k) => k.fingerprint}
-          columns={[
-            { head: "Asks to join as", cell: (k) => k.name || <span className="quiet">No name</span> },
-            {
-              head: "State",
-              cell: (k) =>
-                k.state === "waiting" ? (
-                  <Status tone="warning">Waiting for approval</Status>
-                ) : (
-                  <Status tone="neutral">Refused</Status>
-                ),
-            },
-            { head: "From", cell: (k) => <span className="addr">{k.remote_address}</span> },
-            { head: "Key", wide: true, cell: (k) => <span className="addr">{k.fingerprint}</span> },
-            { head: "Since", cell: (k) => ago(k.first_seen) },
-            {
-              head: "Actions",
-              cell: (k) => (
-                <span className="row-actions">
-                  <button type="button" className="link" onClick={() => onAccept(k)}>
-                    Accept…
-                  </button>
-                  {k.state === "waiting" && (
-                    <button
-                      type="button"
-                      className="link"
-                      disabled={refuse.isPending}
-                      onClick={() => refuse.mutate(k.fingerprint)}
-                    >
-                      Refuse
-                    </button>
-                  )}
-                </span>
-              ),
-            },
-          ]}
-        />
-      )}
-      {of.codes.length > 0 && (
-        <Table
-          label="Codes that were not used yet"
-          rows={of.codes}
-          id={(c) => c.id}
-          columns={[
-            { head: "Code for", cell: (c) => c.settings.id },
-            { head: "Made by", cell: (c) => c.created_by },
-            { head: "Works until", cell: (c) => stamp(c.expires_at) },
-            {
-              head: "Action",
-              cell: (c) => (
-                <button type="button" className="link" disabled={forget.isPending} onClick={() => forget.mutate(c.id)}>
-                  Delete code
-                </button>
-              ),
-            },
-          ]}
-        />
-      )}
-    </>
-  );
+function use(n: Neighbor) {
+  if (!n.enabled) return <Status tone="neutral">Off</Status>;
+  if (n.routers === 0) return <Status tone="neutral">Waiting</Status>;
+  if (n.dynamic) {
+    return (
+      <Status tone={n.routers_up === n.routers ? "good" : "warning"}>
+        {count(n.routers_up)} of {count(n.routers)} up
+      </Status>
+    );
+  }
+  return n.routers_up > 0 ? <Status tone="good">Up</Status> : <Status tone="critical">Down</Status>;
 }
 
-const does = (c: Collector) => {
-  if (!c.joined) return <span className="quiet">Set in its own file</span>;
-  const parts = [
-    ...(c.asn === undefined ? [] : [`BGP as AS${c.asn}`]),
-    ...(c.bmp_port === undefined ? [] : [`BMP on port ${c.bmp_port}`]),
-  ];
-  return parts.length === 0 ? <Status tone="warning">Nothing yet, edit it</Status> : parts.join(", ");
-};
+type Open<T> = { do: "edit"; of: T | undefined } | { do: "delete"; of: T };
 
-type Open =
-  { do: "add" | "rules" } | { do: "accept"; key: CollectorKey } | { do: "edit" | "revoke" | "remove"; of: Collector };
-
-export function Collectors() {
-  const admin = useCan("admin");
+function Peers({ locations, collectors }: { locations: Location[]; collectors: Collector[] }) {
+  const operator = useCan("operator");
   const queries = useQueryClient();
-  const collectors = useQuery(collectorsQuery);
-  const joining = useQuery({ ...joiningQuery, enabled: admin });
-  const [open, setOpen] = useState<Open>();
+  const [open, setOpen] = useState<Open<Neighbor>>();
+  const neighbors = useQuery(neighborsQuery);
   const close = () => setOpen(undefined);
-  const act = useMutation({
-    mutationFn: ({ id, what }: { id: string; what: "revoke" | "restore" | "remove" }) => {
-      const at = { params: { path: { id } } };
-      if (what === "remove") return call(client.DELETE("/api/v1/collectors/{id}", at));
-      return what === "revoke"
-        ? call(client.POST("/api/v1/collectors/{id}/revoke", at))
-        : call(client.POST("/api/v1/collectors/{id}/restore", at));
-    },
+  const remove = useMutation({
+    mutationFn: (id: number) => call(client.DELETE("/api/v1/neighbors/{id}", { params: { path: { id } } })),
     onSuccess: async () => {
       close();
       await queries.invalidateQueries();
     },
   });
-  const show = (o: Open) => {
-    act.reset();
-    setOpen(o);
-  };
-  const j = joining.data;
-  const taken = (collectors.data?.items ?? []).map((c) => c.id);
+  const flip = useMutation({
+    mutationFn: ({ id, protocol, ...n }: Neighbor) =>
+      call(
+        client.PUT("/api/v1/neighbors/{id}", {
+          params: { path: { id } },
+          body: {
+            protocol,
+            address: n.address,
+            name: n.name,
+            description: n.description,
+            location: n.location,
+            collectors: n.collectors,
+            addresses: n.addresses,
+            enabled: !n.enabled,
+            ...(protocol === "bgp" && {
+              asn: n.asn,
+              families: n.families,
+              local_asn: n.local_asn,
+              hold_time: n.hold_time,
+              ttl_security: n.ttl_security,
+              port: n.port,
+              connect: n.connect,
+              add_path: n.add_path,
+            }),
+          },
+        }),
+      ),
+    onSuccess: () => queries.invalidateQueries(),
+  });
   return (
     <section>
       <div className="head">
-        <h2>Collectors</h2>
-        <p>The machines that your routers connect to. They can stand anywhere, and call this server.</p>
-        {admin && j !== undefined && (
-          <>
-            <button type="button" onClick={() => show({ do: "rules" })}>
-              Who may ask
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={j.problem !== undefined}
-              onClick={() => show({ do: "add" })}
-            >
-              Add collector
-            </button>
-          </>
+        <h2>Peers</h2>
+        <p>One router, or a range that any router can connect from. The most specific entry applies.</p>
+        {operator && (
+          <button type="button" className="primary" onClick={() => setOpen({ do: "edit", of: undefined })}>
+            Add peer
+          </button>
         )}
       </div>
-      {admin && joining.error !== null && <Notice tone="critical">{errorText(joining.error)}</Notice>}
-      {j?.problem !== undefined && <Notice tone="warning">Collectors cannot be added here. {j.problem}</Notice>}
-      {j !== undefined && open?.do === "add" && <Add joining={j} taken={taken} onClose={close} />}
-      {j !== undefined && open?.do === "rules" && <Rules of={j} onClose={close} />}
-      {open?.do === "accept" && <Accept of={open.key} taken={taken} onClose={close} />}
-      {open?.do === "edit" && <Edit of={open.of} onClose={close} />}
-      {open?.do === "revoke" && (
+      {open?.do === "edit" && (
+        <NeighborForm of={open.of} locations={locations} collectors={collectors} onClose={close} />
+      )}
+      {open?.do === "delete" && (
         <Confirm
-          title={`Revoke the access of ${open.of.id}?`}
-          action="Revoke access"
-          busy={act.isPending}
-          error={act.error}
-          onConfirm={() => act.mutate({ id: open.of.id, what: "revoke" })}
+          title={`Delete ${open.of.name === "" ? open.of.address : open.of.name}?`}
+          action="Delete peer"
+          busy={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(open.of.id)}
           onClose={close}
         >
-          It is cut off at once, lets its routers go, and its routes are withdrawn here. History stays. You can let it
-          in again later.
+          {open.of.routers_up > 0
+            ? `${plural(open.of.routers_up, "router")} will disconnect. The history of their routes stays.`
+            : "No router is connected through it."}
         </Confirm>
       )}
-      {open?.do === "remove" && (
-        <Confirm
-          title={`Remove ${open.of.id}?`}
-          action="Remove collector"
-          busy={act.isPending}
-          error={act.error}
-          onConfirm={() => act.mutate({ id: open.of.id, what: "remove" })}
-          onClose={close}
-        >
-          {open.of.joined
-            ? "Its key is forgotten and its routes are withdrawn here. If it still runs, it has to ask again. History stays."
-            : "Its sessions leave this list. A collector that connects again comes back."}
-        </Confirm>
-      )}
-      {open === undefined && act.error !== null && <Notice tone="critical">{errorText(act.error)}</Notice>}
-      {j !== undefined && <Requests of={j} onAccept={(key) => show({ do: "accept", key })} />}
-      <Load of={collectors}>
+      {flip.error !== null && <Notice tone="critical">{errorText(flip.error)}</Notice>}
+      <Load of={neighbors}>
         {(l) =>
           l.items.length === 0 ? (
-            <Empty title="No collector yet">
-              <p>Add the first one. It can run on this machine or close to your routers.</p>
+            <Empty title="No peer is set up here">
+              <p>
+                Add one router, or a range for many. Collectors take changes over at once, without a restart. Peers in a
+                collector&apos;s own file keep working and are not listed.
+              </p>
             </Empty>
           ) : (
             <Table
-              label="Collectors"
+              label="Peers"
               rows={l.items}
-              id={(c) => c.id}
-              find={(c) => `${c.id} ${c.location} ${c.remote_address}`}
+              id={(n) => n.id}
+              find={(n) => `${n.address} ${n.name} ${n.location} ${n.description} ${n.collectors.join(" ")} AS${n.asn}`}
               columns={[
-                { head: "Name", sort: (c) => c.id, cell: (c) => <span title={c.fingerprint}>{c.id}</span> },
-                { head: "State", cell: (c) => <CollectorState of={c} /> },
-                { head: "Takes", cell: does },
-                { head: "Location", sort: (c) => c.location, cell: (c) => c.location },
-                { head: "Address", cell: (c) => <span className="addr">{c.remote_address}</span> },
-                ...(admin
+                {
+                  head: "Address",
+                  sort: (n) => n.address,
+                  cell: (n) => <Addr ip={n.address} />,
+                },
+                { head: "Name", sort: (n) => n.name, cell: (n) => <span title={n.description}>{n.name}</span> },
+                { head: "Kind", cell: (n) => `${n.protocol.toUpperCase()} ${n.dynamic ? "range" : "router"}` },
+                { head: "State", sort: (n) => n.routers_up, cell: use },
+                {
+                  head: "Location",
+                  sort: (n) => n.location,
+                  cell: (n) =>
+                    n.location === "" ? (
+                      <span className="quiet">By address</span>
+                    ) : (
+                      <Find q={term("location", n.location)}>{n.location}</Find>
+                    ),
+                },
+                { head: "AS", cell: (n) => (n.asn === 0 ? "Any" : n.asn) },
+                { head: "Collectors", cell: (n) => (n.collectors.length === 0 ? "All" : n.collectors.join(", ")) },
+                {
+                  head: "Families",
+                  cell: (n) => (n.families.length === 0 ? "All" : n.families.map(familyName).join(", ")),
+                },
+                ...(operator
                   ? [
                       {
                         head: "Actions",
-                        cell: (c: Collector) => (
+                        cell: (n: Neighbor) => (
                           <span className="row-actions">
-                            {c.joined && (
-                              <button type="button" className="link" onClick={() => show({ do: "edit", of: c })}>
-                                Edit
-                              </button>
-                            )}
-                            {c.revoked ? (
-                              <button
-                                type="button"
-                                className="link"
-                                disabled={act.isPending}
-                                onClick={() => act.mutate({ id: c.id, what: "restore" })}
-                              >
-                                Let in again
-                              </button>
-                            ) : (
-                              <button type="button" className="link" onClick={() => show({ do: "revoke", of: c })}>
-                                Revoke
-                              </button>
-                            )}
-                            {(c.joined || (!c.connected && !c.revoked)) && (
-                              <button type="button" className="link" onClick={() => show({ do: "remove", of: c })}>
-                                Remove
-                              </button>
-                            )}
+                            <button type="button" className="link" onClick={() => setOpen({ do: "edit", of: n })}>
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="link"
+                              disabled={flip.isPending}
+                              onClick={() => flip.mutate(n)}
+                            >
+                              {n.enabled ? "Turn off" : "Turn on"}
+                            </button>
+                            <button type="button" className="link" onClick={() => setOpen({ do: "delete", of: n })}>
+                              Delete
+                            </button>
                           </span>
                         ),
                       },
@@ -628,15 +430,140 @@ export function Collectors() {
   );
 }
 
-/** Tells administrators on the start page that somebody waits for them. */
-export function WaitingCollectors() {
-  const admin = useCan("admin");
-  const joining = useQuery({ ...joiningQuery, enabled: admin });
-  const n = joining.data?.requests.filter((k) => k.state === "waiting").length ?? 0;
-  if (n === 0) return null;
+function Locations({ of }: { of: Location[] }) {
+  const operator = useCan("operator");
+  const queries = useQueryClient();
+  const [open, setOpen] = useState<Open<Location>>();
+  const close = () => setOpen(undefined);
+  const remove = useMutation({
+    mutationFn: (id: number) => call(client.DELETE("/api/v1/locations/{id}", { params: { path: { id } } })),
+    onSuccess: async () => {
+      close();
+      await queries.invalidateQueries();
+    },
+  });
   return (
-    <Notice tone="warning">
-      {n === 1 ? "A collector waits" : `${n} collectors wait`} for approval. <Link to="/peering">Look at it</Link>
-    </Notice>
+    <section>
+      <div className="head">
+        <h2>Locations</h2>
+        <p>Routers that connect from a location&apos;s ranges belong to it.</p>
+        {operator && (
+          <button type="button" onClick={() => setOpen({ do: "edit", of: undefined })}>
+            Add location
+          </button>
+        )}
+      </div>
+      {open?.do === "edit" && <LocationForm of={open.of} onClose={close} />}
+      {open?.do === "delete" && (
+        <Confirm
+          title={`Delete ${open.of.name}?`}
+          action="Delete location"
+          busy={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(open.of.id)}
+          onClose={close}
+        >
+          Its ranges no longer place routers. Sessions stay up.
+        </Confirm>
+      )}
+      {of.length === 0 ? (
+        <Empty title="No location yet">
+          <p>Name a place and the address ranges its routers connect from. You can then search by location.</p>
+        </Empty>
+      ) : (
+        <Table
+          label="Locations"
+          rows={of}
+          id={(l) => l.id}
+          find={(l) => `${l.name} ${l.ranges.join(" ")}`}
+          columns={[
+            {
+              head: "Name",
+              sort: (l) => l.name,
+              cell: (l) => <Find q={term("location", l.name)}>{l.name}</Find>,
+            },
+            { head: "Address ranges", wide: true, cell: (l) => <span className="addr">{l.ranges.join(" ")}</span> },
+            ...(operator
+              ? [
+                  {
+                    head: "Actions",
+                    cell: (l: Location) => (
+                      <span className="row-actions">
+                        <button type="button" className="link" onClick={() => setOpen({ do: "edit", of: l })}>
+                          Edit
+                        </button>
+                        <button type="button" className="link" onClick={() => setOpen({ do: "delete", of: l })}>
+                          Delete
+                        </button>
+                      </span>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Says whether the collectors work with what this page shows. */
+function Rollout({ of: all }: { of: Collector[] }) {
+  const of = all.filter((c) => !c.revoked);
+  const failed = of.filter((c) => c.config_state === "failed");
+  const troubled = of.filter((c) => c.config_state === "problem");
+  const waiting = of.filter((c) => c.config_state === "pending");
+  if (of.length === 0) return null;
+  return (
+    <div className="rollout">
+      {of
+        .filter((c) => c.refused !== undefined && !c.revoked)
+        .map((c) => (
+          <Notice key={c.id} tone="critical">
+            The server refuses {c.id}. {c.refused}
+          </Notice>
+        ))}
+      {failed.map((c) => (
+        <Notice key={c.id} tone="critical">
+          {c.id} could not apply the changes: {c.config_problem}
+        </Notice>
+      ))}
+      {troubled.map((c) => (
+        <Notice key={c.id} tone="warning">
+          {c.id} has the settings, but something does not work: {c.config_problem}
+        </Notice>
+      ))}
+      {waiting.length > 0 && (
+        <Notice tone="info">
+          {waiting.map((c) => c.id).join(", ")} {waiting.length === 1 ? "has" : "have"} yet to take over the latest
+          changes. A collector that is offline does so when it returns.
+        </Notice>
+      )}
+      {failed.length + troubled.length + waiting.length === 0 && (
+        <Status tone="good">
+          {of.length === 1
+            ? "The collector uses"
+            : of.length === 2
+              ? "Both collectors use"
+              : `All ${of.length} collectors use`}{" "}
+          these settings
+        </Status>
+      )}
+    </div>
+  );
+}
+
+export function Collectors() {
+  const collectors = useQuery(collectorsQuery);
+  const locations = useQuery(locationsQuery);
+  const list = collectors.data?.items ?? [];
+  return (
+    <>
+      <CollectorList>
+        <Rollout of={list} />
+      </CollectorList>
+      <Peers locations={locations.data?.items ?? []} collectors={list} />
+      <Load of={locations}>{(l) => <Locations of={l.items} />}</Load>
+    </>
   );
 }

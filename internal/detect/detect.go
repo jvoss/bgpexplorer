@@ -417,10 +417,11 @@ func (d *Detector) flapping(ctx context.Context, p *pass) error {
 }
 
 // settling reports a peer whose session is down or new, when its table is
-// expected to change. The session has its own anomaly.
+// expected to change. The session has its own anomaly, unless its collector was
+// revoked or removed on purpose.
 func (p *pass) settling(collector, id string) bool {
 	x, ok := p.peers[collector+"/"+id]
-	return ok && (!x.Up || p.to.Sub(x.Since) < 15*time.Minute)
+	return !ok || (!x.Up || p.to.Sub(x.Since) < 15*time.Minute)
 }
 
 func (d *Detector) storms(ctx context.Context, p *pass) error {

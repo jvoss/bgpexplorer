@@ -23,10 +23,12 @@ const (
 	KeyPurpose = "server key for collectors"
 
 	joinTimeout  = 5 * time.Second
-	maxJoining   = 64 // At the same time.
-	joinRate     = 5  // Each second, from one network. Many collectors may share an address.
+	maxLookups   = 4 // At the same time, for keys that may be of strangers. More wait.
+	maxAsking    = 1 // The same for requests, which wait for each other anyway.
+	joinRate     = 5 // Each second, from one network. Many collectors may share an address.
 	joinBurst    = 100
 	identifyWait = 5 * time.Second
+	identifyEach = 10 * time.Second // An administrator may have made a new one.
 )
 
 // ServerIdentity returns the key that all servers of this installation prove
@@ -56,29 +58,46 @@ func ServerIdentity(ctx context.Context, meta *metastore.Store, box *alert.Box) 
 	return pki.ParseIdentity([]byte(text))
 }
 
+// NewServerIdentity replaces that key, because somebody else may know it or
+// because it cannot be read any more. Collectors that joined have to be told the
+// new fingerprint, but keep their own keys.
+func NewServerIdentity(ctx context.Context, meta *metastore.Store, box *alert.Box) (string, error) {
+	id, err := pki.NewIdentity()
+	if err != nil {
+		return "", err
+	}
+	sealed, err := box.SealText(KeyPurpose, string(id.PEM()))
+	if err != nil {
+		return "", err
+	}
+	return id.Fingerprint, meta.ReplaceServerKey(ctx, sealed, id.Fingerprint)
+}
+
 // Identify gets the server's key, however long the database takes. Until then,
 // and without a secret key, only collectors with certificates can connect.
 func (s *Server) Identify(ctx context.Context) {
 	for {
+		wait := identifyWait
 		id, err := ServerIdentity(ctx, s.meta, s.box)
 		switch {
 		case err == nil:
-			s.identity.Store(id)
-			s.log.Info("collectors can join", "server_key", id.Fingerprint)
-			<-ctx.Done()
-			return
+			wait = identifyEach
+			if old := s.identity.Swap(id); old == nil || old.Fingerprint != id.Fingerprint {
+				s.log.Info("collectors can join", "server_key", id.Fingerprint)
+			}
 		case errors.Is(err, alert.ErrNoKey):
 			s.log.Info("collectors cannot join with a key of their own, because BGPX_SECRET_KEY is not set")
 			<-ctx.Done()
 			return
 		case ctx.Err() != nil:
 			return
+		default:
+			s.log.Error("could not get the server's key for collectors", "error", err)
 		}
-		s.log.Error("could not get the server's key for collectors", "error", err)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(identifyWait):
+		case <-time.After(wait):
 		}
 	}
 }
@@ -132,7 +151,7 @@ func (d *door) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 		_ = conn.Close()
 		return nil, nil, errors.New("too many connections")
 	}
-	id, err := d.s.meta.CollectorOf(ctx, fp)
+	id, err := d.s.collectorOf(ctx, fp)
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, err
@@ -156,22 +175,40 @@ func (s *Server) answer(ctx context.Context, conn net.Conn, fp, remote string) {
 		_ = join.Write(conn, busy)
 		return
 	}
-	// Strangers share a few places, so that they cannot keep out a collector that
-	// was accepted.
-	if _, err := s.meta.CollectorOf(ctx, fp); errors.Is(err, metastore.ErrNotFound) {
-		select {
-		case s.joining <- struct{}{}:
-			defer func() { <-s.joining }()
-		default:
-			_ = join.Write(conn, busy)
-			return
-		}
-	}
+	// Whoever connects and says nothing uses up nothing that others need.
 	r, err := join.Read(conn)
 	if err != nil {
 		return
 	}
 	_ = join.Write(conn, s.consider(ctx, r, fp, remote))
+}
+
+// collectorOf looks for the owner of a key. Strangers can cause this, so only a
+// few run at once, and the database stays free for the rest of the server.
+func (s *Server) collectorOf(ctx context.Context, fp string) (string, error) {
+	if !enter(ctx, s.lookups) {
+		return "", metastore.ErrUnavailable
+	}
+	defer func() { <-s.lookups }()
+	return s.meta.CollectorOf(ctx, fp)
+}
+
+func (s *Server) askToJoin(ctx context.Context, k *metastore.CollectorKey, hash []byte) (string, bool, error) {
+	if !enter(ctx, s.requests) {
+		return "", false, metastore.ErrUnavailable
+	}
+	defer func() { <-s.requests }()
+	return s.meta.AskToJoin(ctx, k, hash)
+}
+
+// enter waits for a free place.
+func enter(ctx context.Context, places chan struct{}) bool {
+	select {
+	case places <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // consider decides about a collector that asks to join.
@@ -181,7 +218,7 @@ func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote strin
 		log.Error("could not answer a collector", "error", err)
 		return &join.Answer{State: join.Busy, Message: "The server cannot answer right now."}
 	}
-	id, err := s.meta.CollectorOf(ctx, fp)
+	id, err := s.collectorOf(ctx, fp)
 	switch {
 	case err == nil:
 		return &join.Answer{State: join.Accepted, ID: id}
@@ -197,10 +234,10 @@ func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote strin
 		hash = HashCode(r.Code)
 		note = " The code was not accepted: it is wrong, was used, or is too old."
 	}
-	id, refused, err := s.meta.AskToJoin(ctx, k, hash)
+	id, refused, err := s.askToJoin(ctx, k, hash)
 	if errors.Is(err, metastore.ErrConflict) {
 		note = " The code was not accepted: another collector has that name."
-		id, refused, err = s.meta.AskToJoin(ctx, k, nil)
+		id, refused, err = s.askToJoin(ctx, k, nil)
 	}
 	switch {
 	case errors.Is(err, metastore.ErrClosed):

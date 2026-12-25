@@ -24,7 +24,7 @@ These Secrets must hold ca.crt, tls.crt and tls.key from "bgpx-server pki":
 {{- end }}
 {{- if not .Values.collectors }}
 
-Then add collectors in the web interface, under Peering.
+Then add collectors in the web interface, under Collectors.
 {{- end }}
 {{- if and (ne .Values.ingest.service.type "ClusterIP") .Values.networkPolicy.enabled (not .Values.networkPolicy.collectorCIDRs) }}
 

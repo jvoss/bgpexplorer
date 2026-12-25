@@ -458,7 +458,7 @@ func TestVRFs(t *testing.T) {
 
 func nil2() []string { return []string{} }
 
-func TestPeering(t *testing.T) {
+func TestNeighbors(t *testing.T) {
 	e := setup(t)
 	op := func(method, path string, body any) (int, string) {
 		w := e.as(auth.Operator, method, path, body)

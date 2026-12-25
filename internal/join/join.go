@@ -63,8 +63,8 @@ type Answer struct {
 	Message string `json:"message,omitempty"`
 }
 
-// clean removes what does not belong in a line of text.
-func clean(s string, limit int) string {
+// Clean removes what does not belong in a line of text.
+func Clean(s string, limit int) string {
 	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return -1
@@ -86,7 +86,7 @@ func Read(c io.Reader) (*Request, error) {
 	if !IDPattern.MatchString(r.Name) {
 		r.Name = ""
 	}
-	r.Location, r.Version, r.Code = clean(r.Location, 100), clean(r.Version, 50), clean(r.Code, 100)
+	r.Location, r.Version, r.Code = Clean(r.Location, 100), Clean(r.Version, 50), Clean(r.Code, 100)
 	return r, nil
 }
 
@@ -121,6 +121,6 @@ func Ask(ctx context.Context, address string, id *pki.Identity, server string, r
 	if a.State == Accepted && !IDPattern.MatchString(a.ID) {
 		return nil, errors.New("the server's answer has no name")
 	}
-	a.Message = clean(a.Message, 500)
+	a.Message = Clean(a.Message, 500)
 	return a, nil
 }

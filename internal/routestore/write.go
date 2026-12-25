@@ -170,6 +170,34 @@ func (s *Store) Sweep(ctx context.Context, ws []Sweep, covered bool) error {
 	return nil
 }
 
+// Purge withdraws every route of a collector. Those of covered peers, which
+// another collector sees as well, go from the live table only. The withdrawal
+// beats whatever the collector sent, also with a time that is ahead.
+func (s *Store) Purge(ctx context.Context, collector string, covered []string, asked time.Time) error {
+	ids := make([]string, len(covered))
+	for i, c := range covered {
+		ids[i] = literal(c)
+	}
+	for _, x := range []struct{ table, extra, when, which string }{
+		{"route_events", "inserted_at, ", "toDateTime64(nowInBlock('UTC') + 1, 6, 'UTC'), ", "NOT IN"},
+		{"rib", "", "", "IN"},
+	} {
+		if x.table == "rib" && len(covered) == 0 {
+			continue
+		}
+		q := newQuery()
+		sql := fmt.Sprintf("INSERT INTO %s (%s%s) SELECT %s* REPLACE (greatest(seq + 1, %s) AS seq, 1 AS withdrawn) FROM (SELECT %s FROM rib FINAL WHERE collector = %s AND peer_id %s (%s))",
+			x.table, x.extra, storedColumns, x.when, q.arg("UInt64", uint64(asked.UnixNano())), storedColumns, q.arg("String", collector), x.which,
+			"SELECT arrayJoin("+q.arg("Array(String)", raw("["+strings.Join(ids, ",")+"]"))+")")
+		if err := s.conn.Exec(clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(clickhouse.Settings{
+			"max_execution_time": 600, "insert_deduplicate": 0,
+		})), sql); err != nil {
+			return fmt.Errorf("withdraw all routes of a collector: %w", err)
+		}
+	}
+	return nil
+}
+
 // raw is the value of an array parameter, which the server does not unescape as
 // a whole.
 type raw string

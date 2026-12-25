@@ -18,8 +18,8 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 )
 
-func (s *Server) registerPeering(api huma.API) {
-	const tag = "Peering"
+func (s *Server) registerNeighbors(api huma.API) {
+	const tag = "Collectors"
 	add(api, auth.Viewer, http.MethodGet, "/neighbors", "neighbors", "List the routers and ranges that collectors accept", tag, s.neighbors)
 	add(api, auth.Operator, http.MethodPost, "/neighbors", "create-neighbor", "Accept a router, or any router in a range", tag, func(ctx context.Context, in *neighborBody) (*out[metastore.Neighbor], error) {
 		return s.saveNeighbor(ctx, 0, &in.Body)

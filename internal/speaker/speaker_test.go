@@ -142,13 +142,12 @@ func TestReloadAndShutdown(t *testing.T) {
 		Collector: s.Addrs()[0], Families: []bgp.Family{bgp.RF_IPv4_UC}})
 	testbgp.Eventually(t, "session", func() bool { return len(rec.Ups()) == 1 })
 
-	ctx := t.Context()
-	require.NoError(t, s.Reload(ctx, []speaker.Neighbor{n, neighbor(t, "127.0.0.15/32")}))
+	require.NoError(t, s.Reload([]speaker.Neighbor{n, neighbor(t, "127.0.0.15/32")}))
 	time.Sleep(300 * time.Millisecond)
 	assert.Empty(t, rec.Reasons(), "an unchanged neighbor keeps its session")
 
-	require.Error(t, s.Reload(ctx, []speaker.Neighbor{n, n}), "an invalid reload is refused")
-	require.NoError(t, s.Reload(ctx, []speaker.Neighbor{neighbor(t, "127.0.0.15/32")}))
+	require.Error(t, s.Reload([]speaker.Neighbor{n, n}), "an invalid reload is refused")
+	require.NoError(t, s.Reload([]speaker.Neighbor{neighbor(t, "127.0.0.15/32")}))
 	testbgp.Eventually(t, "session closed", func() bool { return len(rec.Reasons()) == 1 })
 	assert.Equal(t, "neighbor configuration changed", rec.Reasons()[0])
 }
@@ -439,7 +438,7 @@ func TestRouterThatKeepsResetting(t *testing.T) {
 		return ok && n.ErrorSubcode == bgp.BGP_ERROR_SUB_CONNECTION_REJECTED
 	})
 	n := neighbor(t, "127.0.0.40/32")
-	require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n}))
+	require.NoError(t, s.Reload([]speaker.Neighbor{n}))
 	_, ok := dial(t, s, "127.0.0.40").read().Body.(*bgp.BGPOpen)
 	assert.True(t, ok, "an operator's change gives it another chance")
 }
@@ -497,14 +496,35 @@ func TestNoCallsWhileConnected(t *testing.T) {
 		Collector: s.Addrs()[0], Families: []bgp.Family{bgp.RF_IPv4_UC}})
 	testbgp.Eventually(t, "session", func() bool { return len(rec.Ups()) == 1 })
 	n.Connect, n.Port = true, uint16(l.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n})) // Changed, so that session ends.
+	require.NoError(t, s.Reload([]speaker.Neighbor{n})) // Changed, so that session ends.
 	testbgp.Eventually(t, "session again", func() bool { return len(rec.Ups()) == 2 })
 	before := calls.Load()
 	for range 5 {
 		n.Location += "x"
-		require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n}))
+		require.NoError(t, s.Reload([]speaker.Neighbor{n}))
 		time.Sleep(time.Second)
 	}
 	assert.LessOrEqual(t, calls.Load()-before, int32(1), "one may have been under way")
 	assert.Len(t, rec.Reasons(), 1)
+}
+
+// TestSecondAddressTaken fails halfway, with a password that the first socket
+// had already got, and tries again.
+func TestSecondAddressTaken(t *testing.T) {
+	lc := net.ListenConfig{}
+	taken, err := lc.Listen(t.Context(), "tcp4", "127.0.0.2:0")
+	require.NoError(t, err)
+	n := neighbor(t, "127.0.0.43/32")
+	n.Password = "secret"
+	port := taken.Addr().(*net.TCPAddr).AddrPort().Port()
+	s := speaker.New(speaker.Config{ASN: asn, RouterID: netip.MustParseAddr("10.0.0.254"), Neighbors: []speaker.Neighbor{n},
+		Listen: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0"), netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), port)}}, &testbgp.Recorder{}, quiet)
+	require.Error(t, s.Listen(t.Context()))
+	require.NoError(t, s.Reload([]speaker.Neighbor{n, neighbor(t, "127.0.0.44/32")}), "neighbors can change meanwhile")
+	require.NoError(t, taken.Close())
+	require.NoError(t, s.Listen(t.Context()))
+	assert.Len(t, s.Addrs(), 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.NoError(t, s.Serve(ctx))
 }

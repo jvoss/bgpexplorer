@@ -159,7 +159,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerRoutes(api)
 	s.registerStream(api)
 	s.registerVRFs(api)
-	s.registerPeering(api)
+	s.registerNeighbors(api)
 	s.registerASNames(api)
 	s.registerInsights(api)
 	s.registerCommunities(api)

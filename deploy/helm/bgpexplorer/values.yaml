@@ -75,7 +75,7 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
 
 # Collectors in this cluster, with certificates. Add those elsewhere in the web
-# interface, under Peering.
+# interface, under Collectors.
 collectors: []
   # - id: fra-1               # The name in its certificate.
   #   location: Frankfurt

@@ -798,6 +798,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collector-joining/server-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give the server a new key. Every collector that joined has to be told its fingerprint, and keeps its own key
+         * @description Requires the admin role.
+         */
+        post: operations["replace-server-key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collectors": {
         parameters: {
             query?: never;
@@ -872,7 +892,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cut a collector off at once and withdraw its routes
+         * Cut a collector off at once and withdraw its routes. It can be repeated
          * @description Requires the admin role.
          */
         post: operations["revoke-collector"];
@@ -2455,10 +2475,10 @@ export interface components {
             bmp_port?: number;
             config_problem?: string;
             /**
-             * @description Whether the collector uses the neighbors and locations set here
+             * @description Whether the collector uses what is set here. problem: it does, but something does not work
              * @enum {string}
              */
-            config_state: "applied" | "pending" | "failed";
+            config_state: "applied" | "problem" | "pending" | "failed";
             connected: boolean;
             /** Format: date-time */
             connected_at: string;
@@ -2901,6 +2921,8 @@ export interface components {
             ranges: string[];
             /** @description Who asks, or was refused */
             requests: components["schemas"]["CollectorKey"][];
+            /** @description A new server key would help */
+            unreadable?: boolean;
         };
         KeyList: {
             items: components["schemas"]["APIKey"][];
@@ -3814,7 +3836,7 @@ export interface components {
             live_copies: number;
             /** Format: int64 */
             local_asn: number;
-            /** @description Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox */
+            /** @description Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox */
             location?: string;
             rib: string;
             router: string;
@@ -4240,7 +4262,7 @@ export interface components {
              * @description Route changes since the last message
              */
             routes: number;
-            /** @description What changed: routes, network, anomalies, vrfs, alerts, peering, health, or resync when changes may have been missed */
+            /** @description What changed: routes, network, anomalies, vrfs, alerts, collectors, health, or resync when changes may have been missed */
             topics: string[];
             /** @description Whether the watched destination may be among them */
             watched: boolean;
@@ -7502,6 +7524,60 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "replace-server-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

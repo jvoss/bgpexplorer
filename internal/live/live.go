@@ -19,8 +19,8 @@ const (
 	// Resync means that notifications may have been lost.
 	Resync = "resync"
 	Health = "health"
-	// Peering is what collectors are told to accept.
-	Peering = "peering"
+	// Collectors is what collectors are told to accept.
+	Collectors = "collectors"
 )
 
 type message struct {
@@ -125,7 +125,7 @@ func (p *Publisher) take() []message {
 
 // Update is what a page learns.
 type Update struct {
-	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, peering, health, or resync when changes may have been missed"`
+	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, health, or resync when changes may have been missed"`
 	Routes  int      `json:"routes" doc:"Route changes since the last message"`
 	Watched bool     `json:"watched" doc:"Whether the watched destination may be among them"`
 }

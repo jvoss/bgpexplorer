@@ -140,7 +140,7 @@ func TestFRR(t *testing.T) {
 	go func() { defer close(stationDone); _ = station.Serve(ctx) }()
 
 	dir := t.TempDir()
-	conf := strings.NewReplacer("GATEWAY", gw, "BMPPORT", station.Addr().String()[strings.LastIndex(station.Addr().String(), ":")+1:]).Replace(config)
+	conf := strings.NewReplacer("GATEWAY", gw, "BMPPORT", station.Addrs()[0].String()[strings.LastIndex(station.Addrs()[0].String(), ":")+1:]).Replace(config)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "frr.conf"), []byte(conf), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "links.sh"), []byte(links), 0o644))
 	docker(t, "cp", dir+"/.", id+":/tmp/")

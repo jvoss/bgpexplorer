@@ -263,6 +263,22 @@ func TestVolumeAndSessions(t *testing.T) {
 	assert.Len(t, got[detect.KindCollectorDown], 1)
 }
 
+// TestRevokedOnPurpose raises nothing about what an administrator did.
+func TestRevokedOnPurpose(t *testing.T) {
+	l := newLab(t)
+	l.cfg.MinRoutes, l.cfg.StormPerMinute, l.cfg.CollectorGrace = 2, 1000, 0
+	now := time.Now()
+	for i := range 5 {
+		l.Announce(now.Add(-9*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1), testdb.Path("3356 5", 3356, 5))
+	}
+	l.Announce(now.Add(-9*time.Minute), v4, "", "0.0.0.0/0", testdb.Path("3356 5", 3356, 5))
+	require.NoError(t, l.Store.SampleCounts(t.Context(), now.Add(-8*time.Minute), nil))
+	require.NoError(t, l.meta.RevokeCollector(t.Context(), "col-1"))
+	require.NoError(t, l.Store.Purge(t.Context(), "col-1", nil, now.Add(-time.Minute)))
+	require.NoError(t, l.Store.SampleCounts(t.Context(), now.Add(-30*time.Second), nil))
+	assert.Empty(t, l.run())
+}
+
 // router announces n prefixes with a next hop, as a router of its own.
 func (l *lab) router(name string, i int, location, hop string, n int, up bool) {
 	l.t.Helper()

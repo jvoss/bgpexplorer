@@ -23,12 +23,13 @@ type Collector struct {
 	ConnectedAt time.Time `db:"connected_at" json:"connected_at"`
 	LastSeen    time.Time `db:"last_seen" json:"last_seen"`
 	Connected   bool      `db:"connected" json:"connected"`
-	ConfigState string    `db:"config_state" json:"config_state" enum:"applied,pending,failed" doc:"Whether the collector uses the neighbors and locations set here"`
+	ConfigState string    `db:"config_state" json:"config_state" enum:"applied,problem,pending,failed" doc:"Whether the collector uses what is set here. problem: it does, but something does not work"`
 	Problem     string    `db:"config_problem" json:"config_problem,omitempty"`
 	Refused     string    `db:"refused" json:"refused,omitempty" doc:"Why the server refuses the collector"`
 	Stream      string    `db:"-" json:"-"`
 	Joined      bool      `db:"joined" json:"joined" doc:"It has a key of its own, and its settings come from here"`
 	Fingerprint string    `db:"fingerprint" json:"fingerprint,omitempty" doc:"Of its key"`
+	Certified   bool      `db:"certified" json:"-"` // One with a certificate had this name at some time.
 	Revoked     bool      `db:"revoked" json:"revoked" doc:"Its access was withdrawn"`
 	ASN         int64     `db:"asn" json:"asn,omitempty"`
 	RouterID    string    `db:"router_id" json:"router_id,omitempty"`
@@ -43,35 +44,55 @@ type Collector struct {
 func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
 		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem, refused,
-		joined, revoked_at IS NOT NULL AS revoked, asn, router_id, listen, bgp_port, bmp_port, max_prefixes,
+		joined, certified, revoked_at IS NOT NULL AS revoked, asn, router_id, listen, bgp_port, bmp_port, max_prefixes,
 		coalesce((SELECT fingerprint FROM collector_keys k WHERE k.collector = c.id), '') AS fingerprint,
-		CASE WHEN config_sent = config_applied THEN 'applied' WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors c ORDER BY id`)
+		CASE WHEN config_sent = config_applied THEN CASE WHEN config_problem = '' THEN 'applied' ELSE 'problem' END WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors c ORDER BY id`)
 }
 
-// CollectorOnline registers a stream. A collector that joined has to be known:
-// it may have been removed a moment ago.
+// CollectorOnline registers a stream. Whether the collector may have one is
+// decided here once more, because it may have been revoked a moment ago.
 func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
-	if c.Joined {
-		return s.exec(ctx, `UPDATE collectors SET version = $2, remote_addr = $3, boot_id = greatest(boot_id, $4), connected_at = now(), last_seen = now(),
-			connected = true, stream = $5, refused = '' WHERE id = $1 AND joined AND revoked_at IS NULL`, c.ID, c.Version, c.RemoteAddr, c.BootID, c.Stream)
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id, stream) VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (id) DO UPDATE SET location = excluded.location, version = excluded.version, remote_addr = excluded.remote_addr,
-		  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true,
-		  stream = excluded.stream, refused = ''`,
-		c.ID, c.Location, c.Version, c.RemoteAddr, c.BootID, c.Stream)
-	return wrap("register collector", err)
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var revoked, joined bool
+		err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL, joined FROM collectors WHERE id = $1 FOR UPDATE", c.ID).Scan(&revoked, &joined)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) && c.Joined:
+			return ErrNotFound
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return wrap("find collector", err)
+		case revoked || (joined && !c.Joined):
+			return ErrRevoked
+		}
+		if err := admit(ctx, tx, c.ID, c.BootID); err != nil {
+			return err
+		}
+		if c.Joined {
+			_, err = tx.Exec(ctx, `UPDATE collectors SET version = $2, remote_addr = $3, boot_id = greatest(boot_id, $4), connected_at = now(), last_seen = now(),
+				connected = true, stream = $5, refused = '' WHERE id = $1`, c.ID, c.Version, c.RemoteAddr, c.BootID, c.Stream)
+			return wrap("register collector", err)
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id, stream, certified) VALUES ($1, $2, $3, $4, $5, $6, true)
+			ON CONFLICT (id) DO UPDATE SET location = excluded.location, version = excluded.version, remote_addr = excluded.remote_addr,
+			  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true,
+			  stream = excluded.stream, refused = '', certified = true`,
+			c.ID, c.Location, c.Version, c.RemoteAddr, c.BootID, c.Stream)
+		return wrap("register collector", err)
+	})
 }
 
 // CollectorSeen refreshes a collector's heartbeat. It returns ErrNotFound for a
 // stream that a newer one has replaced.
 func (s *Store) CollectorSeen(ctx context.Context, id, stream string) error {
-	return s.exec(ctx, "UPDATE collectors SET last_seen = now(), connected = true WHERE id = $1 AND stream = $2", id, stream)
+	return s.exec(ctx, "UPDATE collectors SET last_seen = now(), connected = true WHERE id = $1 AND stream = $2 AND revoked_at IS NULL", id, stream)
 }
 
 // CollectorOffline records the end of a stream. It returns ErrNotFound for one
 // that a newer one has replaced.
 func (s *Store) CollectorOffline(ctx context.Context, id, stream string) error {
+	// What it sent may be withdrawn from now on.
+	if _, err := s.pool.Exec(ctx, "UPDATE collector_purges SET stream = '' WHERE collector = $1 AND stream = $2", id, stream); err != nil {
+		return wrap("record end of stream", err)
+	}
 	return s.exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1 AND stream = $2", id, stream)
 }
 
@@ -94,15 +115,6 @@ func Unstorable(err error) bool {
 	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "54"))
 }
 
-// DeleteCollector forgets a retired collector, its key, its peers and their
-// routes.
-func (s *Store) DeleteCollector(ctx context.Context, id string) error {
-	if err := s.Disown(ctx, id, "the collector was removed"); err != nil {
-		return err
-	}
-	return s.exec(ctx, "DELETE FROM collectors WHERE id = $1", id)
-}
-
 // Peer is one monitored RIB.
 type Peer struct {
 	Collector  string    `db:"collector" json:"collector"`
@@ -118,7 +130,7 @@ type Peer struct {
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
-	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox"`
+	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`
@@ -172,14 +184,18 @@ type Copy struct {
 }
 
 // Standbys lists the copies that repeat what another collector records, now or
-// at a past time.
+// at a past time. Those of collectors that were removed since still have rows in
+// history.
 func (s *Store) Standbys(ctx context.Context, at time.Time) ([]Copy, error) {
 	if at.IsZero() {
 		return collect[Copy](ctx, s, "SELECT collector, id FROM peer_views WHERE speaker != collector ORDER BY collector, id")
 	}
 	return collect[Copy](ctx, s, `SELECT p.collector, p.id FROM peers p JOIN LATERAL (
 		SELECT collector FROM speakers s WHERE s.view = p.view AND s.since <= $1 ORDER BY since DESC LIMIT 1) s ON s.collector != p.collector
-		ORDER BY p.collector, p.id`, at)
+		UNION SELECT s.collector, s.peer_id FROM speakers s JOIN LATERAL (
+		SELECT collector FROM speakers x WHERE x.view = s.view AND x.since <= $1 ORDER BY since DESC LIMIT 1) x ON x.collector != s.collector
+		WHERE s.since <= $1 AND NOT EXISTS (SELECT 1 FROM peers p WHERE p.collector = s.collector AND p.id = s.peer_id)
+		ORDER BY 1, 2`, at)
 }
 
 // StandbyPeers returns the IDs of one collector's peers that are on standby.
@@ -253,9 +269,10 @@ func (p *Peer) view() string {
 
 const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
-// Peers lists every known peer.
+// Peers lists every known peer, but not those of collectors whose access was
+// withdrawn: that they are down is no news about the network.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
-	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views ORDER BY collector, router_name, address, vrf_rd, rib")
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE NOT (SELECT revoked_at IS NOT NULL FROM collectors c WHERE c.id = collector) ORDER BY collector, router_name, address, vrf_rd, rib")
 }
 
 // PeersAt lists the peers there were at a time, with the state they had. Of

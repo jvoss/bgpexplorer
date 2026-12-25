@@ -97,6 +97,19 @@ func TestCollectorsJoin(t *testing.T) {
 	admin(404, "PUT", "/collectors/old-1", m{})
 	admin(204, "POST", "/collectors/old-1/revoke", nil)
 	assert.Contains(t, admin(409, "DELETE", "/collectors/old-1", nil), "certificate")
+	admin(204, "POST", "/collectors/old-1/revoke", nil)
+
+	// Nor may its name be forgotten after a key has taken its place.
+	ask("SHA256:three")
+	admin(204, "POST", "/collector-joining/requests/SHA256:three/accept", m{"id": "old-1", "replace": true})
+	assert.Contains(t, admin(409, "DELETE", "/collectors/old-1", nil), "Revoke")
+	admin(204, "POST", "/collectors/old-1/revoke", nil)
+	assert.Contains(t, admin(409, "DELETE", "/collectors/old-1", nil), "Leave it here")
+
+	before := state().Fingerprint
+	assert.Equal(t, 403, e.as(auth.Operator, "POST", "/collector-joining/server-key", nil).Code)
+	admin(204, "POST", "/collector-joining/server-key", nil)
+	assert.NotEqual(t, before, state().Fingerprint)
 
 	var code struct {
 		Code string `json:"code"`
@@ -104,6 +117,7 @@ func TestCollectorsJoin(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(admin(200, "POST", "/collector-joining/codes", m{"id": "sin-1", "hours": 2})), &code))
 	assert.Len(t, code.Code, 26)
 	admin(409, "POST", "/collector-joining/codes", m{"id": "old-1"})
+	admin(422, "POST", "/collector-joining/codes", m{"id": "sin-2", "hours": 169})
 	admin(422, "POST", "/collector-joining/codes", m{"id": "ok", "asn": 1})
 	raw := admin(200, "GET", "/collector-joining", nil)
 	assert.NotContains(t, raw, code.Code, "shown once")
@@ -121,4 +135,7 @@ func TestJoiningWithoutSecretKey(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 	assert.Contains(t, w.Body.String(), "BGPX_SECRET_KEY")
 	assert.NotContains(t, w.Body.String(), "sealed with", "the key itself stays inside")
+	assert.Contains(t, w.Body.String(), `"unreadable":true`)
+	require.Equal(t, 204, e.as(auth.Admin, "POST", "/collector-joining/server-key", nil).Code)
+	assert.NotContains(t, e.as(auth.Admin, "GET", "/collector-joining", nil).Body.String(), "problem")
 }

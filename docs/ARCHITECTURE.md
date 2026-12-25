@@ -65,6 +65,11 @@ server is refused, and its clock never goes back.
 **Lost sessions** withdraw their routes through a queue (`sweeps`). A job takes
 many at once, because each pass reads the whole live table.
 
+**Revoked and removed collectors** lose every route that carries their name, whatever
+they said about routers and time (`collector_purges`). This starts when their
+connection has ended, and repeats once for what was still on its way. One that is let
+in again has to start anew, so that it sends whole tables and not only changes.
+
 ## From routes to answers
 
 - `internal/bestpath` ranks paths and says why one wins.

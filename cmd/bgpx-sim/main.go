@@ -157,7 +157,7 @@ func seed(ctx context.Context, api string, vpns int) error {
 	if err := send(http.MethodPut, "/api/v1/communities/public", map[string]any{"list": public}); err != nil {
 		return err
 	}
-	neighbors, locations := sim.Peering()
+	neighbors, locations := sim.Neighbors()
 	if err := post("/api/v1/locations/import", locations); err != nil {
 		return err
 	}

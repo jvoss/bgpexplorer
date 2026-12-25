@@ -59,7 +59,8 @@ type Server struct {
 	beat     time.Duration
 	identity atomic.Pointer[pki.Identity]
 	asking   *auth.Limiter // Collectors that prove a key, by network.
-	joining  chan struct{} // Slots for those that ask to join.
+	lookups  chan struct{} // Places for database work that strangers cause.
+	requests chan struct{}
 
 	streams         prometheus.Gauge
 	batches, stored *prometheus.CounterVec
@@ -72,7 +73,7 @@ type Server struct {
 func New(routes *routestore.Store, meta *metastore.Store, pub *live.Publisher, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
 	s := &Server{
 		routes: routes, meta: meta, pub: pub, log: log, insecure: allowInsecure, beat: heartbeat,
-		asking: auth.NewLimiter(joinRate, joinBurst), joining: make(chan struct{}, maxJoining),
+		asking: auth.NewLimiter(joinRate, joinBurst), lookups: make(chan struct{}, maxLookups), requests: make(chan struct{}, maxAsking),
 		streams:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "bgpx_ingest_streams", Help: "Connected collectors."}),
 		batches:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_batches_total", Help: "Batches stored."}, []string{"collector"}),
 		stored:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_route_changes_total", Help: "Route changes stored."}, []string{"collector"}),
@@ -136,9 +137,19 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	stream := rand.Text()
 	if err := s.meta.CollectorOnline(ctx, &metastore.Collector{
 		Stream: stream, Joined: who.key != "",
-		ID: id, Location: hello.GetLocation(), Version: hello.GetVersion(), RemoteAddr: remote,
+		ID: id, Location: join.Clean(hello.GetLocation(), 100), Version: join.Clean(hello.GetVersion(), 50), RemoteAddr: remote,
 		BootID: int64(hello.GetBootId()), //nolint:gosec // nanoseconds fit until 2262
 	}); err != nil {
+		switch {
+		case errors.Is(err, metastore.ErrStale):
+			// It has to start anew, or it would send no more than changes.
+			log.Info("told a collector to start anew, because its routes were withdrawn")
+			return status.Error(codes.PermissionDenied, join.Denied)
+		case errors.Is(err, metastore.ErrRevoked), errors.Is(err, metastore.ErrNotFound):
+			return status.Error(codes.PermissionDenied, join.Denied)
+		case errors.Is(err, metastore.ErrPurging):
+			return status.Error(codes.Unavailable, err.Error())
+		}
 		log.Error("could not register collector", "error", err)
 		return status.Error(codes.Unavailable, "storage is unavailable")
 	}
@@ -187,14 +198,13 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		return err
 	case <-denied:
 	}
-	// Its access was withdrawn. What it sent until now goes too, so nothing may
-	// be stored after this.
-	halt()
+	// Its access was withdrawn. Its routes are withdrawn once this returns, so
+	// nothing may be stored after it.
+	// What is being stored is finished first: ClickHouse may still keep it after
+	// a cancellation, at a time that nobody knows.
 	d.stop()
+	halt()
 	log.Warn("ended the connection of a collector that is no longer accepted", "remote", remote)
-	if err := s.meta.DisownRevoked(context.WithoutCancel(ctx), id); err != nil {
-		log.Error("could not withdraw the routes of a collector", "error", err)
-	}
 	return status.Error(codes.PermissionDenied, join.Denied)
 }
 
@@ -240,7 +250,7 @@ func (d *delivery) take(ctx context.Context, req *pb.StreamRequest) error {
 		return status.Error(codes.PermissionDenied, join.Denied)
 	}
 	if r := req.GetConfigStatus(); r != nil {
-		if err := d.s.meta.ConfigReported(ctx, d.id, r.GetRevision(), r.GetProblem()); err != nil {
+		if err := d.s.meta.ConfigReported(ctx, d.id, join.Clean(r.GetRevision(), 100), join.Clean(r.GetProblem(), 2000)); err != nil {
 			d.log.Error("could not record the state of the configuration", "error", err)
 		}
 		return nil
@@ -263,14 +273,17 @@ func (d *delivery) take(ctx context.Context, req *pb.StreamRequest) error {
 	return nil
 }
 
-// newest returns the time of the last thing in a batch.
+// newest returns the latest time in a batch.
 func newest(b *pb.Batch) uint64 {
 	var t uint64
-	if n := len(b.GetRoutes()); n > 0 {
-		t = b.GetRoutes()[n-1].GetSeq()
+	for _, r := range b.GetRoutes() {
+		t = max(t, r.GetSeq())
 	}
-	if n := len(b.GetControls()); n > 0 {
-		t = max(t, b.GetControls()[n-1].GetSeq())
+	for _, c := range b.GetControls() {
+		t = max(t, c.GetSeq())
+	}
+	for _, p := range b.GetPeers() {
+		t = max(t, p.GetSessionId())
 	}
 	return t
 }

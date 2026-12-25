@@ -91,12 +91,12 @@ func (s *Service) Fingerprint() string {
 }
 
 // Reload applies a changed file.
-func (s *Service) Reload(ctx context.Context, file *Config) error {
+func (s *Service) Reload(file *Config) error {
 	s.mu.Lock()
 	now := s.now
 	s.mu.Unlock()
 	if now != nil {
-		if err := now.Reload(ctx, file); err != nil {
+		if err := now.Reload(file); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func (s *Service) Run(ctx context.Context) error {
 			return fmt.Errorf("start: %w", err)
 		}
 		if s.id != nil {
-			c.uplink.OnConnect(s.check)
+			c.uplink.OnConnect(func(ctx context.Context) error { return s.check(ctx, cfg.ID) })
 		}
 		s.mu.Lock()
 		s.now = c
@@ -150,6 +150,7 @@ func (s *Service) Run(ctx context.Context) error {
 			if err := forget(cfg.Spool.Dir); err != nil {
 				return err
 			}
+			pause(ctx, askEvery) // The server may say so again and again.
 		case err != nil:
 			return err
 		}
@@ -195,14 +196,15 @@ func (s *Service) config() Config {
 }
 
 // check asks before each connection whether the collector is still accepted.
-// Only a clear answer ends its sessions.
-func (s *Service) check(ctx context.Context) error {
+// Only a clear answer ends its sessions. So does another name, because what it
+// has on disk belongs to the one before.
+func (s *Service) check(ctx context.Context, name string) error {
 	cfg := s.config()
 	a, err := s.ask(ctx, &cfg)
 	switch {
 	case err != nil:
 		return err
-	case a.State == join.Accepted:
+	case a.State == join.Accepted && a.ID == name:
 		return nil
 	case a.State == join.Busy:
 		return errors.New("the server is busy")

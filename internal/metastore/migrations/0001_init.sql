@@ -78,6 +78,9 @@ CREATE TABLE collectors (
     -- What an administrator set here for a collector that joined with a key of
     -- its own. One with a certificate has a file for this.
     joined       boolean NOT NULL DEFAULT false,
+    -- Whether one with a certificate ever had this name. That certificate may
+    -- still exist, so the name must not be forgotten.
+    certified    boolean NOT NULL DEFAULT false,
     asn          bigint NOT NULL DEFAULT 0,  -- 0 speaks no BGP.
     router_id    text NOT NULL DEFAULT '',
     listen       text[] NOT NULL DEFAULT '{}', -- Empty means every address.
@@ -215,7 +218,7 @@ CREATE TABLE peers (
     families    text[] NOT NULL,
     addresses   text[] NOT NULL DEFAULT '{}',
     location    text NOT NULL DEFAULT '',
-    -- What the peering or a location's ranges say. Where that is empty, the
+    -- What the peer's entry or a location's ranges say. Where that is empty, the
     -- location comes from router_places.
     given_location text NOT NULL DEFAULT '',
     -- What is watched, whichever collector does it.
@@ -234,6 +237,17 @@ CREATE TABLE peers (
 CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
 
 CREATE INDEX peers_view ON peers (view);
+
+-- Collectors whose routes all have to go, because their access was withdrawn or
+-- they were removed.
+CREATE TABLE collector_purges (
+    collector text PRIMARY KEY, -- Which may not exist any more.
+    covered   text[] NOT NULL,  -- Peers that another collector sees as well.
+    stream    text NOT NULL,    -- The connection that has to end first.
+    asked     timestamptz NOT NULL DEFAULT clock_timestamp(),
+    passes    int NOT NULL DEFAULT 0,
+    running   boolean NOT NULL DEFAULT false
+);
 
 -- Routes to withdraw: those of a peer that it announced in a session before
 -- one, as of a time in nanoseconds. A job does many at once, because each pass
@@ -499,7 +513,7 @@ BEGIN
     RETURN NULL;
 END $$;
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
-CREATE TRIGGER live_settings AFTER DELETE OR UPDATE OF settings_at, revoked_at ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
+CREATE TRIGGER live_settings AFTER DELETE OR UPDATE OF settings_at, revoked_at ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OF state OR DELETE ON collector_keys FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collector_codes FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER UPDATE ON collector_joining FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
@@ -510,8 +524,8 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEM
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_places FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
-CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
-CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON as_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON communities FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
 CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_communities_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');

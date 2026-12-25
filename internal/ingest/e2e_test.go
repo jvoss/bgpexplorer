@@ -48,6 +48,7 @@ type stack struct {
 	addr   string
 	srv    *grpc.Server
 	box    *alert.Box
+	halt   context.CancelFunc // Ends what belongs to the last server.
 }
 
 func newStack(t *testing.T) *stack {
@@ -73,7 +74,11 @@ func (s *stack) listen(addr string) {
 	is := ingest.New(s.routes, s.meta, live.NewPublisher(s.meta, quiet), false, prometheus.NewRegistry(), quiet)
 	is.SetHeartbeat(20 * time.Millisecond)
 	hub := live.NewHub(s.meta, quiet)
+	if s.halt != nil {
+		s.halt()
+	}
 	ctx, stop := context.WithCancel(context.Background())
+	s.halt = stop
 	go hub.Run(ctx)
 	go func() { // As the leading server does.
 		r := &jobs.Runner{Routes: s.routes, Meta: s.meta, Log: quiet}
@@ -127,7 +132,7 @@ bmp:
 	require.NoError(s.t, err)
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
-	require.NoError(s.t, c.Reload(ctx, cfg))
+	require.NoError(s.t, c.Reload(cfg))
 	stopped := false
 	stop = func() {
 		if !stopped {
@@ -442,7 +447,7 @@ func TestFileWinsOverServer(t *testing.T) {
 	s.collector(t.TempDir())
 	testbgp.Eventually(t, "the collector tells what it left out", func() bool {
 		cs, err := s.meta.Collectors(t.Context())
-		return err == nil && len(cs) == 1 && cs[0].ConfigState == "applied" && strings.Contains(cs[0].Problem, "already has 127.0.0.71")
+		return err == nil && len(cs) == 1 && cs[0].ConfigState == "problem" && strings.Contains(cs[0].Problem, "already has 127.0.0.71")
 	})
 }
 

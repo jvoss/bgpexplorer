@@ -9,7 +9,7 @@ type Topic =
   | "anomalies"
   | "vrfs"
   | "alerts"
-  | "peering"
+  | "collectors"
   | "joining"
   | "names"
   | "lookups"
@@ -33,10 +33,10 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   events: { routes: 1_000, health: 0 },
   overview: { routes: 5_000, network: 1_000, anomalies: 500, vrfs: 1_000, health: 0 },
   peers: { network: 1_000, routes: 20_000, health: 0 },
-  collectors: { network: 1_000, peering: 0 },
+  collectors: { network: 1_000, collectors: 0 },
   joining: { joining: 0 },
-  neighbors: { peering: 0, network: 2_000 },
-  locations: { peering: 0 },
+  neighbors: { collectors: 0, network: 2_000 },
+  locations: { collectors: 0 },
   "peer-events": { network: 1_000 },
   anomalies: { anomalies: 500 },
   vrf: { routes: 10_000, vrfs: 0, health: 0 },

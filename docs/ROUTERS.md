@@ -87,11 +87,11 @@ vendors' documentation and have not been run against real devices here.
 
 ## Peers
 
-First [add a collector](INSTALL.md#collectors), also under "Peering". It has the AS
+First [add a collector](INSTALL.md#collectors), under "Collectors". It has the AS
 number that your routers peer with.
 
 A peer is one address, or a range from which any router may connect. A dynamic
-peer of `10.0.0.0/24` covers a whole site. Manage them under "Peering" or with
+peer of `10.0.0.0/24` covers a whole site. Manage them on the same page or with
 `/api/v1/neighbors`. Changes reach the collectors at once, and other sessions
 stay up. Peers from a collector's YAML file are shown there too, but can be
 changed only in the file.
@@ -105,7 +105,7 @@ A location is a name that several routers can share. It is found in this order:
 
 1. The location set on the router.
 2. The location of the peer that admitted it.
-3. The most specific source range under "Peering", or `locations` in the YAML.
+3. The most specific source range under "Collectors", or `locations` in the YAML.
 
 A router without a location works like any other. It is only missing from views
 by location. `location:Frankfurt` in the search shows what is there.

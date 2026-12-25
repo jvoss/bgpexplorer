@@ -62,6 +62,7 @@ const (
 
 	maxWaiting        = 200
 	maxWaitingFromOne = 20
+	maxRefused        = 200
 	// A collector that waits asks again every few seconds.
 	forgetWaiting = "1 hour"
 	forgetRefused = "30 days"
@@ -81,8 +82,33 @@ func (s *Store) Joining(ctx context.Context) (Joining, error) {
 }
 
 // SetJoining changes it, but not the server's key.
+// Requests that the new rules would not allow are forgotten, so that turning
+// requests off empties the list.
 func (s *Store) SetJoining(ctx context.Context, j *Joining) error {
-	return s.exec(ctx, "UPDATE collector_joining SET enabled = $1, ranges = $2, address = $3", j.Enabled, j.Ranges, j.Address)
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
+			return wrap("lock joining", err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE collector_joining SET enabled = $1, ranges = $2, address = $3", j.Enabled, j.Ranges, j.Address); err != nil {
+			return wrap("store rules", err)
+		}
+		rows, err := tx.Query(ctx, "SELECT fingerprint, remote_addr FROM collector_keys WHERE state = 'waiting'")
+		if err != nil {
+			return wrap("find requests", err)
+		}
+		var gone []string
+		var key, remote string
+		if _, err := pgx.ForEachRow(rows, []any{&key, &remote}, func() error {
+			if from, err := netip.ParseAddrPort(remote); !j.Enabled || err != nil || !within(j.Ranges, from.Addr().Unmap()) {
+				gone = append(gone, key)
+			}
+			return nil
+		}); err != nil {
+			return wrap("find requests", err)
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM collector_keys WHERE fingerprint = ANY($1) AND state = 'waiting'", gone)
+		return wrap("forget requests", err)
+	})
 }
 
 // ServerKey stores a sealed key, unless there is one. Servers that start
@@ -92,6 +118,12 @@ func (s *Store) ServerKey(ctx context.Context, sealed []byte, fingerprint string
 		return Joining{}, wrap("store the server's key", err)
 	}
 	return s.Joining(ctx)
+}
+
+// ReplaceServerKey stores another sealed key. Collectors that joined know the
+// one before, and have to be told.
+func (s *Store) ReplaceServerKey(ctx context.Context, sealed []byte, fingerprint string) error {
+	return s.exec(ctx, "UPDATE collector_joining SET key = $1, fingerprint = $2", sealed, fingerprint)
 }
 
 // CollectorOf returns the collector that a key belongs to. ErrNotFound means
@@ -180,7 +212,7 @@ func (s *Store) firstRequest(ctx context.Context, tx pgx.Tx, k *CollectorKey) er
 		return wrap("forget requests", err)
 	}
 	var all, alike int
-	if err := tx.QueryRow(ctx, "SELECT count(*), count(*) FILTER (WHERE network = $1) FROM collector_keys WHERE state != 'accepted'", network(k.RemoteAddr)).Scan(&all, &alike); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*), count(*) FILTER (WHERE network = $1) FROM collector_keys WHERE state = 'waiting'", network(k.RemoteAddr)).Scan(&all, &alike); err != nil {
 		return wrap("count requests", err)
 	}
 	if all >= maxWaiting || alike >= maxWaitingFromOne {
@@ -260,9 +292,13 @@ func (s *Store) CollectorRequests(ctx context.Context) ([]CollectorKey, error) {
 		ORDER BY state DESC, first_seen, fingerprint`, forgetWaiting)
 }
 
-// RefuseCollector turns a request down for good.
+// RefuseCollector turns a request down. Only the latest are remembered.
 func (s *Store) RefuseCollector(ctx context.Context, fingerprint string) error {
-	return s.exec(ctx, "UPDATE collector_keys SET state = 'refused' WHERE fingerprint = $1 AND state != 'accepted'", fingerprint)
+	if err := s.exec(ctx, "UPDATE collector_keys SET state = 'refused', last_seen = now() WHERE fingerprint = $1 AND state != 'accepted'", fingerprint); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, "DELETE FROM collector_keys WHERE fingerprint IN (SELECT fingerprint FROM collector_keys WHERE state = 'refused' ORDER BY last_seen DESC OFFSET $1)", maxRefused)
+	return wrap("forget requests", err)
 }
 
 // AddCollectorCode stores the hash of a code and what it is good for.
@@ -316,53 +352,4 @@ func (s *Store) SettingsOf(ctx context.Context, id string) (CollectorSettings, t
 func (s *Store) SaveSettings(ctx context.Context, c *CollectorSettings) error {
 	return s.exec(ctx, `UPDATE collectors SET location = $2, asn = $3, router_id = $4, listen = $5, bgp_port = $6, bmp_port = $7, max_prefixes = $8,
 		settings_at = clock_timestamp() WHERE id = $1 AND joined`, c.ID, c.Location, c.ASN, c.RouterID, c.Listen, c.BGPPort, c.BMPPort, c.MaxPrefixes)
-}
-
-// RevokeCollector withdraws a collector's access, whatever it identifies itself
-// with. What it said about routes goes too: nobody vouches for it any more.
-func (s *Store) RevokeCollector(ctx context.Context, id string) error {
-	if err := s.exec(ctx, "UPDATE collectors SET revoked_at = now(), connected = false WHERE id = $1 AND revoked_at IS NULL", id); err != nil {
-		return err
-	}
-	return s.Disown(ctx, id, "the collector's access was revoked")
-}
-
-// RestoreCollector gives it back.
-func (s *Store) RestoreCollector(ctx context.Context, id string) error {
-	return s.exec(ctx, "UPDATE collectors SET revoked_at = NULL WHERE id = $1 AND revoked_at IS NOT NULL", id)
-}
-
-// Disown ends the sessions of a collector and withdraws its routes.
-func (s *Store) Disown(ctx context.Context, id, reason string) error {
-	now := time.Now()
-	ps, err := collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views p WHERE collector = $1", id)
-	if err != nil {
-		return err
-	}
-	for i := range ps {
-		p := &ps[i]
-		if !p.Up && p.Synced {
-			continue
-		}
-		if err := s.QueueSweep(ctx, &Sweep{Collector: id, PeerID: p.ID, Before: p.SessionID + 1, Seq: now.UnixNano()}, false); err != nil {
-			return err
-		}
-		if p.Up {
-			if err := s.PeerDown(ctx, p, now, reason); err != nil {
-				return err
-			}
-		}
-	}
-	return s.Elect(ctx)
-}
-
-// DisownRevoked does so only for one whose access was withdrawn.
-func (s *Store) DisownRevoked(ctx context.Context, id string) error {
-	if err := s.exec(ctx, "SELECT 1 FROM collectors WHERE id = $1 AND revoked_at IS NOT NULL", id); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	return s.Disown(ctx, id, "the collector's access was revoked")
 }

@@ -262,7 +262,7 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"], neighbors: 
 	r := s.router(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	r.Announce(bgp.RF_IPv4_UC, v4("10.1.0.0/16"), "10.0.0.1", testbgp.Path(65001)...)
 	testbgp.Eventually(t, "a route", func() bool { return len(s.live()) == 1 })
-	require.NoError(t, c.Reload(ctx, cfg))
+	require.NoError(t, c.Reload(cfg))
 	require.NoError(t, s.meta.RevokeCollector(ctx, "edge-1"))
 	testbgp.Eventually(t, "no route", func() bool { return len(s.live()) == 0 && !s.known("edge-1").Connected })
 	require.NoError(t, s.meta.RestoreCollector(ctx, "edge-1"))
@@ -282,7 +282,10 @@ func TestTakenPort(t *testing.T) {
 	set := metastore.CollectorSettings{ID: "nyc-1", ASN: 65000, RouterID: "10.0.0.254", Listen: []string{"127.0.0.1"}, BGPPort: port, BMPPort: port}
 	require.NoError(t, s.meta.AddCollectorCode(ctx, ingest.HashCode("C"), &metastore.CollectorCode{Settings: set, ExpiresAt: time.Now().Add(time.Hour)}))
 	s.joiner(t.TempDir(), "", "C")
-	testbgp.Eventually(t, "the problem", func() bool { return strings.Contains(s.known("nyc-1").Problem, "keeps trying") })
+	testbgp.Eventually(t, "the problem", func() bool {
+		x := s.known("nyc-1")
+		return x.ConfigState == "problem" && strings.Contains(x.Problem, "keeps trying")
+	})
 	_ = taken.Close()
 	set.BMPPort = 0
 	testbgp.Eventually(t, "one of the two has the port", func() bool {

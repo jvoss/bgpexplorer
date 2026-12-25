@@ -76,7 +76,7 @@ func changed(ctx context.Context, sub *live.Subscriber, limit time.Duration) boo
 		case <-t.C:
 			return true
 		case <-sub.Ready():
-			if topics := sub.Take().Topics; slices.Contains(topics, live.Peering) || slices.Contains(topics, live.Resync) {
+			if topics := sub.Take().Topics; slices.Contains(topics, live.Collectors) || slices.Contains(topics, live.Resync) {
 				return true
 			}
 		}

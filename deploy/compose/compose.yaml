@@ -3,7 +3,7 @@
 # docs/INSTALL.md explains the steps.
 #
 # Settings of the server go into config/server.env. Collectors, on this machine or
-# elsewhere, connect to port 7443. Add them in the web interface, under Peering.
+# elsewhere, connect to port 7443. Add them in the web interface, under Collectors.
 name: bgpexplorer
 
 x-hardened: &hardened

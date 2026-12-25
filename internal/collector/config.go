@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"strconv"
@@ -72,6 +73,7 @@ type Config struct {
 
 	BMP struct {
 		Listen  string      `yaml:"listen"`
+		also    []string    // More addresses, from the server.
 		Routers []BMPRouter `yaml:"routers"`
 		// IdleTimeout closes sessions that stay silent. Set it only when the
 		// routers send statistics reports, and to a few of their intervals.
@@ -126,8 +128,11 @@ func LoadConfig(path string) (*Config, error) {
 
 func (c *Config) validate() error {
 	if c.Server.Fingerprint != "" {
+		if _, _, err := net.SplitHostPort(c.Server.Address); err != nil {
+			return errors.New("the address of the server needs a port, such as bgp.example.net:7443")
+		}
 		if !pki.IsFingerprint(c.Server.Fingerprint) {
-			return errors.New("the server's key must look like SHA256:… as shown under Peering, Add collector")
+			return errors.New("the server's key must look like SHA256:… as shown under Collectors, Add collector")
 		}
 		if c.Server.CA != "" || c.Server.Cert != "" || c.Server.Key != "" || c.Server.Insecure {
 			return errors.New("server.fingerprint replaces server.ca, server.cert and server.key")

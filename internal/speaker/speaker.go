@@ -40,6 +40,7 @@ type Speaker struct {
 	listeners []*net.TCPListener
 	dialers   map[netip.Prefix]dialer
 	wg        sync.WaitGroup
+	dialAll   func() // Starts missing dialers. Nil unless Serve runs.
 }
 
 // dialer is an outbound connection that is kept up.
@@ -72,12 +73,17 @@ func (s *Speaker) Listen(ctx context.Context) error {
 		// TCP MD5 keys on MPTCP sockets.
 		lc.SetMultipathTCP(false)
 		l, err := lc.Listen(ctx, network, ap.String())
+		if len(s.listeners) > 0 && noIPv6(ap, err) {
+			s.log.Info("this machine has no IPv6, listening for BGP on IPv4 only")
+			continue
+		}
 		if err != nil {
 			s.closeListeners()
 			return fmt.Errorf("listen for BGP on %s: %w", ap, err)
 		}
 		tl, ok := l.(*net.TCPListener)
 		if !ok {
+			s.closeListeners()
 			return fmt.Errorf("listener for %s is not TCP", ap)
 		}
 		s.listeners = append(s.listeners, tl)
@@ -87,6 +93,11 @@ func (s *Speaker) Listen(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// noIPv6 recognizes all addresses of a machine whose kernel has IPv6 off.
+func noIPv6(ap netip.AddrPort, err error) bool {
+	return ap.Addr() == netip.IPv6Unspecified() && (errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EADDRNOTAVAIL))
 }
 
 // Addrs returns the bound listener addresses.
@@ -107,11 +118,17 @@ func (s *Speaker) Serve(ctx context.Context) error {
 		s.wg.Add(1)
 		go s.accept(ctx, l)
 	}
-	s.startDialers(ctx)
+	s.dialAll = func() { s.startDialers(ctx) }
+	s.dialAll()
 	s.mu.Unlock()
 
 	<-ctx.Done()
 	s.mu.Lock()
+	s.dialAll = nil
+	for p, d := range s.dialers {
+		d.stop()
+		delete(s.dialers, p)
+	}
 	s.closeListeners()
 	for _, sess := range s.sessions {
 		sess.shutdown("collector is shutting down")
@@ -123,7 +140,8 @@ func (s *Speaker) Serve(ctx context.Context) error {
 
 // Reload swaps in new neighbors. Sessions whose neighbor entry is unchanged
 // stay up; the rest are closed and may reconnect under the new settings.
-func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
+// Sessions that it opens end with Serve, whoever calls this.
+func (s *Speaker) Reload(neighbors []Neighbor) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := s.cfg
@@ -157,7 +175,9 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 			delete(s.dialers, p)
 		}
 	}
-	s.startDialers(ctx)
+	if s.dialAll != nil {
+		s.dialAll()
+	}
 	return nil
 }
 
@@ -172,6 +192,7 @@ func (s *Speaker) closeListeners() {
 	for _, l := range s.listeners {
 		_ = l.Close()
 	}
+	s.listeners = nil
 }
 
 // applyKeys syncs MD5 keys onto the listening sockets. The kernel checks the

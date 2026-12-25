@@ -678,9 +678,10 @@ components:
         config_problem:
           type: string
         config_state:
-          description: Whether the collector uses the neighbors and locations set here
+          description: "Whether the collector uses what is set here. problem: it does, but something does not work"
           enum:
             - applied
+            - problem
             - pending
             - failed
           type: string
@@ -1058,7 +1059,7 @@ components:
           default: 24
           description: How long the code works
           format: int64
-          maximum: 720
+          maximum: 168
           minimum: 1
           type: integer
         id:
@@ -1636,6 +1637,9 @@ components:
           items:
             $ref: "#/components/schemas/CollectorKey"
           type: array
+        unreadable:
+          description: A new server key would help
+          type: boolean
       required:
         - image
         - requests
@@ -3683,7 +3687,7 @@ components:
           format: int64
           type: integer
         location:
-          description: "Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox"
+          description: "Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox"
           type: string
         rib:
           type: string
@@ -4681,7 +4685,7 @@ components:
           format: int64
           type: integer
         topics:
-          description: "What changed: routes, network, anomalies, vrfs, alerts, peering, health, or resync when changes may have been missed"
+          description: "What changed: routes, network, anomalies, vrfs, alerts, collectors, health, or resync when changes may have been missed"
           items:
             type: string
           type: array
@@ -7720,6 +7724,43 @@ paths:
       summary: Turn a request down. The key cannot ask again
       tags:
         - Collectors
+  /api/v1/collector-joining/server-key:
+    post:
+      description: Requires the admin role.
+      operationId: replace-server-key
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Give the server a new key. Every collector that joined has to be told its fingerprint, and keeps its own key
+      tags:
+        - Collectors
   /api/v1/collectors:
     get:
       description: Requires the viewer role.
@@ -7963,7 +8004,7 @@ paths:
       security:
         - key: []
         - session: []
-      summary: Cut a collector off at once and withdraw its routes
+      summary: Cut a collector off at once and withdraw its routes. It can be repeated
       tags:
         - Collectors
   /api/v1/communities:
@@ -8937,7 +8978,7 @@ paths:
         - session: []
       summary: List locations and the addresses their routers connect from
       tags:
-        - Peering
+        - Collectors
     post:
       description: Requires the operator role.
       operationId: create-location
@@ -8985,7 +9026,7 @@ paths:
         - session: []
       summary: Add a location
       tags:
-        - Peering
+        - Collectors
   /api/v1/locations/import:
     post:
       description: Requires the operator role.
@@ -9034,7 +9075,7 @@ paths:
         - session: []
       summary: Add or replace many locations by name, all or nothing
       tags:
-        - Peering
+        - Collectors
   /api/v1/locations/{id}:
     delete:
       description: Requires the operator role.
@@ -9085,7 +9126,7 @@ paths:
         - session: []
       summary: Delete a location. Sessions stay up
       tags:
-        - Peering
+        - Collectors
     put:
       description: Requires the operator role.
       operationId: update-location
@@ -9141,7 +9182,7 @@ paths:
         - session: []
       summary: Change a location. Sessions stay up
       tags:
-        - Peering
+        - Collectors
   /api/v1/lookup/as/{asn}:
     get:
       description: Requires the viewer role.
@@ -9951,7 +9992,7 @@ paths:
         - session: []
       summary: List the routers and ranges that collectors accept
       tags:
-        - Peering
+        - Collectors
     post:
       description: Requires the operator role.
       operationId: create-neighbor
@@ -10003,7 +10044,7 @@ paths:
         - session: []
       summary: Accept a router, or any router in a range
       tags:
-        - Peering
+        - Collectors
   /api/v1/neighbors/import:
     post:
       description: Requires the operator role.
@@ -10056,7 +10097,7 @@ paths:
         - session: []
       summary: Add or replace many neighbors by address, all or nothing
       tags:
-        - Peering
+        - Collectors
   /api/v1/neighbors/{id}:
     delete:
       description: Requires the operator role.
@@ -10107,7 +10148,7 @@ paths:
         - session: []
       summary: Stop accepting a neighbor, which ends its sessions
       tags:
-        - Peering
+        - Collectors
     put:
       description: Requires the operator role.
       operationId: update-neighbor
@@ -10167,7 +10208,7 @@ paths:
         - session: []
       summary: Change a neighbor. Only its own sessions can be affected
       tags:
-        - Peering
+        - Collectors
   /api/v1/netbox:
     get:
       description: Requires the viewer role.

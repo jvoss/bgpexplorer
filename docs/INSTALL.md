@@ -36,7 +36,7 @@ This makes passwords and a first configuration, and prints the next steps:
 
 1. `docker compose up -d --wait`
 2. `docker compose exec server /bgpx-server user create ada admin`
-3. Open the site, and under **Peering** choose [Add collector](#collectors). It can
+3. Open the site, and under **Collectors** choose [Add collector](#collectors). It can
    run on this machine.
 4. Add your routers there too. [Routers](ROUTERS.md) shows what to configure on them.
 
@@ -89,7 +89,9 @@ bgpx-server user create ada admin      # or: docker exec -i bgpx-server /bgpx-se
 
 `BGPX_SECRET_KEY` encrypts stored passwords of BGP sessions, tokens and webhook
 secrets, and the key that the server shows to collectors. If you lose it, those
-have to be entered again, and every collector has to be added again.
+have to be entered again. The server also needs a new key for collectors:
+**Collectors**, **Replace key**. Then start each collector again with the new
+`BGPX_SERVER_KEY`. It need not be accepted again.
 
 Behind a proxy that ends TLS, leave out the web certificate, set
 `BGPX_PUBLIC_URL=https://bgp.example.net`, and name the proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
@@ -106,7 +108,7 @@ Routers connect to a collector, and the collector connects to the server. So the
 server needs no way into the collector's network. The collector has to reach one
 port, 7443, and routes, settings and peers all go over that connection.
 
-1. In the web interface, under **Peering**, choose **Add collector**. Check the
+1. In the web interface, under **Collectors**, choose **Add collector**. Check the
    address: it is the one that the collector uses to reach the server, with the port
    for collectors, not that of the web page.
 2. Run the command that it shows, on any machine with Docker near your routers.
@@ -129,10 +131,12 @@ so the collector talks to no other. Nobody has to copy a secret.
 
 | To | Do |
 | --- | --- |
-| Add many, or without anybody at the screen | Choose **With a one-time code**. The command then holds a code that lets one collector in, once, within a day. Tools use `POST /api/v1/collector-joining/codes` |
+| Add many, or without anybody at the screen | Choose **With a one-time code**. The command then holds a code that lets one collector in, once, within a day. Tools use `POST /api/v1/collector-joining/codes`, and can ask for up to a week |
 | Say who may ask | **Who may ask**: from everywhere, from some ranges, or nobody. Collectors that you accepted stay connected |
-| Cut one off | **Revoke**. It loses the connection within seconds, lets its routers go and forgets its peers. Its routes are withdrawn, the history stays |
-| Move one, or set its machine up again | Move the volume, or start with an empty one, and accept it with **Take the place of the collector** |
+| Cut one off | **Revoke**. It loses the connection within seconds, lets its routers go and forgets its peers. Then all its routes are withdrawn, and the history stays. If somebody may have stolen it, also change the passwords of the BGP sessions that it had |
+| Remove one | **Remove**, for good. A name that a certificate was ever used for stays, revoked, because that certificate would work again |
+| Replace the key of the server | **Who may ask**, **Key of this server**. Every collector then needs the new `BGPX_SERVER_KEY` |
+| Move one, or set its machine up again | Move the volume, or start with an empty one, and accept it with **Take the place of the collector**, which keeps the settings |
 | Upgrade | The server first. Then `docker pull` the new image, `docker rm -f bgpx-collector`, and run the command again with the new version. The volume keeps its key |
 | Use Compose or Podman | [deploy/collector](../deploy/collector) has a compose file. Podman takes the same command |
 

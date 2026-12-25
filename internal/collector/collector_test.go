@@ -218,12 +218,12 @@ func TestAssembly(t *testing.T) {
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- c.Run(ctx) }()
-	require.NoError(t, c.Reload(ctx, cfg))
+	require.NoError(t, c.Reload(cfg))
 	broken := *cfg
 	broken.BMP.Routers = []collector.BMPRouter{{Address: "x"}}
-	require.Error(t, c.Reload(ctx, &broken))
+	require.Error(t, c.Reload(&broken))
 	broken.BGP.RouterID = "x"
-	require.Error(t, c.Reload(ctx, &broken))
+	require.Error(t, c.Reload(&broken))
 	time.Sleep(700 * time.Millisecond) // Long enough for the uplink to fail and retry.
 	cancel()
 	require.NoError(t, <-done)

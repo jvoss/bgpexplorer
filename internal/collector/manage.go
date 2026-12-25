@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -147,9 +146,14 @@ func (c *Config) configure(x *pb.Settings) {
 		}
 	}
 	if x.GetBmpPort() != 0 {
-		c.BMP.Listen = net.JoinHostPort("", strconv.FormatUint(uint64(x.GetBmpPort()), 10))
-		if len(x.GetListen()) > 0 {
-			c.BMP.Listen = net.JoinHostPort(x.GetListen()[0], strconv.FormatUint(uint64(x.GetBmpPort()), 10))
+		port := strconv.FormatUint(uint64(x.GetBmpPort()), 10)
+		c.BMP.Listen, c.BMP.also = net.JoinHostPort("", port), nil
+		for i, l := range x.GetListen() {
+			if a := net.JoinHostPort(l, port); i == 0 {
+				c.BMP.Listen = a
+			} else {
+				c.BMP.also = append(c.BMP.also, a)
+			}
 		}
 	}
 }
@@ -191,11 +195,11 @@ func anew(a, b *pb.Settings) bool {
 
 // Reload applies neighbor, BMP router and location changes from the file.
 // Other settings need a restart.
-func (c *Collector) Reload(ctx context.Context, file *Config) error {
+func (c *Collector) Reload(file *Config) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	next, _ := merge(file, c.managed)
-	if err := c.apply(ctx, next); err != nil {
+	if err := c.apply(next); err != nil {
 		return err
 	}
 	c.file = file
@@ -204,7 +208,7 @@ func (c *Collector) Reload(ctx context.Context, file *Config) error {
 
 // Manage applies what the server sent and tells how that went. A configuration
 // that cannot be used leaves the running one in place.
-func (c *Collector) Manage(ctx context.Context, managed *pb.Config) *pb.ConfigStatus {
+func (c *Collector) Manage(managed *pb.Config) *pb.ConfigStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.file.alone() && anew(c.managed.GetSettings(), managed.GetSettings()) {
@@ -222,7 +226,7 @@ func (c *Collector) Manage(ctx context.Context, managed *pb.Config) *pb.ConfigSt
 		return nil
 	}
 	next, skipped := merge(c.file, managed)
-	if err := c.apply(ctx, next); err != nil {
+	if err := c.apply(next); err != nil {
 		c.log.Error("cannot use the configuration from the server, keeping the running one", "error", err)
 		return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: err.Error()}
 	}
@@ -264,7 +268,7 @@ func (c *Collector) status() *pb.ConfigStatus {
 	return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: strings.Join(problems, "; ")}
 }
 
-func (c *Collector) apply(ctx context.Context, cfg *Config) error {
+func (c *Collector) apply(cfg *Config) error {
 	routers, err := cfg.BMPRouters()
 	if err != nil {
 		return err
@@ -274,7 +278,7 @@ func (c *Collector) apply(ctx context.Context, cfg *Config) error {
 		if err != nil {
 			return err
 		}
-		if err := c.speaker.Reload(ctx, sc.Neighbors); err != nil {
+		if err := c.speaker.Reload(sc.Neighbors); err != nil {
 			return fmt.Errorf("reload BGP: %w", err)
 		}
 	}

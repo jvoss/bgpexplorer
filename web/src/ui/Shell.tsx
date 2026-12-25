@@ -23,7 +23,7 @@ const SECTIONS: [to: string, name: string, icon: IconName][][] = [
   ],
   [
     ["/network", "Network", "network"],
-    ["/peering", "Peering", "plug"],
+    ["/collectors", "Collectors", "plug"],
     ["/egress", "Egress", "egress"],
     ["/analytics", "Analytics", "chart"],
     ["/insights/prefixes", "Insights", "bulb"],

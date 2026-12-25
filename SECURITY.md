@@ -12,10 +12,10 @@ databases also hold BGP passwords, tokens and people's names.
 | --- | --- |
 | A router sends broken or endless data | Limits for prefixes, message sizes and memory per session, RFC 7606 handling, damping. A failure stays within its session |
 | Somebody injects routes | Collectors accept only configured peers, with MD5 and TTL security where the router supports them. They never announce anything |
-| A stolen collector | Its key or certificate allows writing under its own name only. It cannot read. **Revoke** cuts it off within seconds |
+| A stolen collector | Its key or certificate allows writing under its own name only. It cannot read routes, but it knows its settings: its routers and locations, and the passwords of its BGP sessions. **Revoke** cuts it off within seconds and withdraws everything it sent, also under names of routers that it made up. Change those passwords then |
 | Somebody pretends to be a collector | A new collector can do nothing but ask, until an administrator accepts its key, which it proves in the TLS handshake. Before that it reaches no more than one small question, limited in rate, number and size, and never the program that takes routes. Asking is off until somebody turns it on, and can be limited to ranges |
 | Somebody pretends to be the server | Collectors know the key of the server, or its authority, and talk to nobody else. So peers and their passwords go only there |
-| A leaked one-time code | It works once, for a day at most, and only for the name it was made for. Only its hash is stored. Its use is in the audit log, and it can be deleted |
+| A leaked one-time code | It works once, for a day unless asked otherwise and never longer than a week, and only for the name it was made for. Only its hash is stored. Its use is in the audit log, and it can be deleted |
 | Reading more than allowed (OWASP API1, API3, API5) | Every operation declares a role. Limits of guests and groups are part of each query. Tests walk every operation as every role |
 | Stolen sessions and forged requests | Cookies are `__Host-`, HttpOnly and SameSite=Strict, writes need the site's own origin, sessions are stored as hashes and end after a time without use |
 | Guessing passwords | Argon2id, limits per address and account, the same answer for unknown names |

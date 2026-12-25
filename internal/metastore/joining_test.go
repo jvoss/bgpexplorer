@@ -75,11 +75,12 @@ func TestJoining(t *testing.T) {
 	admitted("fra-1", "k2", true)
 
 	require.NoError(t, m.RevokeCollector(ctx, "fra-1"))
-	require.ErrorIs(t, m.RevokeCollector(ctx, "fra-1"), metastore.ErrNotFound)
+	require.NoError(t, m.RevokeCollector(ctx, "fra-1"), "again, if somebody is not sure")
+	require.ErrorIs(t, m.RevokeCollector(ctx, "nobody"), metastore.ErrNotFound)
 	admitted("fra-1", "k2", false)
 	_, err = m.CollectorOf(ctx, "k2")
 	require.ErrorIs(t, err, metastore.ErrRevoked)
-	require.ErrorIs(t, m.CollectorOnline(ctx, &metastore.Collector{ID: "fra-1", Joined: true}), metastore.ErrNotFound)
+	require.ErrorIs(t, m.CollectorOnline(ctx, &metastore.Collector{ID: "fra-1", Joined: true}), metastore.ErrRevoked)
 	require.NoError(t, m.RestoreCollector(ctx, "fra-1"))
 	require.ErrorIs(t, m.RestoreCollector(ctx, "fra-1"), metastore.ErrNotFound)
 	admitted("fra-1", "k2", true)
@@ -162,4 +163,87 @@ func TestServersShareOneKey(t *testing.T) {
 	j, err := m.Joining(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "fa", j.Fingerprint)
+}
+
+// TestRefusedAndWaiting keeps those who were refused from using up the places
+// of those who wait, and forgets who may not wait any more.
+func TestRefusedAndWaiting(t *testing.T) {
+	m, ctx := testdb.Meta(t), t.Context()
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
+	ask := func(i int) error {
+		_, _, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: fmt.Sprint("k", i), RemoteAddr: "192.0.2.1:99"}, nil)
+		return err
+	}
+	for i := range 210 {
+		require.NoError(t, ask(i))
+		require.NoError(t, m.RefuseCollector(ctx, fmt.Sprint("k", i)))
+	}
+	rs, err := m.CollectorRequests(ctx)
+	require.NoError(t, err)
+	assert.Len(t, rs, 200, "not for ever")
+	require.NoError(t, ask(300))
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{"198.51.100.0/24"}}))
+	rs, err = m.CollectorRequests(ctx)
+	require.NoError(t, err)
+	assert.Len(t, rs, 200)
+	for _, r := range rs {
+		assert.Equal(t, "refused", r.State)
+	}
+}
+
+// TestPurges follows the withdrawal of all routes of a collector.
+func TestPurges(t *testing.T) {
+	m, ctx := testdb.Meta(t), t.Context()
+	online := func(id, stream string, boot time.Time) error {
+		return m.CollectorOnline(ctx, &metastore.Collector{ID: id, Stream: stream, BootID: boot.UnixNano()})
+	}
+	due := func() []metastore.Purge {
+		t.Helper()
+		ps, err := m.StartPurges(ctx)
+		require.NoError(t, err)
+		return ps
+	}
+	began := time.Now()
+	require.NoError(t, online("a", "s1", began))
+	require.NoError(t, online("b", "s2", began))
+	for _, c := range []string{"a", "b"} {
+		require.NoError(t, m.PeerUp(ctx, &metastore.Peer{Collector: c, ID: "both", Router: "192.0.2.1", Families: []string{}, Since: began, SessionID: 1}))
+	}
+	require.NoError(t, m.PeerUp(ctx, &metastore.Peer{Collector: "a", ID: "own", Router: "192.0.2.2", Address: "192.0.2.2", Families: []string{}, Since: began, SessionID: 1}))
+	require.NoError(t, m.RevokeCollector(ctx, "a"))
+	require.ErrorIs(t, online("a", "s3", time.Now()), metastore.ErrRevoked)
+	ps, err := m.Peers(ctx)
+	require.NoError(t, err)
+	require.Len(t, ps, 1, "that these are down is no news")
+	assert.Equal(t, "b", ps[0].Collector)
+	assert.Empty(t, due(), "something may still arrive")
+	require.NoError(t, m.CollectorOffline(ctx, "a", "s1"))
+	first := due()
+	require.Len(t, first, 1)
+	assert.Equal(t, []string{"both"}, first[0].Covered)
+	assert.False(t, first[0].Last)
+	require.NoError(t, m.RestoreCollector(ctx, "a"))
+	require.ErrorIs(t, online("a", "s4", began), metastore.ErrStale, "it would send changes only")
+	require.ErrorIs(t, online("a", "s4", time.Now()), metastore.ErrPurging)
+	require.Len(t, due(), 1, "a server that died in between leaves it to another")
+
+	// Asked for once more before the first is done.
+	require.NoError(t, m.RevokeCollector(ctx, "a"))
+	require.NoError(t, m.PurgeDone(ctx, &first[0]))
+	again := due()
+	require.Len(t, again, 1)
+	require.NoError(t, m.PurgeDone(ctx, &again[0]))
+	assert.Empty(t, due())
+	require.NoError(t, m.RestoreCollector(ctx, "a"))
+	require.NoError(t, online("a", "s5", time.Now()))
+
+	// Whoever had a certificate is remembered, also with a key.
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
+	_, _, err = m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: "k", RemoteAddr: "192.0.2.1:9"}, nil)
+	require.NoError(t, err)
+	require.NoError(t, m.AcceptCollector(ctx, "k", &metastore.CollectorSettings{ID: "a", Listen: []string{}, BGPPort: 179}, true))
+	require.ErrorIs(t, online("a", "s6", time.Now()), metastore.ErrRevoked, "its certificate does not count any more")
+	cs, err := m.Collectors(ctx)
+	require.NoError(t, err)
+	assert.True(t, cs[0].Joined && cs[0].Certified)
 }
