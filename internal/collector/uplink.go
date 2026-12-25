@@ -1,0 +1,137 @@
+package collector
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/encoding/gzip"
+	"google.golang.org/grpc/keepalive"
+
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+)
+
+const (
+	// MaxMessageSize bounds one batch on the wire, for both ends.
+	MaxMessageSize = 64 << 20
+
+	maxInFlight = 16
+	minBackoff  = 500 * time.Millisecond
+	maxBackoff  = 30 * time.Second
+)
+
+// Uplink ships spooled batches to the server.
+type Uplink struct {
+	target  string
+	creds   credentials.TransportCredentials
+	hello   *pb.Hello
+	spool   *Spool
+	metrics *Metrics
+	log     *slog.Logger
+}
+
+// NewUplink returns an uplink to a server address.
+func NewUplink(target string, creds credentials.TransportCredentials, hello *pb.Hello, s *Spool, m *Metrics, log *slog.Logger) *Uplink {
+	return &Uplink{target: target, creds: creds, hello: hello, spool: s, metrics: m, log: log}
+}
+
+// Run keeps a stream open until the context ends.
+func (u *Uplink) Run(ctx context.Context) error {
+	conn, err := grpc.NewClient(u.target,
+		grpc.WithTransportCredentials(u.creds),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}),
+		grpc.WithDefaultCallOptions(grpc.UseCompressor(gzip.Name), grpc.MaxCallSendMsgSize(MaxMessageSize)))
+	if err != nil {
+		return fmt.Errorf("create server client: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	client := pb.NewCollectorServiceClient(conn)
+	backoff := minBackoff
+	for {
+		progress, err := u.stream(ctx, client)
+		u.metrics.connected.Set(0)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if progress {
+			backoff = minBackoff
+		}
+		wait := backoff/2 + rand.N(backoff) //nolint:gosec // jitter, not a secret
+		u.log.Warn("lost connection to server", "error", err, "retry_in", wait, "pending", u.spool.Pending())
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
+}
+
+// stream runs one connection. progress reports whether any batch was stored.
+func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (progress bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := client.Stream(ctx)
+	if err != nil {
+		return false, fmt.Errorf("open stream: %w", err)
+	}
+	if err := st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Hello{Hello: u.hello}}); err != nil {
+		return false, fmt.Errorf("send hello: %w", err)
+	}
+
+	slots := make(chan struct{}, maxInFlight)
+	recvErr := make(chan error, 1)
+	acked := false
+	go func() {
+		defer cancel() // Unblocks the sender when the server goes away.
+		for {
+			resp, err := st.Recv()
+			if err != nil {
+				recvErr <- err
+				return
+			}
+			if resp.GetAckSeq() == 0 { // Acknowledges the hello.
+				u.metrics.connected.Set(1)
+				u.log.Info("connected to server", "server", u.target)
+				continue
+			}
+			acked = true
+			u.spool.Ack(batchID{resp.GetAckBootId(), resp.GetAckSeq()})
+			<-slots
+		}
+	}()
+
+	err = u.sendAll(ctx, st, slots)
+	cancel()
+	// The receiver holds the server's status, which explains more than the
+	// sender's EOF.
+	if rerr := <-recvErr; err == nil || !errors.Is(rerr, context.Canceled) {
+		err = rerr
+	}
+	return acked, err
+}
+
+func (u *Uplink) sendAll(ctx context.Context, st pb.CollectorService_StreamClient, slots chan struct{}) error {
+	var last batchID
+	for {
+		b, err := u.spool.Next(ctx, last)
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("send batch: %w", ctx.Err())
+		case slots <- struct{}{}:
+		}
+		if err := st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}); err != nil {
+			return fmt.Errorf("send batch: %w", err)
+		}
+		last = batchID{b.GetBootId(), b.GetSeq()}
+	}
+}

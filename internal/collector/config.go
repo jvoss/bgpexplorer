@@ -1,0 +1,219 @@
+package collector
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/bmp"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
+)
+
+const defaultSpoolLimit = 10 << 30
+
+var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
+
+// Config is the collector's YAML configuration.
+type Config struct {
+	ID       string `yaml:"id"`
+	Location string `yaml:"location"`
+
+	Server struct {
+		Address  string `yaml:"address"`
+		CA       string `yaml:"ca"`
+		Cert     string `yaml:"cert"`
+		Key      string `yaml:"key"`
+		Name     string `yaml:"name"`
+		Insecure bool   `yaml:"insecure"`
+	} `yaml:"server"`
+
+	Spool struct {
+		Dir      string `yaml:"dir"`
+		MaxBytes int64  `yaml:"max_bytes"`
+	} `yaml:"spool"`
+
+	Metrics struct {
+		Listen string `yaml:"listen"`
+	} `yaml:"metrics"`
+
+	BGP struct {
+		ASN         uint32     `yaml:"asn"`
+		RouterID    string     `yaml:"router_id"`
+		Listen      []string   `yaml:"listen"`
+		MaxPrefixes int        `yaml:"max_prefixes"`
+		Neighbors   []Neighbor `yaml:"neighbors"`
+	} `yaml:"bgp"`
+
+	BMP struct {
+		Listen  string      `yaml:"listen"`
+		Routers []BMPRouter `yaml:"routers"`
+	} `yaml:"bmp"`
+}
+
+// Neighbor is a BGP peer in the YAML file.
+type Neighbor struct {
+	Name         string        `yaml:"name"`
+	Address      string        `yaml:"address"` // An address, or a prefix for dynamic peers.
+	ASN          uint32        `yaml:"asn"`
+	LocalASN     uint32        `yaml:"local_asn"`
+	PasswordFile string        `yaml:"password_file"`
+	Families     []string      `yaml:"families"`
+	AddPath      bool          `yaml:"add_path"`
+	HoldTime     time.Duration `yaml:"hold_time"`
+	Connect      bool          `yaml:"connect"`
+	Port         uint16        `yaml:"port"`
+	TTLSecurity  uint8         `yaml:"ttl_security"`
+}
+
+// BMPRouter admits a router to the BMP station.
+type BMPRouter struct {
+	Name    string `yaml:"name"`
+	Address string `yaml:"address"`
+}
+
+// LoadConfig reads and validates a configuration file. Unknown keys are
+// errors, so a typo cannot quietly disable a setting.
+func LoadConfig(path string) (*Config, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // operator-supplied path
+	if err != nil {
+		return nil, fmt.Errorf("read configuration: %w", err)
+	}
+	c := &Config{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("invalid configuration %s: %w", path, err)
+	}
+	return c, nil
+}
+
+func (c *Config) validate() error {
+	if !idPattern.MatchString(c.ID) {
+		return errors.New("id must be 1 to 63 lowercase letters, digits, dots or dashes")
+	}
+	if c.Server.Address == "" {
+		return errors.New("server.address is required")
+	}
+	if !c.Server.Insecure && (c.Server.CA == "" || c.Server.Cert == "" || c.Server.Key == "") {
+		return errors.New("server.ca, server.cert and server.key are required")
+	}
+	if c.Spool.Dir == "" {
+		return errors.New("spool.dir is required")
+	}
+	if c.Spool.MaxBytes == 0 {
+		c.Spool.MaxBytes = defaultSpoolLimit
+	}
+	if len(c.BGP.Neighbors) == 0 && c.BMP.Listen == "" {
+		return errors.New("configure bgp.neighbors, bmp.listen, or both")
+	}
+	if len(c.BGP.Neighbors) > 0 {
+		sc, err := c.Speaker()
+		if err != nil {
+			return err
+		}
+		if err := sc.Validate(); err != nil {
+			return fmt.Errorf("bgp: %w", err)
+		}
+	}
+	_, err := c.BMPRouters()
+	return err
+}
+
+// Speaker converts the BGP section, reading password files.
+func (c *Config) Speaker() (speaker.Config, error) {
+	sc := speaker.Config{ASN: c.BGP.ASN}
+	var err error
+	if sc.RouterID, err = netip.ParseAddr(c.BGP.RouterID); err != nil {
+		return sc, fmt.Errorf("bgp.router_id: %w", err)
+	}
+	listen := c.BGP.Listen
+	if len(listen) == 0 {
+		listen = []string{"0.0.0.0:179", "[::]:179"}
+	}
+	for _, l := range listen {
+		ap, err := netip.ParseAddrPort(l)
+		if err != nil {
+			return sc, fmt.Errorf("bgp.listen: %w", err)
+		}
+		sc.Listen = append(sc.Listen, ap)
+	}
+	for _, n := range c.BGP.Neighbors {
+		sn, err := n.convert()
+		if err != nil {
+			return sc, fmt.Errorf("neighbor %s: %w", n.Address, err)
+		}
+		sc.Neighbors = append(sc.Neighbors, sn)
+	}
+	return sc, nil
+}
+
+func (n *Neighbor) convert() (speaker.Neighbor, error) {
+	out := speaker.Neighbor{
+		Name: n.Name, ASN: n.ASN, LocalASN: n.LocalASN, AddPath: n.AddPath, HoldTime: n.HoldTime,
+		Connect: n.Connect, Port: n.Port, TTLSecurity: n.TTLSecurity,
+	}
+	var err error
+	if out.Prefix, err = parsePrefix(n.Address); err != nil {
+		return out, err
+	}
+	if n.PasswordFile != "" {
+		b, err := os.ReadFile(n.PasswordFile)
+		if err != nil {
+			return out, fmt.Errorf("read password: %w", err)
+		}
+		if out.Password = strings.TrimSpace(string(b)); out.Password == "" {
+			return out, fmt.Errorf("password file %s is empty", n.PasswordFile)
+		}
+	}
+	names := n.Families
+	if len(names) == 0 {
+		names = bgpdecode.AllFamilies()
+	}
+	out.Families = make([]bgp.Family, len(names))
+	for i, name := range names {
+		if out.Families[i], err = bgpdecode.ParseFamily(name); err != nil {
+			return out, fmt.Errorf("families: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// BMPRouters converts the BMP admission list.
+func (c *Config) BMPRouters() ([]bmp.Router, error) {
+	out := make([]bmp.Router, 0, len(c.BMP.Routers))
+	for _, r := range c.BMP.Routers {
+		p, err := parsePrefix(r.Address)
+		if err != nil {
+			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
+		}
+		out = append(out, bmp.Router{Name: r.Name, Prefix: p})
+	}
+	return out, nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return p, fmt.Errorf("parse prefix: %w", err)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("parse address: %w", err)
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
