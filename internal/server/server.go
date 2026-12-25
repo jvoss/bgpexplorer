@@ -126,6 +126,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		return obs.Serve(ctx, c.MetricsListen, reg, func(context.Context) error { return nil })
 	})
 	hub := live.NewHub(meta, log)
+	nb := netbox.New(meta, box, reg)
 	if c.has(RoleAPI) || c.has(RoleIngest) {
 		g.Go(func() error { obs.Keep(ctx, log, "change feed", hub.Run); return nil })
 	}
@@ -149,7 +150,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		if c.SSO != nil {
 			ac.SSO = sso.New(c.SSO)
 		}
-		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Bogons: space, Box: box, Sender: sender, Hub: hub, Outside: outside, NetBox: netbox.New(meta, box, reg), Closing: ctx.Done()}, ac, reg, log)
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Bogons: space, Box: box, Sender: sender, Hub: hub, Outside: outside, NetBox: nb, Closing: ctx.Done()}, ac, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -205,6 +206,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, space, c.Detect, log),
 			Monitors:  monitor.New(routes, meta, outside, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
+			NetBox:    nb,
 			Retention: c.Retention, AuditDays: c.AuditDays, UnusedDays: c.UnusedDays, Log: log, Stats: jobs.NewStats(reg)}
 		g.Go(func() error { return runner.Run(ctx) })
 	}

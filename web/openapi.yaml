@@ -2687,6 +2687,27 @@ components:
           type: string
         enabled:
           type: boolean
+        places:
+          description: The field of NetBox that gives routers their location, where nobody set one here. Left out, none does
+          enum:
+            - site
+            - location
+            - site-group
+            - region
+            - facility
+            - site-custom
+            - device-custom
+          type: string
+        places_every:
+          description: Minutes between two syncs. Left out, 60. New routers are looked up within a minute
+          format: int64
+          maximum: 10080
+          minimum: 5
+          type: integer
+        places_field:
+          description: Name of the custom field, for site-custom and device-custom
+          maxLength: 100
+          type: string
         ranges:
           description: The only addresses that NetBox is asked about
           items:
@@ -2717,6 +2738,27 @@ components:
           type: boolean
         has_token:
           type: boolean
+        places:
+          description: The field of NetBox that gives routers their location, where nobody set one here. Left out, none does
+          enum:
+            - site
+            - location
+            - site-group
+            - region
+            - facility
+            - site-custom
+            - device-custom
+          type: string
+        places_every:
+          description: Minutes between two syncs. Left out, 60. New routers are looked up within a minute
+          format: int64
+          maximum: 10080
+          minimum: 5
+          type: integer
+        places_field:
+          description: Name of the custom field, for site-custom and device-custom
+          maxLength: 100
+          type: string
         ranges:
           description: The only addresses that NetBox is asked about
           items:
@@ -3283,7 +3325,7 @@ components:
           format: int64
           type: integer
         location:
-          description: "Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges"
+          description: "Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox"
           type: string
         rib:
           type: string
@@ -3455,6 +3497,22 @@ components:
       required:
         - routers
         - kind
+      type: object
+    PlacesOut:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/RouterLocation"
+          type: array
+        problem:
+          description: Why the last sync did not work
+          type: string
+        synced_at:
+          format: date-time
+          type: string
+      required:
+        - items
       type: object
     Point:
       additionalProperties: false
@@ -3842,6 +3900,29 @@ components:
           type: string
       required:
         - items
+      type: object
+    RouterLocation:
+      additionalProperties: false
+      properties:
+        address:
+          type: string
+        device:
+          description: What NetBox calls it
+          type: string
+        given:
+          description: Location that was set here, which comes first
+          type: string
+        location:
+          description: The one that counts
+          type: string
+        netbox:
+          description: Location from NetBox
+          type: string
+        router:
+          type: string
+      required:
+        - router
+        - address
       type: object
     RuleInput:
       additionalProperties: false
@@ -9402,6 +9483,137 @@ paths:
         - key: []
         - session: []
       summary: What NetBox knows about addresses
+      tags:
+        - NetBox
+  /api/v1/netbox/places:
+    get:
+      description: Requires the viewer role.
+      operationId: netbox-places
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlacesOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Where NetBox says that the routers are
+      tags:
+        - NetBox
+  /api/v1/netbox/places/preview:
+    post:
+      description: Requires the admin role.
+      operationId: preview-netbox-places
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetBoxInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlacesOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Show which locations a setting would give, without saving it
+      tags:
+        - NetBox
+  /api/v1/netbox/places/sync:
+    post:
+      description: Requires the admin role.
+      operationId: sync-netbox-places
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Look up all routers in NetBox now
       tags:
         - NetBox
   /api/v1/netbox/prefixes:

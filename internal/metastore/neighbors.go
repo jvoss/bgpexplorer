@@ -177,9 +177,8 @@ func (s *Store) ConfigReported(ctx context.Context, collector, revision, problem
 }
 
 // DescribeRouter updates what is known about a router whose sessions stay up.
-// locate finds a location for a router that has none.
 func (s *Store) DescribeRouter(ctx context.Context, collector, source, router, location string, addresses []string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE peers SET location = $4, addresses = coalesce($5::text[], '{}')
+	_, err := s.pool.Exec(ctx, `UPDATE peers SET given_location = $4, location = `+placed("$4", "$3")+`, addresses = coalesce($5::text[], '{}')
 		WHERE collector = $1 AND source = $2 AND router = $3`, collector, source, router, location, addresses)
 	return wrap("describe router", err)
 }

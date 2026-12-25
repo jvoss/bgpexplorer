@@ -343,6 +343,56 @@ test("NetBox", async () => {
   });
 });
 
+test("NetBox tells where routers are", async () => {
+  const settings = {
+    url: "https://netbox.example.net",
+    enabled: true,
+    ranges: ["10.0.0.0/8"],
+    has_token: true,
+    ca: "",
+    places_every: 45,
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  on("GET /netbox", settings);
+  const items = [
+    { router: "rr1", address: "10.0.0.1", device: "ber-rr1", netbox: "Berlin", location: "Berlin" },
+    { router: "rr2", address: "10.0.0.2", netbox: "Paris", given: "Lyon", location: "Lyon" },
+  ];
+  on("POST /netbox/places/preview", { items });
+  const { user } = await open("/admin/netbox");
+  expect(screen.queryByText("Locations from NetBox")).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Location of a router comes from"), "Region");
+  expect(screen.queryByLabelText("Name of the custom field")).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Location of a router comes from"), "Custom field of the site");
+  await fill(user, "Name of the custom field", "city");
+  await press(user, "Preview locations");
+  expect(await screen.findByText("Lyon, set here")).toBeInTheDocument();
+  expect(screen.getByText("Not found")).toBeInTheDocument();
+  expect(last("POST").body).toMatchObject({ places: "site-custom", places_field: "city", places_every: 45 });
+
+  await user.selectOptions(screen.getByLabelText("Sync"), "Every day");
+  on("PUT /netbox", {});
+  on("GET /netbox", {
+    ...settings,
+    places: "site-custom",
+    places_field: "city",
+    places_every: 1440,
+    updated_at: "2026-01-02T00:00:00Z",
+  });
+  on("GET /netbox/places", { items, problem: "NetBox refused the token" });
+  await press(user, "Save settings");
+  expect(await screen.findByText(/The first sync starts/)).toBeInTheDocument();
+  expect(last("PUT").body).toMatchObject({ places_every: 1440 });
+  expect(screen.getByText(/did not work: NetBox refused/)).toBeInTheDocument();
+  on("GET /netbox/places", { items, synced_at: new Date().toISOString() });
+  on("POST /netbox/places/sync", {});
+  await press(user, "Sync now");
+  expect(await screen.findByText(/1 of 2 routers found/)).toBeInTheDocument();
+  on("POST /netbox/places/sync", refuse(502, "The locations were kept as they are."));
+  await press(user, "Sync now");
+  expect(await screen.findByText("The locations were kept as they are.")).toBeInTheDocument();
+});
+
 test("the audit log leads from one entry to all of a person", async () => {
   const [e] = recording<{ items: AuditEntry[] }>("GET /audit").items as [AuditEntry];
   on("GET /audit", { items: [{ ...e, actor: "ada", detail: { a: "b", c: [1] } }] });

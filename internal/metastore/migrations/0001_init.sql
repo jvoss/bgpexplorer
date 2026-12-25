@@ -159,6 +159,9 @@ CREATE TABLE peers (
     families    text[] NOT NULL,
     addresses   text[] NOT NULL DEFAULT '{}',
     location    text NOT NULL DEFAULT '',
+    -- What the peering or a location's ranges say. Where that is empty, the
+    -- location comes from router_places.
+    given_location text NOT NULL DEFAULT '',
     -- What is watched, whichever collector does it.
     view        text NOT NULL,
     up          boolean NOT NULL,
@@ -275,8 +278,22 @@ CREATE TABLE netbox (
     token      bytea NOT NULL, -- Encrypted.
     ca         text NOT NULL DEFAULT '',
     ranges     cidr[] NOT NULL DEFAULT '{}',
+    -- Which field gives routers their location. Empty means none. The custom ones
+    -- need the name of the field.
+    places       text NOT NULL DEFAULT '' CHECK (places IN ('', 'site', 'location', 'site-group', 'region', 'facility', 'site-custom', 'device-custom')),
+    places_field text NOT NULL DEFAULT '',
+    places_every integer NOT NULL DEFAULT 60 CHECK (places_every BETWEEN 5 AND 10080), -- Minutes.
+    places_error text NOT NULL DEFAULT '',
     updated_by text NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Where NetBox says that routers are. An empty location was looked up in vain.
+CREATE TABLE router_places (
+    router    text PRIMARY KEY,
+    device    text NOT NULL,
+    location  text NOT NULL,
+    synced_at timestamptz NOT NULL DEFAULT now()
 );
 
 -- What guests and the groups of an identity provider may do. The rule with the
@@ -407,6 +424,7 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATE
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_places FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');

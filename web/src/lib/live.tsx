@@ -64,6 +64,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   sources: { lookups: 0 },
   outside: { lookups: 0 },
   netbox: { lookups: 0 },
+  "netbox-places": { lookups: 0, network: 5000 },
   "netbox-address": { lookups: 0 },
   "netbox-prefixes": { lookups: 0 },
   destinations: { alerts: 500 },

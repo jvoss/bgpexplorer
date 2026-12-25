@@ -1378,6 +1378,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/netbox/places": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Where NetBox says that the routers are
+     * @description Requires the viewer role.
+     */
+    get: operations["netbox-places"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/netbox/places/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Show which locations a setting would give, without saving it
+     * @description Requires the admin role.
+     */
+    post: operations["preview-netbox-places"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/netbox/places/sync": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Look up all routers in NetBox now
+     * @description Requires the admin role.
+     */
+    post: operations["sync-netbox-places"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/netbox/prefixes": {
     parameters: {
       query?: never;
@@ -3115,6 +3175,18 @@ export interface components {
       /** @description Certificate authority in PEM format. Empty means the public ones */
       ca: string;
       enabled: boolean;
+      /**
+       * @description The field of NetBox that gives routers their location, where nobody set one here. Left out, none does
+       * @enum {string}
+       */
+      places?: "site" | "location" | "site-group" | "region" | "facility" | "site-custom" | "device-custom";
+      /**
+       * Format: int64
+       * @description Minutes between two syncs. Left out, 60. New routers are looked up within a minute
+       */
+      places_every?: number;
+      /** @description Name of the custom field, for site-custom and device-custom */
+      places_field?: string;
       /** @description The only addresses that NetBox is asked about */
       ranges: string[];
       /** @description A token that may only read. Leave it out to keep the current one */
@@ -3127,6 +3199,18 @@ export interface components {
       ca: string;
       enabled: boolean;
       has_token: boolean;
+      /**
+       * @description The field of NetBox that gives routers their location, where nobody set one here. Left out, none does
+       * @enum {string}
+       */
+      places?: "site" | "location" | "site-group" | "region" | "facility" | "site-custom" | "device-custom";
+      /**
+       * Format: int64
+       * @description Minutes between two syncs. Left out, 60. New routers are looked up within a minute
+       */
+      places_every?: number;
+      /** @description Name of the custom field, for site-custom and device-custom */
+      places_field?: string;
       /** @description The only addresses that NetBox is asked about */
       ranges: string[];
       /** Format: date-time */
@@ -3393,7 +3477,7 @@ export interface components {
       live_copies: number;
       /** Format: int64 */
       local_asn: number;
-      /** @description Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges */
+      /** @description Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox */
       location?: string;
       rib: string;
       router: string;
@@ -3473,6 +3557,13 @@ export interface components {
       router?: string;
       /** Format: int64 */
       routers: number;
+    };
+    PlacesOut: {
+      items: components["schemas"]["RouterLocation"][];
+      /** @description Why the last sync did not work */
+      problem?: string;
+      /** Format: date-time */
+      synced_at?: string;
     };
     Point: {
       text: string;
@@ -3626,6 +3717,18 @@ export interface components {
     RoutePage: {
       items: components["schemas"]["Route"][];
       next_cursor?: string;
+    };
+    RouterLocation: {
+      address: string;
+      /** @description What NetBox calls it */
+      device?: string;
+      /** @description Location that was set here, which comes first */
+      given?: string;
+      /** @description The one that counts */
+      location?: string;
+      /** @description Location from NetBox */
+      netbox?: string;
+      router: string;
     };
     RuleInput: {
       /**
@@ -9561,6 +9664,185 @@ export interface operations {
       };
       /** @description Unprocessable Entity */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "netbox-places": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlacesOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "preview-netbox-places": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NetBoxInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlacesOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "sync-netbox-places": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };

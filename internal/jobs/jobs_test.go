@@ -53,7 +53,8 @@ func TestRunner(t *testing.T) {
 	require.Eventually(t, func() bool {
 		rs, _, err := routes.Routes(ctx, &routestore.Filter{}, "", 10)
 		k, err2 := routes.LastKeyframe(ctx)
-		return err == nil && err2 == nil && len(rs) == 1 && rs[0].NLRI == "10.3.0.0/16" && !k.IsZero()
+		ps, err3 := meta.Peers(ctx) // The sweep marks the session last.
+		return err == nil && err2 == nil && err3 == nil && len(ps) == 2 && ps[1].Synced && !ps[0].Up && len(rs) == 1 && rs[0].NLRI == "10.3.0.0/16" && !k.IsZero()
 	}, 20*time.Second, 50*time.Millisecond)
 	cancel()
 	require.NoError(t, <-done)

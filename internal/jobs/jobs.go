@@ -15,6 +15,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/monitor"
+	"github.com/jvoss/bgpexplorer/internal/netbox"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
@@ -35,6 +36,7 @@ type Runner struct {
 	Detector  *detect.Detector
 	Monitors  *monitor.Runner
 	Alerts    *alert.Dispatcher
+	NetBox    *netbox.Client
 	Retention routestore.Retention
 	// Days to keep the audit log, and unused accounts of an identity provider.
 	AuditDays, UnusedDays int
@@ -94,6 +96,7 @@ func (r *Runner) work(ctx context.Context) {
 	every("run monitors", time.Minute, r.Monitors.Run)
 	g.Go(func() error { obs.Keep(ctx, r.Log, "live feed", r.Monitors.Follow); return nil })
 	every("send alerts", 5*time.Second, r.Alerts.Run)
+	every("place routers", time.Minute, func(ctx context.Context, now time.Time) error { return r.NetBox.Sync(ctx, r.Meta, now, false) })
 	every("keyframe", 10*time.Minute, r.Keyframe)
 	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
 	every("prune", time.Hour, r.prune)

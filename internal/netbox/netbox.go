@@ -148,6 +148,10 @@ func (c *Client) open(ctx context.Context) (*conn, error) {
 	if !n.Enabled {
 		return nil, ErrOff
 	}
+	return c.dial(&n)
+}
+
+func (c *Client) dial(n *metastore.NetBox) (*conn, error) {
 	token, err := c.box.OpenText(TokenPurpose, n.Token)
 	if err != nil {
 		return nil, err

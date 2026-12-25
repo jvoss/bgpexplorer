@@ -107,6 +107,19 @@ Under Administration, NetBox. Give an address, a token that may only read, and
 the ranges that NetBox knows about. Next hops, router addresses and prefixes in
 these ranges then show their device, interface, description, tenant and site.
 
+NetBox can also say where routers are, so that nobody has to map them by hand.
+Choose the field that holds your name for a place: the site, the location inside
+it, the site group, the region, the facility, or a custom field of the site or
+the device. **Preview locations** shows the result before you save.
+
+- A router is found by the address of its session, or by its other addresses.
+- A location that is set here, on a peer or by address range, always comes first.
+- Locations are copied, not read live, so they stay when NetBox is down. New
+  routers are looked up within a minute, the others as often as you choose.
+- If NetBox suddenly knows fewer than half of the routers, nothing changes and
+  the page says so. **Sync now** applies it anyway.
+- The token must be able to read devices, virtual machines and sites.
+
 ## Prometheus
 
 The server serves metrics on port 9100, collectors on the port in

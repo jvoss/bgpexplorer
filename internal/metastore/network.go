@@ -72,7 +72,7 @@ type Peer struct {
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
-	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges"`
+	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its peering entry, by a location's address ranges, or in NetBox"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`
@@ -225,10 +225,10 @@ func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, view, up, since, session_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, $17, true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, up, since, session_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false
 			WHERE peers.session_id < excluded.session_id`,
 			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view()); err != nil {

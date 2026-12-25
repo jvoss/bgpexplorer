@@ -45,6 +45,7 @@ export type Group = Schemas["Group"];
 export type APIKey = Schemas["APIKey"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type NetBoxSettings = Schemas["NetBoxOut"];
+export type RouterLocation = Schemas["RouterLocation"];
 export type NetBoxInput = Schemas["NetBoxInput"];
 export type NetBoxAddress = Schemas["NetBoxAddress"];
 export type NetBoxPrefix = Schemas["NetBoxPrefix"];
