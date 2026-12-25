@@ -1,0 +1,31 @@
+# Security
+
+Report problems privately to the maintainers, not in a public issue.
+
+## What it protects
+
+Routing tables show a network's customers, structure and weak spots. The
+databases also hold BGP passwords, tokens and people's names.
+
+| Threat | Answer |
+| --- | --- |
+| A router sends broken or endless data | Limits for prefixes, message sizes and memory per session, RFC 7606 handling, damping. A failure stays within its session |
+| Somebody injects routes | Collectors accept only configured peers, with MD5 and TTL security where the router supports them. They never announce anything |
+| A stolen collector | Its certificate allows writing under its own name only. It cannot read |
+| Reading more than allowed (OWASP API1, API3, API5) | Every operation declares a role. Limits of guests and groups are part of each query. Tests walk every operation as every role |
+| Stolen sessions and forged requests | Cookies are `__Host-`, HttpOnly and SameSite=Strict, writes need the site's own origin, sessions are stored as hashes and end after a time without use |
+| Guessing passwords | Argon2id, limits per address and account, the same answer for unknown names |
+| Overload (API4) | Limits per caller, page sizes, query time and memory, and separate limits for guests |
+| Requests to inside addresses (API7) | Webhooks reach public addresses only, checked after name resolution, unless `BGPX_WEBHOOK_ALLOW` names the range. Redirects are not followed |
+| Leaking plans to outside sources | Nothing is asked unless a source is on, private addresses never unless allowed, and ranges can restrict it further |
+| Script injection | A strict content security policy without inline scripts, no outside resources |
+| Secrets in the database | BGP passwords, tokens and webhook secrets are encrypted with `BGPX_SECRET_KEY`. They are never returned |
+| Supply chain | Few dependencies, locked versions, distroless images, actions pinned by hash |
+
+## What you have to do
+
+- Serve the web interface with TLS.
+- Keep the metrics port, 9100 and 9101, inside. It has no authentication.
+- Let only your routers reach 179 and 11019. BMP has no authentication of its
+  own, so the network has to provide it.
+- Keep `pki/ca.key` offline.

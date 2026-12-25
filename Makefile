@@ -32,8 +32,7 @@ help: ## Show this help
 
 .PHONY: dev
 dev: ## Build and start the lab, or apply changes to a running one
-	@# One image after the other. Many at once have crashed Docker 29.
-	@for s in $$($(COMPOSE) config --services); do $(COMPOSE) build $$s || exit 1; done
+	@$(MAKE) --no-print-directory images
 	$(COMPOSE) up -d --wait server
 	@for u in admin viewer; do printf '%s\n' "$$PASSWORD" | $(COMPOSE) exec -T server /bgpx-server user create $$u $$u || exit 1; done
 	$(COMPOSE) up -d
@@ -112,4 +111,5 @@ test-clean: ## Remove the databases that the Go tests use
 
 .PHONY: images
 images: ## Build the container images only
-	$(COMPOSE) build
+	@# One after the other. Building them together has crashed Docker 29.
+	@for s in setup server collector-1; do $(COMPOSE) build $$s || exit 1; done

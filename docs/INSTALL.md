@@ -1,0 +1,109 @@
+# Installing
+
+You need PostgreSQL 17, ClickHouse 25.8, one server and at least one collector.
+The images are built from the `Dockerfile`, targets `server` and `collector`.
+They run as an unprivileged user without a shell.
+
+## 1. Certificates for collectors
+
+Collectors and the server identify each other with certificates of a small
+authority that only bgpexplorer uses.
+
+```sh
+bgpx-server pki init pki
+bgpx-server pki issue pki server ingest.example.net     # what collectors connect to
+bgpx-server pki issue pki fra-1                         # one for each collector ID
+```
+
+Keep `pki/ca.key` offline. A collector can only send data under the name in its
+own certificate.
+
+## 2. Server
+
+The least it needs:
+
+```sh
+BGPX_POSTGRES_DSN='postgres://bgpx:…@db.example.net/bgpx?sslmode=verify-full'
+BGPX_CLICKHOUSE_DSN='clickhouse://bgpx:…@ch.example.net:9440/bgpx?secure=true'
+BGPX_INGEST_CA=/etc/bgpx/ca.crt
+BGPX_INGEST_CERT=/etc/bgpx/server.crt
+BGPX_INGEST_KEY=/etc/bgpx/server.key
+BGPX_TLS_CERT=/etc/bgpx/web.crt
+BGPX_TLS_KEY=/etc/bgpx/web.key
+BGPX_SECRET_KEY='…'        # openssl rand -base64 32
+```
+
+Every setting can also come from a file: `BGPX_POSTGRES_DSN_FILE=/run/secrets/dsn`.
+The server creates and updates its tables when it starts. Then make the first
+administrator. The password is read from standard input:
+
+```sh
+bgpx-server user create ada admin
+```
+
+`BGPX_SECRET_KEY` encrypts stored passwords of BGP sessions, tokens and webhook
+secrets. If you lose it, those have to be entered again.
+
+Behind a proxy that ends TLS, set `BGPX_ALLOW_PLAIN_HTTP=true` and name the
+proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
+proxy must not buffer `/api/v1/stream`, which carries the live updates.
+
+PgBouncer works only in session mode, because the server uses `LISTEN` and
+advisory locks.
+
+## 3. Collectors
+
+```yaml
+id: fra-1                 # the name in its certificate
+location: Frankfurt       # for routers without a location of their own
+server:
+  address: ingest.example.net:7443
+  ca: /etc/bgpx/ca.crt
+  cert: /etc/bgpx/fra-1.crt
+  key: /etc/bgpx/fra-1.key
+spool:
+  dir: /var/lib/bgpx
+bgp:
+  asn: 64500
+  router_id: 192.0.2.10
+bmp:
+  listen: 0.0.0.0:11019
+```
+
+`bgpx-collector -check -config collector.yaml` checks a file. Peers can stand in
+this file, or be managed in the web interface under "Peering" and through the
+API without a restart. See [Routers](ROUTERS.md).
+
+[deploy/collector](../deploy/collector) holds a compose file for a collector on
+a host of its own.
+
+### Two collectors for redundancy
+
+Give both the same location and let each router peer with both. Every router's
+path counts once, however many collectors report it. If one collector stops,
+the other one's data stays, and no alarm says that routes were lost.
+
+## 4. Kubernetes
+
+[deploy/kubernetes](../deploy/kubernetes) is a Kustomize base:
+
+- `web` answers people and tools, `ingest` takes data from collectors, and
+  `jobs` runs detection, monitors and alerts. Web and ingest can have any number
+  of replicas. One replica of `jobs` works and the others wait.
+- One StatefulSet for each collector, with a volume for its spool.
+- Network policies, disruption budgets, and rules for the Prometheus operator
+  in `monitoring/`.
+
+Bring your own PostgreSQL and ClickHouse. Fill in the secrets that
+`secrets.example.yaml` lists, then `kubectl apply -k deploy/kubernetes`.
+
+Routers must see the collector under a stable address, and the collector must
+see the routers' own addresses. Either use a LoadBalancer with
+`externalTrafficPolicy: Local`, as in the example, or `hostNetwork: true` on
+dedicated nodes. TTL security and MD5 passwords usually need `hostNetwork`.
+
+## Upgrades
+
+Upgrade the server first, then the collectors. Collectors keep what they receive
+on disk meanwhile. `bgpx-server migrate` updates the tables without starting,
+for example as a job before a rollout.

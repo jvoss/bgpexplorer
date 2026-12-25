@@ -1,0 +1,94 @@
+# Access
+
+Everything needs credentials except what an access rule opens for guests. The
+web interface has no way in that the API does not have.
+
+| Role | Can do |
+| --- | --- |
+| Limited | See the global table, VRFs and history that an access rule names |
+| Viewer | See everything about routes |
+| Operator | Also manage peers, locations, VRFs, AS names, monitors and alert rules, and handle anomalies |
+| Administrator | Also manage people, access rules, alert receivers and integrations |
+
+## Accounts of its own
+
+Good for the first administrator and for small teams. Add them under
+Administration, People. Passwords are at least 12 characters and stored with
+Argon2id. The last local administrator cannot be removed.
+
+## Single sign-on
+
+OpenID Connect, with any provider that supports the authorization code flow:
+
+```sh
+BGPX_PUBLIC_URL=https://bgp.example.net
+BGPX_OIDC_ISSUER=https://id.example.net/realms/staff
+BGPX_OIDC_CLIENT_ID=bgpexplorer
+BGPX_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc
+BGPX_OIDC_NAME='Example ID'          # the text on the button
+BGPX_SSO_ADMINS=noc-leads            # groups
+```
+
+Register `https://bgp.example.net/api/v1/auth/sso/callback` as redirect address.
+Groups come from the claim `groups`, or the one in `BGPX_OIDC_GROUPS_CLAIM`.
+Somebody whose groups match nothing is turned away.
+
+Set `BGPX_SSO_ADMINS` for the first access. Everything else can then be done
+with access rules in the web interface.
+
+- **Microsoft Entra ID** leaves out groups for people who have many of them.
+  Send only the groups assigned to the application, or use app roles and set
+  `BGPX_OIDC_GROUPS_CLAIM=roles`.
+- **SAML** works through a bridge such as Keycloak, or through a proxy that
+  signs people in and sets headers: `BGPX_PROXY_AUTH_USER_HEADER`,
+  `BGPX_PROXY_AUTH_GROUPS_HEADER` and `BGPX_PROXY_AUTH_FROM`. Headers from any
+  other address are ignored. Make sure that nobody can reach the server from
+  that address without going through the proxy.
+- `BGPX_DISABLE_PASSWORD_LOGIN=true` leaves only single sign-on.
+
+Groups are read at each sign-in. Rules apply at once, also to people who are
+signed in.
+
+## Guests and groups
+
+An access rule under Administration, Access rules applies to guests, or to one
+or more groups. It gives a role, or limited access: the global table (with or
+without private addresses, and only within ranges if you like), chosen VRFs,
+searching, and history. If several rules match, the most powerful one counts.
+
+A public looking glass is one rule for guests. A customer portal is one rule for
+each customer's group, limited to their VRFs. Guests have limits of their own on
+the number of requests, so that they cannot slow the others down.
+
+Limits are applied inside every database query rather than to its results, and a
+new part of the API stays closed to guests until somebody opens it in the code.
+
+## API keys
+
+```sh
+curl -H 'Authorization: Bearer bgpx_…' https://bgp.example.net/api/v1/auth/me
+```
+
+- **Personal keys.** Everyone who is signed in can make them on the page under
+  their name. A key can do what its owner can do at that moment, never more, and
+  can be limited to reading. It stops with the account.
+- **Shared keys** for tools, made by administrators. They have a role and
+  belong to nobody.
+
+| Setting | Effect |
+| --- | --- |
+| `BGPX_API_KEYS_WITHOUT_EXPIRY=true` | Allows keys that never expire. Off by default |
+| `BGPX_API_KEYS_PAUSE_DAYS=90` | Personal keys of single sign-on users pause when their owner has not signed in for so long. Off by default |
+| `BGPX_DISABLE_PERSONAL_API_KEYS=true` | Only administrators can make keys |
+
+The server learns that somebody left the company only at their next sign-in. If
+your identity provider is the only place where you close accounts, use the pause
+setting, short-lived keys, or disable the account here as well.
+
+Keys are stored as hashes and cannot make other keys.
+
+## Records
+
+Every sign-in and change is in the audit log for `BGPX_AUDIT_RETENTION_DAYS`.
+Single sign-on accounts that nobody used for `BGPX_SSO_FORGET_DAYS` are removed,
+except disabled ones and those with a usable API key.
