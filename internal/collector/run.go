@@ -51,6 +51,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Collector, error)
 	}
 	boot := uint64(time.Now().UnixNano())
 	c.pipeline = NewPipeline(c.spool, boot, cfg.BGP.MaxPrefixes, m, log)
+	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
 		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location},
 		c.spool, m, log)
@@ -71,6 +72,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Collector, error)
 			return nil, err
 		}
 		c.station = bmp.New(routers, c.pipeline, log)
+		c.station.SetTimeouts(0, cfg.BMP.IdleTimeout)
 		if err := c.station.Listen(ctx, cfg.BMP.Listen); err != nil {
 			return nil, fmt.Errorf("start BMP: %w", err)
 		}

@@ -7,8 +7,11 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +27,10 @@ var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("already exists")
 	ErrInUse    = errors.New("still in use")
+	// ErrUnavailable means that the database could not be asked.
+	ErrUnavailable = errors.New("PostgreSQL is unavailable")
+	// ErrDSN will not go away by trying again.
+	ErrDSN = errors.New("invalid PostgreSQL DSN")
 )
 
 // Advisory lock keys.
@@ -41,9 +48,10 @@ type Store struct {
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, errors.New("invalid PostgreSQL DSN") // The DSN holds a password.
+		return nil, ErrDSN // The DSN holds a password.
 	}
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "30000"
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open PostgreSQL: %w", err)
@@ -130,7 +138,10 @@ func (s *Store) Lead(ctx context.Context, f func(ctx context.Context)) error {
 			_, err := conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lockLeader)
 			return wrap("release leader lock", err)
 		case <-t.C:
-			if err := conn.Ping(ctx); err != nil && ctx.Err() == nil {
+			pctx, stop := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(pctx)
+			stop()
+			if err != nil && ctx.Err() == nil {
 				cancel() // The lock died with the connection; someone else may lead.
 				<-done
 				return wrap("keep leader lock", err)
@@ -157,8 +168,23 @@ func wrap(what string, err error) error {
 		return ErrConflict
 	case errors.As(err, &pe) && pe.Code == "23503":
 		return ErrNotFound
+	case unreachable(err):
+		return fmt.Errorf("%w: %s: %w", ErrUnavailable, what, err)
 	}
 	return fmt.Errorf("%s: %w", what, err)
+}
+
+func unreachable(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrUnavailable) {
+		return false
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) { // Shutting down, or out of connections.
+		return strings.HasPrefix(pe.Code, "57P") || pe.Code == "53300"
+	}
+	var ce *pgconn.ConnectError
+	var ne net.Error
+	return errors.As(err, &ce) || errors.As(err, &ne) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || pgconn.SafeToRetry(err)
 }
 
 func collect[T any](ctx context.Context, s *Store, sql string, args ...any) ([]T, error) {

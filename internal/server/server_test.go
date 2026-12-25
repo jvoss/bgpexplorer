@@ -103,6 +103,9 @@ func TestCommands(t *testing.T) {
 	require.Error(t, err)
 
 	web, metrics := free(t), free(t)
+	t.Setenv("BGPX_METRICS_LISTEN", metrics)
+	_, err = run(t, "", "health")
+	require.Error(t, err, "nothing runs yet")
 	t.Setenv("BGPX_HTTP_LISTEN", web)
 	t.Setenv("BGPX_METRICS_LISTEN", metrics)
 	t.Setenv("BGPX_INGEST_LISTEN", free(t))
@@ -120,6 +123,8 @@ func TestCommands(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode == http.StatusOK
 	}, 20*time.Second, 50*time.Millisecond)
+	_, err = run(t, "", "health")
+	require.NoError(t, err)
 	body := fmt.Sprintf(`{"username":%q,"password":%q}`, "root", "another long secret")
 	assert.Eventually(t, func() bool {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+web+"/api/v1/auth/login", strings.NewReader(body))
@@ -139,9 +144,16 @@ func TestCommands(t *testing.T) {
 func TestStartupFailures(t *testing.T) {
 	c, err := server.LoadConfig(env(map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://127.0.0.1:1/x", "BGPX_POSTGRES_DSN": "postgres://127.0.0.1:1/x", "BGPX_ROLES": "api"}))
 	require.NoError(t, err)
-	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "PostgreSQL")
+	soon := func() context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	require.ErrorContains(t, server.Run(soon(), c, quiet), "PostgreSQL", "it waits, but not after it was told to stop")
+	c.Postgres = "postgres://%zz"
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "invalid PostgreSQL DSN", "no use in waiting")
 	c.Postgres = testdb.MetaDSN(t)
-	require.Error(t, server.Run(t.Context(), c, quiet))
+	require.Error(t, server.Run(soon(), c, quiet))
 	c.ClickHouse, c.SecretKey = testdb.RoutesDSN(t), "short"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "32 characters")
 	c.SecretKey, c.Kafka.Brokers, c.Kafka.Username, c.Kafka.Mechanism = "", []string{"x"}, "u", "md5"

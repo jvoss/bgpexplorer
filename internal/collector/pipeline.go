@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,6 +21,11 @@ import (
 const (
 	maxBatchRoutes = 20000
 	flushInterval  = 500 * time.Millisecond
+	flapWindow     = time.Minute
+	heldPeriod     = 10 * time.Second
+	// DefaultFlapLimit is how often one route may change per minute before
+	// its changes are summed up.
+	DefaultFlapLimit = 30
 )
 
 // Sink stores a finished batch. It may block to apply backpressure.
@@ -31,8 +38,24 @@ type Sink interface {
 // (route refreshes, session resyncs) and unknown withdrawals at about 40 bytes
 // per route, where a full RIB would need hundreds.
 type ribState struct {
-	mu     sync.Mutex
-	routes map[uint64]uint64
+	mu      sync.Mutex
+	session uint64
+	closed  bool
+	routes  map[uint64]uint64
+
+	// A route that changes all the time would fill history by itself. After
+	// flapLimit changes in a minute only its latest state is recorded, every
+	// heldPeriod, until it calms down.
+	recent   map[uint64]int
+	window   time.Time
+	held     map[uint64]heldRoute
+	released time.Time
+	peer     *pb.Peer
+}
+
+type heldRoute struct {
+	route *pb.Route
+	attrs *pb.Attributes
 }
 
 // Pipeline implements speaker.Handler.
@@ -41,6 +64,8 @@ type Pipeline struct {
 	log         *slog.Logger
 	bootID      uint64
 	maxPrefixes int
+	flapLimit   int
+	heldPeriod  time.Duration
 	metrics     *Metrics
 
 	ribsMu sync.RWMutex
@@ -60,11 +85,17 @@ var _ speaker.Handler = (*Pipeline)(nil)
 // NewPipeline returns a pipeline. maxPrefixes of zero means no limit.
 func NewPipeline(sink Sink, bootID uint64, maxPrefixes int, m *Metrics, log *slog.Logger) *Pipeline {
 	p := &Pipeline{
-		sink: sink, log: log, bootID: bootID, maxPrefixes: maxPrefixes, metrics: m,
+		sink: sink, log: log, bootID: bootID, maxPrefixes: maxPrefixes, metrics: m, flapLimit: DefaultFlapLimit, heldPeriod: heldPeriod,
 		ribs: map[string]*ribState{},
 	}
 	p.reset()
 	return p
+}
+
+// SetDamping changes when changes of an unstable route are summed up, and how
+// often its state is then recorded. A limit below zero records everything.
+func (p *Pipeline) SetDamping(limit int, period time.Duration) {
+	p.flapLimit, p.heldPeriod = limit, period
 }
 
 // Run flushes partial batches periodically until stop closes, then once more.
@@ -76,7 +107,8 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 		case <-stop:
 			p.Flush()
 			return
-		case <-t.C:
+		case now := <-t.C:
+			p.release(now)
 			p.Flush()
 		}
 	}
@@ -92,69 +124,155 @@ func (p *Pipeline) Flush() {
 // PeerUp starts a fresh view of a peer.
 func (p *Pipeline) PeerUp(peer *pb.Peer) {
 	p.ribsMu.Lock()
-	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}}
+	old := p.ribs[peer.GetId()]
+	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, session: peer.GetSessionId(), peer: peer, released: time.Now()}
 	p.ribsMu.Unlock()
 	p.metrics.peers.Inc()
+	if old != nil { // Its connection has not noticed yet that it is dead.
+		p.discard(old)
+	}
 	p.control(&pb.Control{Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: peer}}})
 }
 
 // PeerDown discards a peer's state. The server withdraws its routes.
 func (p *Pipeline) PeerDown(peer *pb.Peer, reason string) {
 	p.ribsMu.Lock()
-	if rib := p.ribs[peer.GetId()]; rib != nil {
-		p.metrics.routes.Sub(float64(len(rib.routes)))
+	rib := p.ribs[peer.GetId()]
+	if rib == nil || rib.session != peer.GetSessionId() {
+		p.ribsMu.Unlock()
+		return // A newer session has taken over.
 	}
 	delete(p.ribs, peer.GetId())
 	p.ribsMu.Unlock()
-	p.metrics.peers.Dec()
+	p.discard(rib)
 	p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: reason}}})
+}
+
+func (p *Pipeline) discard(rib *ribState) {
+	rib.mu.Lock()
+	defer rib.mu.Unlock()
+	rib.closed = true
+	p.metrics.routes.Sub(float64(len(rib.routes)))
+	p.metrics.peers.Dec()
+}
+
+// rib finds the state of a session, or nil when a newer one replaced it.
+func (p *Pipeline) rib(peer *pb.Peer) *ribState {
+	p.ribsMu.RLock()
+	defer p.ribsMu.RUnlock()
+	if rib := p.ribs[peer.GetId()]; rib != nil && rib.session == peer.GetSessionId() {
+		return rib
+	}
+	return nil
 }
 
 // EndOfRib marks the initial table of a family as complete.
 func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
+	if p.rib(peer) == nil {
+		return
+	}
 	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
 }
 
 // Update records route changes, dropping those that change nothing.
 func (p *Pipeline) Update(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Route) error {
-	p.ribsMu.RLock()
-	rib := p.ribs[peer.GetId()]
-	p.ribsMu.RUnlock()
+	rib := p.rib(peer)
 	if rib == nil {
-		return fmt.Errorf("peer %s is not up", peer.GetAddress())
+		return fmt.Errorf("peer %s has no current session", peer.GetAddress())
 	}
+	// The lock is held until the changes are queued, so that they cannot be
+	// overtaken by the end of the session.
 	rib.mu.Lock()
+	defer rib.mu.Unlock()
+	if rib.closed {
+		return fmt.Errorf("peer %s has no current session", peer.GetAddress())
+	}
+	if now := time.Now(); now.Sub(rib.window) > flapWindow {
+		rib.window, rib.recent = now, nil
+	}
 	before := len(rib.routes)
-	changed := routes[:0]
+	changed := routes[:0:0]
 	for _, r := range routes {
 		key := routeKey(r)
-		if r.GetWithdrawn() {
-			if _, ok := rib.routes[key]; !ok {
-				continue
+		if p.flapLimit >= 0 && rib.recent[key] >= p.flapLimit {
+			if rib.held == nil {
+				rib.held = map[uint64]heldRoute{}
 			}
-			delete(rib.routes, key)
-		} else {
-			content := contentHash(r, attrs)
-			if old, ok := rib.routes[key]; ok && old == content {
-				continue
-			}
-			rib.routes[key] = content
+			rib.held[key] = heldRoute{r, attrs}
+			p.metrics.damped.Inc()
+			continue
 		}
-		changed = append(changed, r)
+		delete(rib.held, key) // This one is newer.
+		if rib.apply(key, r, attrs) {
+			changed = append(changed, r)
+		}
 	}
 	after := len(rib.routes)
-	rib.mu.Unlock()
-
 	p.metrics.routes.Add(float64(after - before))
 	p.metrics.received.Add(float64(len(routes)))
-	p.metrics.changed.Add(float64(len(changed)))
 	if len(changed) > 0 {
+		p.metrics.changed.Add(float64(len(changed)))
 		p.append(peer, attrs, changed)
 	}
 	if p.maxPrefixes > 0 && after > p.maxPrefixes {
 		return fmt.Errorf("%w: %d", speaker.ErrMaxPrefixes, after)
 	}
 	return nil
+}
+
+// apply updates the state and reports whether the route changed.
+func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
+	old, known := s.routes[key]
+	if r.GetWithdrawn() {
+		if !known {
+			return false
+		}
+		delete(s.routes, key)
+	} else {
+		content := contentHash(r, attrs)
+		if known && old == content {
+			return false
+		}
+		s.routes[key] = content
+	}
+	if known { // First announcements do not count, or every table transfer would.
+		if s.recent == nil {
+			s.recent = map[uint64]int{}
+		}
+		s.recent[key]++
+	}
+	return true
+}
+
+// release records the latest state of routes that change too often.
+func (p *Pipeline) release(now time.Time) {
+	p.ribsMu.RLock()
+	ribs := slices.Collect(maps.Values(p.ribs))
+	p.ribsMu.RUnlock()
+	for _, rib := range ribs {
+		p.releaseRib(rib, now)
+	}
+}
+
+func (p *Pipeline) releaseRib(rib *ribState, now time.Time) {
+	// A session that waits for a full spool holds its lock. Others go on.
+	if !rib.mu.TryLock() {
+		return
+	}
+	defer rib.mu.Unlock()
+	if rib.closed || len(rib.held) == 0 || now.Sub(rib.released) < p.heldPeriod {
+		return
+	}
+	rib.released = now
+	before := len(rib.routes)
+	for key, h := range rib.held {
+		if rib.apply(key, h.route, h.attrs) {
+			p.metrics.changed.Inc()
+			p.append(rib.peer, h.attrs, []*pb.Route{h.route})
+		}
+	}
+	rib.held = nil
+	p.metrics.routes.Add(float64(len(rib.routes) - before))
 }
 
 func routeKey(r *pb.Route) uint64 {

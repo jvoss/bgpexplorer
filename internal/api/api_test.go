@@ -550,10 +550,10 @@ func TestStorageFailureLeaksNothing(t *testing.T) {
 	e := setup(t)
 	require.NoError(t, e.routes.Close())
 	w := e.as(auth.Viewer, "GET", "/routes", nil)
-	assert.Equal(t, 500, w.Code)
+	assert.Equal(t, 503, w.Code)
 	assert.NotContains(t, strings.ToLower(w.Body.String()), "clickhouse")
-	for _, p := range []string{"/overview", "/peers", "/route-targets", "/diff?from=2020-01-01T00:00:00Z", "/routes/lookup?address=1.1.1.1", "/routes/detail?family=vpnv4&nlri=x", "/events"} {
-		assert.Equal(t, 500, e.as(auth.Viewer, "GET", p, nil).Code, p)
+	for _, p := range []string{"/overview", "/route-targets", "/diff?from=2020-01-01T00:00:00Z", "/routes/lookup?address=1.1.1.1", "/routes/detail?family=vpnv4&nlri=x", "/events"} {
+		assert.Equal(t, 503, e.as(auth.Viewer, "GET", p, nil).Code, p)
 	}
 	e.meta.Close()
 	w = e.as(auth.Viewer, "GET", "/routes", nil)

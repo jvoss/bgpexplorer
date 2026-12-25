@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -107,12 +108,16 @@ func (s *Spool) Put(b *pb.Batch) error {
 	s.mu.Unlock()
 
 	id := BatchID{b.GetBootId(), b.GetSeq()}
-	tmp := s.path(id) + ".tmp"
-	if err := writeSync(tmp, data); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path(id)); err != nil {
-		return fmt.Errorf("commit batch: %w", err)
+	// A disk that is full or gone is like a spool that is full: waiting keeps
+	// the database right, and dropping the batch would not.
+	for wait := minBackoff; ; wait = min(2*wait, maxBackoff) {
+		if err = s.write(id, data); err == nil {
+			break
+		}
+		s.metrics.spoolErrors.Inc()
+		if !s.pause(wait) {
+			return err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -120,6 +125,43 @@ func (s *Spool) Put(b *pb.Batch) error {
 	s.bytes += size
 	s.signal()
 	return nil
+}
+
+func (s *Spool) write(id BatchID, data []byte) error {
+	tmp := s.path(id) + ".tmp"
+	if err := writeSync(tmp, data); err != nil {
+		_ = os.Remove(tmp) // Frees what a full disk did take.
+		return err
+	}
+	if err := os.Rename(tmp, s.path(id)); err != nil {
+		return fmt.Errorf("commit batch: %w", err)
+	}
+	return nil
+}
+
+// pause waits, and reports false once the spool is closed.
+func (s *Spool) pause(d time.Duration) bool {
+	end := time.After(d)
+	for {
+		s.mu.Lock()
+		closed, ch := s.closed, s.changed
+		s.mu.Unlock()
+		if closed {
+			return false
+		}
+		select {
+		case <-end:
+			return true
+		case <-ch: // Closed, or space was freed.
+			return !s.isClosed()
+		}
+	}
+}
+
+func (s *Spool) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 // Next returns the first batch after the given one, waiting for it to exist.

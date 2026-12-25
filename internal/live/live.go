@@ -18,6 +18,7 @@ const (
 	Routes = "routes"
 	// Resync means that notifications may have been lost.
 	Resync = "resync"
+	Health = "health"
 )
 
 type message struct {
@@ -122,7 +123,7 @@ func (p *Publisher) take() []message {
 
 // Update is what a page learns.
 type Update struct {
-	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, or resync when changes may have been missed"`
+	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, health, or resync when changes may have been missed"`
 	Routes  int      `json:"routes" doc:"Route changes since the last message"`
 	Watched bool     `json:"watched" doc:"Whether the watched destination may be among them"`
 }
@@ -159,6 +160,9 @@ func (h *Hub) Run(ctx context.Context) {
 		}
 	}
 }
+
+// Announce tells the pages of this server that a topic changed.
+func (h *Hub) Announce(topic string) { h.send(&message{Topic: topic}) }
 
 func (h *Hub) send(m *message) {
 	h.mu.Lock()

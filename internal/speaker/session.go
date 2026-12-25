@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/bits"
 	"net"
 	"net/netip"
 	"slices"
@@ -46,9 +47,12 @@ type session struct {
 	stopped     chan struct{}
 	stopReason  atomic.Value
 
-	hold time.Duration
-	opt  bgp.MarshallingOption
-	peer *pb.Peer
+	hold      time.Duration
+	began     time.Time
+	overLimit bool
+	malformed uint
+	opt       bgp.MarshallingOption
+	peer      *pb.Peer
 }
 
 func newSession(cfg Config, n Neighbor, addr netip.Addr, conn *net.TCPConn, h Handler, log *slog.Logger) *session {
@@ -62,9 +66,9 @@ func newSession(cfg Config, n Neighbor, addr netip.Addr, conn *net.TCPConn, h Ha
 	}
 }
 
-// reject refuses a connection that lost a collision.
-func (s *session) reject() {
-	s.notify(bgp.BGP_ERROR_CEASE, bgp.BGP_ERROR_SUB_CONNECTION_COLLISION_RESOLUTION, nil)
+// refuse turns a connection away before it becomes a session.
+func (s *session) refuse(why uint8) {
+	s.notify(bgp.BGP_ERROR_CEASE, why, nil)
 	_ = s.conn.Close()
 }
 
@@ -90,6 +94,7 @@ func (s *session) run() {
 		s.log.Warn("session did not establish", "error", err)
 		return
 	}
+	s.began = time.Now()
 	s.established.Store(true)
 	s.log.Info("session established", "asn", s.peer.GetAsn(), "families", s.peer.GetFamilies(), "hold_time", s.hold)
 	s.handler.PeerUp(s.peer)
@@ -98,6 +103,7 @@ func (s *session) run() {
 	go s.keepalive(keepaliveDone)
 	err := s.receive(r)
 	close(keepaliveDone)
+	s.overLimit = errors.Is(err, ErrMaxPrefixes)
 	s.fail(err)
 
 	reason := err.Error()
@@ -358,7 +364,10 @@ func (s *session) update(h *bgp.BGPHeader, body []byte) error {
 		return fmt.Errorf("decode UPDATE: %w", err)
 	}
 	if u.Malformed != "" {
-		s.log.Warn("malformed UPDATE treated as withdraw", "error", u.Malformed, "routes", len(u.Routes))
+		// The first, the second, the fourth and so on, to spare the log.
+		if s.malformed++; bits.OnesCount(s.malformed) == 1 {
+			s.log.Warn("malformed UPDATE treated as withdraw", "error", u.Malformed, "routes", len(u.Routes), "count", s.malformed)
+		}
 	}
 	if u.EndOfRib != "" {
 		s.handler.EndOfRib(s.peer, u.EndOfRib)

@@ -2,13 +2,17 @@ package server
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
@@ -26,6 +30,7 @@ Commands:
                                reads the password from standard input
   pki init DIR                 create a certificate authority for collectors
   pki issue DIR NAME [HOST...] issue a certificate; NAME is the collector ID
+  health                       ask the running server whether it is ready
   openapi                      print the API description
   version                      print the version
 
@@ -54,6 +59,8 @@ func Main(ctx context.Context, args []string, in io.Reader, stdout io.Writer, lo
 		return withConfig(func(c *Config) error { return Run(ctx, c, log) })
 	case "migrate":
 		return withConfig(func(c *Config) error { return Migrate(ctx, c) })
+	case "health":
+		return health(ctx, os.Getenv("BGPX_METRICS_LISTEN"))
 	case "openapi":
 		b, err := api.Spec()
 		if err != nil {
@@ -67,6 +74,29 @@ func Main(ctx context.Context, args []string, in io.Reader, stdout io.Writer, lo
 	}
 	_ = say(stdout, usage)
 	return errors.New("unknown command or wrong arguments")
+}
+
+// health lets a container check itself without a shell or curl.
+func health(ctx context.Context, listen string) error {
+	_, port, err := net.SplitHostPort(cmp.Or(listen, defaultMetrics))
+	if err != nil {
+		return fmt.Errorf("read BGPX_METRICS_LISTEN: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort("127.0.0.1", port)+"/readyz", http.NoBody) //nolint:gosec // this host, on the operator's port
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // as above
+	if err != nil {
+		return fmt.Errorf("the server does not answer: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the server is not ready: status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func say(w io.Writer, s string) error {

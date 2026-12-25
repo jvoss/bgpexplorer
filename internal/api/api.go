@@ -59,6 +59,7 @@ type Server struct {
 	inFlight *concurrency
 	hub      *live.Hub
 	closing  <-chan struct{}
+	health   *Health
 	cache    cache
 
 	duration *prometheus.HistogramVec
@@ -74,12 +75,14 @@ type Deps struct {
 	Hub    *live.Hub
 	// Closing ends open streams, which would otherwise hold up a shutdown.
 	Closing <-chan struct{}
+	// Health may be nil, which means that everything works.
+	Health *Health
 }
 
 // New returns the API and web interface as one handler.
 func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
@@ -176,6 +179,11 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			return
 		}
 		ctx := c.Context()
+		if why := s.health.refuse(c.Operation().OperationID); why != "" {
+			c.SetHeader("Retry-After", "5")
+			fail(c, http.StatusServiceUnavailable, why)
+			return
+		}
 		if need == public {
 			if !s.requests.Allow("ip:" + address(ctx)) {
 				c.SetHeader("Retry-After", "1")
@@ -295,6 +303,12 @@ func (s *Server) failure(ctx context.Context, err error) error {
 		return huma.Error422UnprocessableEntity("The cursor is not valid. Start again without one.")
 	case errors.Is(err, auth.ErrWeakPassword):
 		return huma.Error422UnprocessableEntity("Use 12 to 256 characters, and leave out the username.")
+	case errors.Is(err, routestore.ErrUnavailable):
+		s.log.Error("route database unavailable", "error", err)
+		return huma.Error503ServiceUnavailable(msgRoutesDown)
+	case errors.Is(err, metastore.ErrUnavailable):
+		s.log.Error("database unavailable", "error", err)
+		return huma.Error503ServiceUnavailable(msgMetaDown)
 	case errors.Is(err, context.Canceled):
 		return huma.NewError(499, "The request was canceled.")
 	case errors.Is(err, context.DeadlineExceeded):

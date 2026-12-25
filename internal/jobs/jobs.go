@@ -14,6 +14,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -22,6 +23,8 @@ const (
 	// never sends End-of-RIB, or a collector that comes back without the peer.
 	staleGrace     = 5 * time.Minute
 	keyframePeriod = 24 * time.Hour
+	// jobTimeout keeps a database that hangs from stopping a job for good.
+	jobTimeout = 15 * time.Minute
 )
 
 // Runner owns the periodic work.
@@ -34,6 +37,8 @@ type Runner struct {
 	// Grace overrides how long to wait before recording a new speaker.
 	Grace time.Duration
 	Log   *slog.Logger
+	// Stats may be nil.
+	Stats *Stats
 }
 
 // Run leads when it can and works until the context ends.
@@ -58,7 +63,12 @@ func (r *Runner) work(ctx context.Context) {
 			t := time.NewTicker(d)
 			defer t.Stop()
 			for {
-				if err := f(ctx, time.Now()); err != nil && ctx.Err() == nil {
+				err := obs.Try(func() error {
+					jctx, cancel := context.WithTimeout(ctx, jobTimeout)
+					defer cancel()
+					return f(jctx, time.Now())
+				})
+				if err != nil && ctx.Err() == nil {
 					r.Log.Error("job failed", "job", name, "error", err)
 				}
 				select {
@@ -68,6 +78,10 @@ func (r *Runner) work(ctx context.Context) {
 				}
 			}
 		})
+	}
+	if r.Stats != nil {
+		defer r.Stats.clear() // The next leader reports from here on.
+		every("measure", 30*time.Second, r.measure)
 	}
 	every("sample table sizes", time.Minute, r.sample)
 	every("choose speakers", 5*time.Second, r.Speakers)

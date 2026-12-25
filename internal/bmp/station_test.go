@@ -1,11 +1,14 @@
 package bmp_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 	"github.com/jvoss/bgpexplorer/internal/bmp"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 	"github.com/jvoss/bgpexplorer/internal/testbgp"
 )
@@ -212,6 +216,79 @@ func TestLocRIBAndSessionLoss(t *testing.T) {
 	testbgp.Eventually(t, "views go down with the session", func() bool { return len(rec.Reasons()) == 3 })
 }
 
+// nonsense is framed correctly, so the station can skip it.
+var nonsense = [][]byte{
+	{3, 0, 0, 0, 8, 0, 1, 2},
+	append([]byte{3, 0, 0, 0, 48, 3}, make([]byte, 42)...),
+	append([]byte{3, 0, 0, 0, 48, 0}, make([]byte, 42)...),
+	{3, 0, 0, 0, 6, 99},
+}
+
+func TestNonsenseDoesNotEndTheSession(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("r"))
+	c := dial(t, st)
+	for _, b := range nonsense {
+		_, err := c.Write(b)
+		require.NoError(t, err)
+	}
+	u, _ := update(0)
+	ph := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	send(t, c, monitoring(t, ph, u, nil))
+	testbgp.Eventually(t, "the route after it", func() bool { return len(rec.All()) == 1 })
+}
+
+func TestStalledRouters(t *testing.T) {
+	st := start(t, &testbgp.Recorder{}, lo("r"))
+	st.SetTimeouts(100*time.Millisecond, 200*time.Millisecond)
+	for name, b := range map[string][]byte{"says nothing": nil, "stops halfway": {3, 0, 0, 0, 48, 0, 1}, "falls silent": {3, 0, 0, 0, 6, 4}} {
+		t.Run(name, func(t *testing.T) {
+			c := dial(t, st)
+			_, err := c.Write(b)
+			require.NoError(t, err)
+			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+			_, err = c.Read(make([]byte, 1))
+			assert.ErrorIs(t, err, io.EOF)
+		})
+	}
+	// Three short sessions were enough. The next one costs a pause.
+	c := dial(t, st)
+	require.NoError(t, c.Close())
+	require.Eventually(t, func() bool {
+		c := dial(t, st)
+		defer func() { _ = c.Close() }()
+		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	}, 5*time.Second, 10*time.Millisecond, "a router that keeps reconnecting is refused")
+}
+
+// limited refuses routes after the first, like a peer over its prefix limit.
+type limited struct{ testbgp.Recorder }
+
+func (l *limited) Update(p *pb.Peer, a *pb.Attributes, rs []*pb.Route) error {
+	if len(l.All()) > 0 {
+		return speaker.ErrMaxPrefixes
+	}
+	return l.Recorder.Update(p, a, rs)
+}
+
+func TestPeerOverItsLimitStaysClosed(t *testing.T) {
+	rec := &limited{}
+	st := start(t, rec, lo("r"))
+	c := dial(t, st)
+	u, _ := update(0)
+	a := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	for range 20 {
+		send(t, c, monitoring(t, a, u, nil))
+	}
+	testbgp.Eventually(t, "the peer closes", func() bool { return len(rec.Reasons()) == 1 })
+	b := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.2"), 65002, ip("10.0.0.2"), 0)
+	send(t, c, monitoring(t, b, u, nil))
+	testbgp.Eventually(t, "another peer opens", func() bool { return len(rec.Ups()) == 2 })
+	assert.Equal(t, "192.0.2.1", rec.Ups()[0].GetAddress())
+}
+
 func TestHostileInput(t *testing.T) {
 	rec := &testbgp.Recorder{}
 	st := start(t, rec, lo("r"))
@@ -219,13 +296,11 @@ func TestHostileInput(t *testing.T) {
 		"wrong version":    {2, 0, 0, 0, 6, 4},
 		"huge length":      {3, 0xff, 0xff, 0xff, 0xff, 0},
 		"tiny length":      {3, 0, 0, 0, 1, 0},
-		"no peer header":   {3, 0, 0, 0, 8, 0, 1, 2},
 		"termination":      {3, 0, 0, 0, 6, 5},
-		"empty peer up":    append([]byte{3, 0, 0, 0, 48, 3}, make([]byte, 42)...),
-		"empty monitoring": append([]byte{3, 0, 0, 0, 48, 0}, make([]byte, 42)...),
+		"endless nonsense": bytes.Repeat([]byte{3, 0, 0, 0, 8, 0, 1, 2}, 1002),
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := dial(t, st)
+			c := dial(t, start(t, rec, lo("r"))) // Bad sessions add up against a router.
 			_, err := c.Write(b)
 			require.NoError(t, err)
 			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))

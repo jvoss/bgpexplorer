@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 	"github.com/jvoss/bgpexplorer/internal/testbgp"
 )
@@ -416,4 +417,56 @@ func TestHandshakeInterrupted(t *testing.T) {
 	require.NoError(t, r.c.Close())
 	time.Sleep(50 * time.Millisecond)
 	assert.Empty(t, rec.Ups())
+}
+
+// Each reset makes a router send its whole table again.
+func TestRouterThatKeepsResetting(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	s := start(t, rec, neighbor(t, "127.0.0.40/32"))
+	for i := range 4 {
+		var r raw
+		testbgp.Eventually(t, "the last session is gone", func() bool { return len(rec.Reasons()) == i })
+		r = dial(t, s, "127.0.0.40")
+		r.send(open(asn, 90, "10.0.0.40", bgp.NewCapMultiProtocol(bgp.RF_IPv4_UC)))
+		r.send(bgp.NewBGPKeepAliveMessage())
+		testbgp.Eventually(t, "session up", func() bool { return len(rec.Ups()) == i+1 })
+		require.NoError(t, r.c.Close())
+	}
+	testbgp.Eventually(t, "the last one ends", func() bool { return len(rec.Reasons()) == 4 })
+	testbgp.Eventually(t, "it is refused", func() bool {
+		n, ok := dial(t, s, "127.0.0.40").read().Body.(*bgp.BGPNotification)
+		return ok && n.ErrorSubcode == bgp.BGP_ERROR_SUB_CONNECTION_REJECTED
+	})
+	n := neighbor(t, "127.0.0.40/32")
+	require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n}))
+	_, ok := dial(t, s, "127.0.0.40").read().Body.(*bgp.BGPOpen)
+	assert.True(t, ok, "an operator's change gives it another chance")
+}
+
+type fragile struct{ testbgp.Recorder }
+
+func (*fragile) EndOfRib(*pb.Peer, string) { panic("a bug") }
+
+func TestAFaultCostsOneSession(t *testing.T) {
+	rec := &fragile{}
+	cfg := speaker.Config{ASN: asn, RouterID: netip.MustParseAddr("10.0.0.254"), Listen: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0")},
+		Neighbors: []speaker.Neighbor{neighbor(t, "127.0.0.41/32"), neighbor(t, "127.0.0.42/32")}}
+	s := speaker.New(cfg, rec, quiet)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, s.Listen(ctx))
+	done := make(chan struct{})
+	go func() { defer close(done); _ = s.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	up := func(src string) raw {
+		r := dial(t, s, src)
+		r.send(open(asn, 90, "10.0.0.41", bgp.NewCapMultiProtocol(bgp.RF_IPv4_UC)))
+		r.send(bgp.NewBGPKeepAliveMessage())
+		return r
+	}
+	up("127.0.0.42")
+	bad := up("127.0.0.41")
+	testbgp.Eventually(t, "both up", func() bool { return len(rec.Ups()) == 2 })
+	bad.send(bgp.NewBGPUpdateMessage(nil, nil, nil))
+	testbgp.Eventually(t, "one ends", func() bool { return len(rec.Reasons()) == 1 })
+	assert.Contains(t, rec.Reasons()[0], "internal error")
 }

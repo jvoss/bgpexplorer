@@ -8,10 +8,15 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+
+	"github.com/jvoss/bgpexplorer/internal/damp"
 )
 
 const (
@@ -26,6 +31,7 @@ type Speaker struct {
 	handler Handler
 	log     *slog.Logger
 	retry   time.Duration
+	gate    *damp.Gate
 
 	mu        sync.Mutex
 	cfg       Config
@@ -38,7 +44,7 @@ type Speaker struct {
 // New returns a speaker for a validated configuration.
 func New(cfg Config, h Handler, log *slog.Logger) *Speaker {
 	return &Speaker{
-		cfg: cfg, handler: h, log: log, retry: connectRetry,
+		cfg: cfg, handler: h, log: log, retry: connectRetry, gate: damp.New(nil),
 		sessions: map[netip.Addr]*session{},
 		dialers:  map[netip.Prefix]context.CancelFunc{},
 	}
@@ -118,6 +124,7 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 		return err
 	}
 	s.cfg = next
+	s.gate.Reset()
 	for addr, sess := range s.sessions {
 		n, ok := match(neighbors, addr)
 		if !ok || !sameNeighbor(n, sess.neighbor) {
@@ -275,10 +282,15 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		}
 	}
 	sess := newSession(s.cfg, n, addr, conn, s.handler, s.log)
+	if wait := s.gate.Wait(addr); wait > 0 {
+		s.log.Debug("refused a router that keeps resetting its session", "peer", addr, "for", wait)
+		sess.refuse(bgp.BGP_ERROR_SUB_CONNECTION_REJECTED)
+		return nil
+	}
 	if old := s.sessions[addr]; old != nil {
 		if old.established.Load() {
 			// RFC 4271 section 6.8: an established session wins a collision.
-			sess.reject()
+			sess.refuse(bgp.BGP_ERROR_SUB_CONNECTION_COLLISION_RESOLUTION)
 			return nil
 		}
 		old.shutdown("replaced by a newer connection")
@@ -289,7 +301,8 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 	go func() {
 		defer s.wg.Done()
 		defer close(done)
-		sess.run()
+		s.guard(sess)
+		s.settle(sess)
 		s.mu.Lock()
 		if s.sessions[addr] == sess {
 			delete(s.sessions, addr)
@@ -297,4 +310,28 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		s.mu.Unlock()
 	}()
 	return done
+}
+
+// guard keeps a fault in one session from ending the collector.
+func (s *Speaker) guard(sess *session) {
+	defer func() {
+		if p := recover(); p != nil {
+			s.log.Error("session failed unexpectedly", "peer", sess.addr, "panic", p, "stack", string(debug.Stack()))
+			_ = sess.conn.Close()
+			if sess.established.Load() {
+				s.handler.PeerDown(sess.peer, "internal error in the collector")
+			}
+		}
+	}()
+	sess.run()
+}
+
+// settle decides when a router whose session ended may come back.
+func (s *Speaker) settle(sess *session) {
+	if !sess.established.Load() || sess.stopReason.Load() != nil {
+		return // It cost nothing, or we ended it.
+	}
+	if wait := s.gate.Ended(sess.addr, time.Since(sess.began), sess.overLimit); wait > 0 {
+		s.log.Warn("router keeps resetting its session, refusing it for a while", "peer", sess.addr, "name", sess.neighbor.Name, "for", wait)
+	}
 }

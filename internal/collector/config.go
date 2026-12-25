@@ -18,7 +18,12 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
 
-const defaultSpoolLimit = 10 << 30
+const (
+	defaultSpoolLimit = 10 << 30
+	// Several full tables. Without a limit, a router that leaks without end
+	// would take the collector's memory from everyone else.
+	defaultMaxPrefixes = 5_000_000
+)
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 
@@ -51,11 +56,17 @@ type Config struct {
 		Listen      []string   `yaml:"listen"`
 		MaxPrefixes int        `yaml:"max_prefixes"`
 		Neighbors   []Neighbor `yaml:"neighbors"`
+		// FlapLimit is how often one route may change per minute before its
+		// changes are summed up. Below zero, every change is recorded.
+		FlapLimit int `yaml:"flap_limit"`
 	} `yaml:"bgp"`
 
 	BMP struct {
 		Listen  string      `yaml:"listen"`
 		Routers []BMPRouter `yaml:"routers"`
+		// IdleTimeout closes sessions that stay silent. Set it only when the
+		// routers send statistics reports, and to a few of their intervals.
+		IdleTimeout time.Duration `yaml:"idle_timeout"`
 	} `yaml:"bmp"`
 }
 
@@ -118,6 +129,12 @@ func (c *Config) validate() error {
 	}
 	if c.Spool.MaxBytes == 0 {
 		c.Spool.MaxBytes = defaultSpoolLimit
+	}
+	if c.BGP.MaxPrefixes == 0 {
+		c.BGP.MaxPrefixes = defaultMaxPrefixes
+	}
+	if c.BGP.FlapLimit == 0 {
+		c.BGP.FlapLimit = DefaultFlapLimit
 	}
 	if len(c.BGP.Neighbors) == 0 && c.BMP.Listen == "" {
 		return errors.New("configure bgp.neighbors, bmp.listen, or both")

@@ -187,3 +187,62 @@ func TestRedundantCollectors(t *testing.T) {
 	require.Len(t, sizes, 1)
 	assert.EqualValues(t, 2, sizes[0].Routes)
 }
+
+func TestStatsStayCoarse(t *testing.T) {
+	routes, meta := testdb.Routes(t), testdb.Meta(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	feed := &testdb.Feed{T: t, Store: routes, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: 1}}
+	for i := range 50 {
+		feed.Announce(time.Now(), "ipv4-unicast", "", netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i), 0, 0}), 16).String())
+	}
+	require.NoError(t, meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	for _, id := range []string{"p", "q", "r"} {
+		require.NoError(t, meta.PeerUp(ctx, &metastore.Peer{Collector: "c1", ID: id, RouterName: "pe" + id, Families: []string{}, Since: time.Now(), SessionID: 1}))
+	}
+	reg := prometheus.NewRegistry()
+	r := &jobs.Runner{Routes: routes, Meta: meta, Retention: keep, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Stats: jobs.NewStats(reg),
+		Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))}
+	r.Alerts = idleAlerts(t, routes, meta)
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	read := func(name string) (sum float64, series int) {
+		ms, err := reg.Gather()
+		require.NoError(t, err)
+		for _, m := range ms {
+			if m.GetName() == name {
+				for _, x := range m.GetMetric() {
+					sum += x.GetGauge().GetValue()
+				}
+				return sum, len(m.GetMetric())
+			}
+		}
+		return 0, 0
+	}
+	require.Eventually(t, func() bool { v, n := read("bgpx_routes"); return v == 50 && n == 1 }, 20*time.Second, 50*time.Millisecond)
+	v, _ := read("bgpx_sessions")
+	assert.InDelta(t, 3, v, 0)
+	allowed := map[string]bool{"family": true, "collector": true, "state": true, "severity": true}
+	ms, err := reg.Gather()
+	require.NoError(t, err)
+	for _, m := range ms {
+		for _, x := range m.GetMetric() {
+			for _, l := range x.GetLabel() {
+				assert.True(t, allowed[l.GetName()], "%s has the label %s, which may grow with the network", m.GetName(), l.GetName())
+			}
+		}
+	}
+	cancel()
+	require.NoError(t, <-done)
+	_, n := read("bgpx_routes")
+	assert.Zero(t, n, "a replica that no longer leads reports nothing old")
+}
+
+func idleAlerts(t *testing.T, routes *routestore.Store, meta *metastore.Store) *alert.Dispatcher {
+	t.Helper()
+	box, err := alert.NewBox("")
+	require.NoError(t, err)
+	sender, err := alert.NewSender(nil, alert.KafkaConfig{})
+	require.NoError(t, err)
+	return alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+}

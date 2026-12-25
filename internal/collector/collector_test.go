@@ -238,3 +238,67 @@ func TestAssembly(t *testing.T) {
 	_, err = collector.New(t.Context(), &broken, quiet)
 	require.ErrorContains(t, err, "BMP")
 }
+
+func attrs(n uint64) *pb.Attributes { return &pb.Attributes{Hash: n} }
+
+func TestUnstableRouteIsSummedUp(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	p.SetDamping(5, time.Millisecond)
+	pr := peer()
+	p.PeerUp(pr)
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.9.0.0/24")))
+	for i := range uint64(1000) {
+		require.NoError(t, p.Update(pr, attrs(i+1), nlri("10.0.0.0/24")))
+	}
+	require.NoError(t, p.Update(pr, nil, withdraw("10.9.0.0/24")))
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { p.Run(stop); close(done) }()
+	time.Sleep(700 * time.Millisecond)
+	close(stop)
+	<-done
+	rs := s.routes()
+	require.Len(t, rs, 9, "the first six states and the last, and both changes of the stable route")
+	last := s.batches[len(s.batches)-1]
+	assert.Equal(t, uint64(1000), last.GetAttributes()[rs[8].GetAttributes()].GetHash(), "the latest state is never lost")
+}
+
+func TestLateEndOfAnOldSession(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	old, now := peer(), peer()
+	now.SessionId = 2
+	p.PeerUp(old)
+	p.PeerUp(now)
+	require.NoError(t, p.Update(now, attrs(1), nlri("10.0.0.0/24")))
+	require.Error(t, p.Update(old, attrs(2), nlri("10.0.0.0/24")), "the old connection has nothing to say")
+	p.EndOfRib(old, "ipv4-unicast")
+	p.PeerDown(old, "hold timer expired")
+	require.NoError(t, p.Update(now, attrs(1), nlri("10.0.0.0/24")))
+	p.Flush()
+	assert.Len(t, s.routes(), 1, "the new session kept its state")
+	for _, b := range s.batches {
+		for _, c := range b.GetControls() {
+			assert.NotNil(t, c.GetPeerUp(), "nothing else was recorded")
+		}
+	}
+}
+
+func TestSpoolWaitsForABrokenDisk(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	s := openSpool(t, dir, 1<<20)
+	require.NoError(t, os.RemoveAll(dir))
+	done := make(chan error, 1)
+	go func() { done <- s.Put(batch(1, 1)) }()
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, <-done)
+	assert.Equal(t, 1, s.Pending(), "the batch was written once the disk came back")
+
+	require.NoError(t, os.RemoveAll(dir))
+	go func() { done <- s.Put(batch(1, 2)) }()
+	time.Sleep(50 * time.Millisecond)
+	s.Close()
+	assert.Error(t, <-done, "shutting down does not wait for it")
+}

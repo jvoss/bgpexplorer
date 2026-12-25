@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/credentials"
@@ -59,16 +60,36 @@ func closeAll(routes *routestore.Store, meta *metastore.Store) {
 	meta.Close()
 }
 
+// connect waits for the databases. They often start together with the server,
+// and exiting would only make it take longer.
+func connect(ctx context.Context, c *Config, log *slog.Logger) (*routestore.Store, *metastore.Store, error) {
+	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
+		routes, meta, err := open(ctx, c)
+		if err == nil {
+			if err = migrate(ctx, c, routes, meta); err == nil {
+				return routes, meta, nil
+			}
+			closeAll(routes, meta)
+		}
+		if errors.Is(err, metastore.ErrDSN) || errors.Is(err, routestore.ErrDSN) || ctx.Err() != nil {
+			return nil, nil, err
+		}
+		log.Warn("waiting for the databases", "error", err, "retry_in", wait)
+		select {
+		case <-ctx.Done():
+			return nil, nil, err
+		case <-time.After(wait):
+		}
+	}
+}
+
 // Run serves the configured roles until the context ends.
 func Run(ctx context.Context, c *Config, log *slog.Logger) error {
-	routes, meta, err := open(ctx, c)
+	routes, meta, err := connect(ctx, c, log)
 	if err != nil {
 		return err
 	}
 	defer closeAll(routes, meta)
-	if err := migrate(ctx, c, routes, meta); err != nil {
-		return err
-	}
 	box, err := alert.NewBox(c.SecretKey)
 	if err != nil {
 		return err
@@ -82,15 +103,31 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	validator := &rpki.Validator{}
 	g, ctx := errgroup.WithContext(ctx)
 	if c.RPKISource != "" {
-		g.Go(func() error { validator.Refresh(ctx, c.RPKISource, c.RPKIRefresh, log); return nil })
+		g.Go(func() error {
+			obs.Keep(ctx, log, "RPKI refresh", func(ctx context.Context) { validator.Refresh(ctx, c.RPKISource, c.RPKIRefresh, log) })
+			return nil
+		})
 	}
 	g.Go(func() error {
-		return obs.Serve(ctx, c.MetricsListen, reg, func(ctx context.Context) error { return errors.Join(meta.Ping(ctx), routes.Ping(ctx)) })
+		// Ready means started. If it depended on the databases, an outage of
+		// one would take every page away instead of only what needs it.
+		return obs.Serve(ctx, c.MetricsListen, reg, func(context.Context) error { return nil })
 	})
 	if c.has(RoleAPI) {
 		hub := live.NewHub(meta, log)
-		g.Go(func() error { hub.Run(ctx); return nil })
-		h := api.New(api.Deps{Routes: routes, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
+		g.Go(func() error { obs.Keep(ctx, log, "change feed", hub.Run); return nil })
+		// A pool of its own keeps searches from holding up what collectors send.
+		reads, err := routestore.Open(ctx, c.ClickHouse)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = reads.Close() }()
+		health := api.NewHealth(reads.Ping, meta.Ping)
+		g.Go(func() error {
+			obs.Keep(ctx, log, "health", func(ctx context.Context) { health.Run(ctx, hub, reg, log) })
+			return nil
+		})
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -98,7 +135,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	}
 	if c.has(RoleIngest) {
 		pub := live.NewPublisher(meta, log)
-		g.Go(func() error { pub.Run(ctx); return nil })
+		g.Go(func() error { obs.Keep(ctx, log, "change publisher", pub.Run); return nil })
 		g.Go(func() error {
 			return serveIngest(ctx, c, ingest.New(routes, meta, pub, c.IngestInsecure, reg, log), log)
 		})
@@ -106,7 +143,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
-			Retention: c.Retention, Log: log}
+			Retention: c.Retention, Log: log, Stats: jobs.NewStats(reg)}
 		g.Go(func() error { return runner.Run(ctx) })
 	}
 	return g.Wait() //nolint:wrapcheck // every part wraps its own

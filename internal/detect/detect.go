@@ -463,3 +463,6 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	}
 	return err
 }
+
+// ROAs returns how many route origin authorizations are in use, and since when.
+func (d *Detector) ROAs() (int, time.Time) { return d.rpki.Status() }

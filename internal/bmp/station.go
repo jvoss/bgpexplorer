@@ -6,12 +6,14 @@ package bmp
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/bits"
 	"net"
 	"net/netip"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/damp"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/peerid"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
@@ -33,6 +36,11 @@ const (
 	maxMessage = 1 << 20
 	keepAlive  = 30 * time.Second
 	bgpHeader  = bgp.BGP_HEADER_LENGTH
+	// A router introduces itself at once, and finishes what it started.
+	messageTimeout = time.Minute
+	maxViews       = 20000 // Per session. Large route servers have a few thousand.
+	maxSessions    = 64    // Per router.
+	maxNonsense    = 1000
 )
 
 // Router is a monitored router, or a range of them.
@@ -46,19 +54,32 @@ type Router struct {
 
 // Station accepts BMP sessions.
 type Station struct {
-	handler speaker.Handler
-	log     *slog.Logger
+	handler  speaker.Handler
+	log      *slog.Logger
+	gate     *damp.Gate
+	idle     time.Duration
+	patience time.Duration
 
 	mu       sync.Mutex
 	routers  []Router
 	listener net.Listener
-	conns    map[net.Conn]struct{}
+	conns    map[net.Conn]netip.Addr
 	wg       sync.WaitGroup
 }
 
 // New returns a station that admits only the listed routers.
 func New(routers []Router, h speaker.Handler, log *slog.Logger) *Station {
-	return &Station{routers: routers, handler: h, log: log, conns: map[net.Conn]struct{}{}}
+	return &Station{routers: routers, handler: h, log: log, conns: map[net.Conn]netip.Addr{}, gate: damp.New(nil), patience: messageTimeout}
+}
+
+// SetTimeouts bounds how long a router may take to send one message, and how
+// long it may stay silent. BMP has no keepalives and a stable router has
+// nothing to say, so an idle limit is only for routers that send statistics.
+// Zero keeps the default, which for silence is no limit.
+func (s *Station) SetTimeouts(message, idle time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.patience, s.idle = cmp.Or(message, messageTimeout), idle
 }
 
 // Listen binds the station's address.
@@ -80,6 +101,7 @@ func (s *Station) SetRouters(routers []Router) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.routers = routers
+	s.gate.Reset()
 }
 
 // Serve accepts sessions until the context ends.
@@ -123,16 +145,38 @@ func (s *Station) admit(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	s.conns[conn] = struct{}{}
+	if wait := s.gate.Wait(addr); wait > 0 || s.count(addr) >= maxSessions {
+		s.log.Debug("refused a router that keeps reconnecting", "router", addr, "for", wait)
+		_ = conn.Close()
+		return
+	}
+	s.conns[conn] = addr
+	patience, idle := s.patience, s.idle
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		newMonitor(router, addr, s.handler, s.log).run(conn)
+		began := time.Now()
+		newMonitor(router, addr, s.handler, s.log).run(conn, patience, idle)
 		_ = conn.Close()
+		if ctx.Err() == nil {
+			if wait := s.gate.Ended(addr, time.Since(began), false); wait > 0 {
+				s.log.Warn("router keeps reconnecting, refusing it for a while", "router", addr, "for", wait)
+			}
+		}
 		s.mu.Lock()
 		delete(s.conns, conn)
 		s.mu.Unlock()
 	}()
+}
+
+func (s *Station) count(addr netip.Addr) int {
+	n := 0
+	for _, a := range s.conns {
+		if a == addr {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Station) match(addr netip.Addr) (Router, bool) {
@@ -173,6 +217,11 @@ type monitor struct {
 	// view of that peer. A view becomes a peer when its first route arrives.
 	up   map[ribKey]*rib
 	ribs map[ribKey]*rib
+	// refused holds views that went over a limit. They stay closed until the
+	// router announces the peer again.
+	refused  map[ribKey]bool
+	inARow   int // Messages in a row that made no sense.
+	problems uint
 }
 
 func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) *monitor {
@@ -187,16 +236,18 @@ func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) 
 	return &monitor{
 		known: known, site: r.Site,
 		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
-		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{},
+		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{}, refused: map[ribKey]bool{},
 	}
 }
 
-func (m *monitor) run(conn io.Reader) {
+func (m *monitor) run(conn net.Conn, patience, idle time.Duration) {
 	m.log.Info("BMP session opened")
 	r := bufio.NewReaderSize(conn, readBuffer)
 	var err error
+	wait := patience // The first message has to follow the connection.
 	for err == nil {
-		err = m.next(r)
+		err = m.next(conn, r, wait, patience)
+		wait = idle
 	}
 	if errors.Is(err, io.EOF) {
 		m.log.Info("BMP session closed")
@@ -208,12 +259,19 @@ func (m *monitor) run(conn io.Reader) {
 	}
 }
 
-func (m *monitor) next(r io.Reader) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("parser panic: %v", p)
-		}
-	}()
+// next handles one message. Only a stream that can no longer be followed is an
+// error; a message that makes no sense is skipped, because ending the session
+// would make the router send everything again, and then the same message.
+func (m *monitor) next(conn net.Conn, r *bufio.Reader, wait, patience time.Duration) error {
+	deadline := time.Time{}
+	if wait > 0 {
+		deadline = time.Now().Add(wait)
+	}
+	_ = conn.SetReadDeadline(deadline)
+	if _, err := r.Peek(1); err != nil {
+		return fmt.Errorf("wait for a message: %w", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(patience))
 	hb := make([]byte, gobmp.BMP_HEADER_SIZE)
 	if _, err := io.ReadFull(r, hb); err != nil {
 		return fmt.Errorf("read header: %w", err)
@@ -229,11 +287,38 @@ func (m *monitor) next(r io.Reader) (err error) {
 	if _, err := io.ReadFull(r, body); err != nil {
 		return fmt.Errorf("read body: %w", err)
 	}
-	if hb[5] == gobmp.BMP_MSG_INITIATION {
+	if err := m.message(hb[5], body); errors.Is(err, io.EOF) {
+		return err
+	} else if err != nil {
+		if m.inARow++; m.inARow > maxNonsense {
+			return fmt.Errorf("too many messages that make no sense, the last one: %w", err)
+		}
+		m.complain("skipped a BMP message", "type", hb[5], "error", err)
+		return nil
+	}
+	m.inARow = 0
+	return nil
+}
+
+// complain logs the first problem, the second, the fourth and so on, so that a
+// broken router cannot fill the disk with messages about itself.
+func (m *monitor) complain(msg string, args ...any) {
+	if m.problems++; bits.OnesCount(m.problems) == 1 {
+		m.log.Warn(msg, append(args, "problems", m.problems)...)
+	}
+}
+
+func (m *monitor) message(typ uint8, body []byte) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("parser panic: %v", p)
+		}
+	}()
+	if typ == gobmp.BMP_MSG_INITIATION {
 		m.initiation(body)
 		return nil
 	}
-	if hb[5] == gobmp.BMP_MSG_TERMINATION {
+	if typ == gobmp.BMP_MSG_TERMINATION {
 		return io.EOF
 	}
 	if len(body) < gobmp.BMP_PEER_HEADER_SIZE {
@@ -243,7 +328,7 @@ func (m *monitor) next(r io.Reader) (err error) {
 	if err := ph.DecodeFromBytes(body[:gobmp.BMP_PEER_HEADER_SIZE]); err != nil {
 		return fmt.Errorf("decode peer header: %w", err)
 	}
-	return m.peerMessage(hb[5], &ph, body[gobmp.BMP_PEER_HEADER_SIZE:])
+	return m.peerMessage(typ, &ph, body[gobmp.BMP_PEER_HEADER_SIZE:])
 }
 
 func (m *monitor) initiation(body []byte) {
@@ -315,6 +400,7 @@ func relaxOpens(body []byte) {
 }
 
 func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
+	delete(m.refused, key)
 	msg := &gobmp.BMPMessage{PeerHeader: *ph}
 	up := &gobmp.BMPPeerUpNotification{}
 	relaxOpens(body)
@@ -346,6 +432,13 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 
 // open announces a RIB view to the handler.
 func (m *monitor) open(key ribKey, r *rib) {
+	if len(m.ribs) >= maxViews && m.ribs[key] == nil {
+		if len(m.refused) == 0 {
+			m.log.Error("router reports too many peers, ignoring the rest", "limit", maxViews)
+		}
+		m.refused[key] = true
+		return
+	}
 	m.ribs[key] = r
 	m.handler.PeerUp(r.peer)
 }
@@ -389,6 +482,9 @@ func (m *monitor) view(key ribKey, ph *gobmp.BMPPeerHeader) *rib {
 }
 
 func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
+	if m.refused[key] {
+		return nil
+	}
 	r := m.view(key, ph)
 	h := &bgp.BGPHeader{}
 	if err := h.DecodeFromBytes(body); err != nil {
@@ -402,7 +498,7 @@ func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	u, err := bgpdecode.Parse(h, body[bgpHeader:h.Len], &opt)
 	if err != nil {
 		// The router accepted this message, so drop it and keep the session.
-		m.log.Warn("skipped a monitored UPDATE that does not decode", "peer", key.addr, "error", err)
+		m.complain("skipped a monitored UPDATE that does not decode", "peer", key.addr, "error", err)
 		return nil
 	}
 	if u.EndOfRib != "" {
@@ -415,6 +511,7 @@ func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	if err := m.handler.Update(r.peer, u.Attributes, u.Routes); err != nil {
 		m.log.Error("peer dropped", "peer", key.addr, "error", err)
 		m.down(key, err.Error())
+		m.refused[key] = true
 	}
 	return nil
 }

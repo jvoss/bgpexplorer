@@ -44,9 +44,13 @@ func (s *Server) peers(ctx context.Context, _ *empty) (*out[list[PeerInfo]], err
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	counts, err := remember(ctx, &s.cache, "peers", statsTTL, s.routes.PeerCounts)
-	if err != nil {
-		return nil, s.failure(ctx, err)
+	// The sessions matter most when something is broken, so they are shown
+	// without counts rather than not at all.
+	var counts []routestore.PeerCount
+	if !s.health.routesDown() {
+		if counts, err = remember(ctx, &s.cache, "peers", statsTTL, s.routes.PeerCounts); err != nil {
+			s.log.Warn("could not count routes", "error", err)
+		}
 	}
 	infos := make([]PeerInfo, len(ps))
 	index := map[[2]string]int{}
@@ -103,6 +107,7 @@ func (s *Server) registerAnalytics(api huma.API) {
 }
 
 type overviewOut struct {
+	Degraded   []string                 `json:"degraded" enum:"routes" doc:"Databases that do not answer. The rest of the answer leaves out what they hold"`
 	Families   []routestore.FamilyCount `json:"families"`
 	Anomalies  []metastore.AnomalyCount `json:"open_anomalies"`
 	PeersUp    int                      `json:"peers_up"`
@@ -117,7 +122,10 @@ type overviewOut struct {
 
 func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], error) {
 	o, err := remember(ctx, &s.cache, "overview", 5*time.Second, func(ctx context.Context) (o overviewOut, err error) {
-		if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, func(ctx context.Context) ([]routestore.FamilyCount, error) {
+		o.Families, o.Degraded = []routestore.FamilyCount{}, []string{}
+		if s.health.routesDown() {
+			o.Degraded = append(o.Degraded, "routes")
+		} else if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, func(ctx context.Context) ([]routestore.FamilyCount, error) {
 			vs, err := s.standbys(ctx, time.Time{})
 			if err != nil {
 				return nil, err
@@ -126,8 +134,10 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 		}); err != nil {
 			return o, err
 		}
-		if o.History, err = s.routes.Coverage(ctx); err != nil {
-			return o, err
+		if len(o.Degraded) == 0 {
+			if o.History, err = s.routes.Coverage(ctx); err != nil {
+				return o, err
+			}
 		}
 		if o.Anomalies, err = s.meta.OpenAnomalies(ctx); err != nil {
 			return o, err

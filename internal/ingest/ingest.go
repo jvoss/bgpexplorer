@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"runtime/debug"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -22,12 +23,14 @@ import (
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
 const (
 	maxMessageSize = 64 << 20
 	heartbeat      = 30 * time.Second
+	storeTimeout   = 2 * time.Minute // The collector sends the batch again.
 )
 
 // Server implements the collector service.
@@ -69,6 +72,14 @@ func (s *Server) SetHeartbeat(d time.Duration) { s.beat = d }
 func (s *Server) GRPC(creds credentials.TransportCredentials) *grpc.Server {
 	g := grpc.NewServer(
 		grpc.Creds(creds),
+		grpc.StreamInterceptor(func(srv any, st grpc.ServerStream, _ *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+			err := obs.Try(func() error { return next(srv, st) })
+			if err != nil && status.Code(err) == codes.Unknown {
+				s.log.Error("collector stream failed", "error", err)
+				return status.Error(codes.Internal, "internal error")
+			}
+			return err
+		}),
 		grpc.MaxRecvMsgSize(maxMessageSize),
 		grpc.MaxConcurrentStreams(4),
 		grpc.ConnectionTimeout(15*time.Second),
@@ -182,7 +193,22 @@ func (s *Server) heartbeat(ctx context.Context, id string, done <-chan struct{})
 	}
 }
 
-func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTracker, idle *standby, log *slog.Logger) error {
+// store writes one batch. A batch that makes it panic would do so again, so it
+// is dropped like any other that cannot be stored.
+func (s *Server) store(ctx context.Context, id string, b *pb.Batch, sync syncTracker, idle *standby, log *slog.Logger) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			s.rejected.Inc()
+			log.Error("dropped a batch that cannot be handled", "panic", p, "stack", string(debug.Stack()), "seq", b.GetSeq())
+			err = nil
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
+	return s.storeBatch(ctx, id, b, sync, idle, log)
+}
+
+func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync syncTracker, idle *standby, log *slog.Logger) error {
 	if err := idle.refresh(ctx, s.meta, id); err != nil {
 		return err
 	}

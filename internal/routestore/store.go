@@ -28,6 +28,12 @@ const (
 	codeBadRegexp   = 427
 )
 
+// ErrUnavailable means that the database could not be asked.
+var ErrUnavailable = errors.New("ClickHouse is unavailable")
+
+// ErrDSN will not go away by trying again.
+var ErrDSN = errors.New("invalid ClickHouse DSN")
+
 // ErrBadPattern reports an AS path expression ClickHouse cannot compile.
 var ErrBadPattern = errors.New("AS path expression is not a valid regular expression")
 
@@ -40,7 +46,7 @@ type Store struct {
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	opts, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
-		return nil, errors.New("invalid ClickHouse DSN") // The DSN holds a password.
+		return nil, ErrDSN // The DSN holds a password.
 	}
 	if opts.Settings == nil {
 		opts.Settings = clickhouse.Settings{}
@@ -48,6 +54,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	opts.Compression = &clickhouse.Compression{Method: clickhouse.CompressionLZ4}
 	opts.MaxOpenConns, opts.MaxIdleConns = 32, 16
 	opts.ReadTimeout = 5 * time.Minute
+	opts.DialTimeout = 5 * time.Second
 	conn, err := clickhouse.Open(opts)
 	if err != nil {
 		return nil, fmt.Errorf("open ClickHouse: %w", err)
@@ -205,6 +212,8 @@ func classify(err error) error {
 		case codeBadRegexp:
 			return ErrBadPattern
 		}
+	} else if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	if err != nil {
 		return fmt.Errorf("query ClickHouse: %w", err)
