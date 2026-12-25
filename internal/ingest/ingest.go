@@ -265,7 +265,7 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 	return &metastore.Peer{
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
-		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams,
+		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(),
 		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

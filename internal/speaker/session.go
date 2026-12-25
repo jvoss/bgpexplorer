@@ -286,7 +286,7 @@ func (s *session) negotiate(o *bgp.BGPOpen) error {
 	}
 	s.peer = &pb.Peer{
 		Source: "bgp", Router: s.addr.String(), RouterName: name, Address: s.addr.String(),
-		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names,
+		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses),
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	peerid.Assign(s.peer)
@@ -431,4 +431,12 @@ func readMessage(r io.Reader, buf []byte, maxLen int) (*bgp.BGPHeader, []byte, e
 		return nil, buf, fmt.Errorf("read body: %w", err)
 	}
 	return h, buf, nil
+}
+
+func addressStrings(as []netip.Addr) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.String()
+	}
+	return out
 }

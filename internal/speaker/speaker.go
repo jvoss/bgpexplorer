@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"reflect"
 	"strconv"
 	"sync"
 	"syscall"
@@ -130,19 +131,7 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 	return nil
 }
 
-func sameNeighbor(a, b Neighbor) bool {
-	if len(a.Families) != len(b.Families) {
-		return false
-	}
-	for i := range a.Families {
-		if a.Families[i] != b.Families[i] {
-			return false
-		}
-	}
-	return a.Name == b.Name && a.Prefix == b.Prefix && a.ASN == b.ASN && a.LocalASN == b.LocalASN &&
-		a.Password == b.Password && a.AddPath == b.AddPath && a.HoldTime == b.HoldTime &&
-		a.Connect == b.Connect && a.Port == b.Port && a.TTLSecurity == b.TTLSecurity
-}
+func sameNeighbor(a, b Neighbor) bool { return reflect.DeepEqual(a, b) }
 
 func (s *Speaker) closeListeners() {
 	for _, l := range s.listeners {

@@ -117,6 +117,9 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 		p := &peers[i]
 		n := get(p.RouterName, p.Router, p.Collector)
 		n.Up = n.Up || p.Up
+		for _, a := range p.Addresses {
+			n.own(a)
+		}
 		// These sessions carry the router's own BGP identifier. For a peer a
 		// router monitors, the identifier is its neighbor's.
 		if p.Source == "bgp" || p.RIB == "loc-rib" {
@@ -169,9 +172,18 @@ func include(list []string, v string) []string {
 	return append(list, v)
 }
 
+// plain undoes the IPv4-mapped form that VPNv6 and 6PE next hops use.
+func plain(addr string) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return addr
+	}
+	return a.Unmap().String()
+}
+
 func (n *node) own(addr string) {
 	if a, err := netip.ParseAddr(addr); err == nil && !a.IsUnspecified() {
-		n.owned[a.String()] = true
+		n.owned[a.Unmap().String()] = true
 	}
 }
 
@@ -256,7 +268,7 @@ func (n *node) follow(owners map[string]*node) {
 		r := &at.Selected[0]
 		n.Trail = append(n.Trail, Hop{at.Router, at.Prefix, r.NextHop})
 		seen[at] = true
-		next, known := owners[r.NextHop]
+		next, known := owners[plain(r.NextHop)]
 		switch {
 		case !known || next == at:
 			n.Exit = leave(at, r, known)
@@ -279,7 +291,7 @@ func (n *node) follow(owners map[string]*node) {
 func leave(at *node, r *routestore.Route, atOwner bool) Exit {
 	e := Exit{Router: at.Router, NextHop: r.NextHop}
 	switch {
-	case len(r.ASPathASNs) > 0 && (atOwner || external(r)):
+	case len(r.ASPathASNs) > 0 && (atOwner || at.external(r)):
 		e.Kind, e.NeighborAS = ExitNeighbor, r.ASPathASNs[0]
 	case len(r.ASPathASNs) == 0 && (atOwner || selfOriginated(r)):
 		e.Kind = ExitLocal
@@ -292,11 +304,17 @@ func leave(at *node, r *routestore.Route, atOwner bool) Exit {
 	return e
 }
 
-// external reports a next hop that belongs to the neighbor AS: the session the
-// route came in on is with that AS, or the route was learned elsewhere and its
-// next hop was kept, which for a reported Loc-RIB cannot be told apart.
-func external(r *routestore.Route) bool {
-	return r.Source == "bmp" && r.PeerAS == r.ASPathASNs[0]
+// external reports whether the route came straight from the neighbor AS, so
+// that its next hop lies outside. A Loc-RIB does not say where a path was
+// learned; the matching received path does.
+func (n *node) external(r *routestore.Route) bool {
+	if r.Source != "bmp" {
+		return false
+	}
+	if r.PeerAS == r.ASPathASNs[0] {
+		return true
+	}
+	return slices.ContainsFunc(n.Candidates, func(c Candidate) bool { return c.Selected && c.Route.PeerAS == r.ASPathASNs[0] })
 }
 
 func selfOriginated(r *routestore.Route) bool {

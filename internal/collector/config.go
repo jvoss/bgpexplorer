@@ -67,6 +67,7 @@ type Neighbor struct {
 	LocalASN     uint32        `yaml:"local_asn"`
 	PasswordFile string        `yaml:"password_file"`
 	Families     []string      `yaml:"families"`
+	Addresses    []string      `yaml:"addresses"` // Loopbacks and other addresses the router uses as next hop.
 	AddPath      bool          `yaml:"add_path"`
 	HoldTime     time.Duration `yaml:"hold_time"`
 	Connect      bool          `yaml:"connect"`
@@ -76,8 +77,9 @@ type Neighbor struct {
 
 // BMPRouter admits a router to the BMP station.
 type BMPRouter struct {
-	Name    string `yaml:"name"`
-	Address string `yaml:"address"`
+	Name      string   `yaml:"name"`
+	Address   string   `yaml:"address"`
+	Addresses []string `yaml:"addresses"`
 }
 
 // LoadConfig reads and validates a configuration file. Unknown keys are
@@ -168,6 +170,9 @@ func (n *Neighbor) convert() (speaker.Neighbor, error) {
 	if out.Prefix, err = parsePrefix(n.Address); err != nil {
 		return out, err
 	}
+	if out.Addresses, err = parseAddresses(n.Addresses); err != nil {
+		return out, err
+	}
 	if n.PasswordFile != "" {
 		b, err := os.ReadFile(n.PasswordFile)
 		if err != nil {
@@ -198,7 +203,23 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
 		}
-		out = append(out, bmp.Router{Name: r.Name, Prefix: p})
+		as, err := parseAddresses(r.Addresses)
+		if err != nil {
+			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
+		}
+		out = append(out, bmp.Router{Name: r.Name, Prefix: p, Addresses: as})
+	}
+	return out, nil
+}
+
+func parseAddresses(list []string) ([]netip.Addr, error) {
+	out := make([]netip.Addr, len(list))
+	for i, s := range list {
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("addresses: %w", err)
+		}
+		out[i] = a
 	}
 	return out, nil
 }

@@ -152,7 +152,7 @@ bgp:
   router_id: 10.0.0.1
   listen: ["127.0.0.1:0"]
   neighbors:
-    - {name: a, address: 10.0.0.0/24, asn: 65001, password_file: DIR/pw, families: [vpnv4, l2vpn-evpn]}
+    - {name: a, address: 10.0.0.0/24, addresses: ["2001:db8::9"], asn: 65001, password_file: DIR/pw, families: [vpnv4, l2vpn-evpn]}
     - {name: b, address: "2001:db8::1", asn: 65002}
 bmp: {listen: "127.0.0.1:0", routers: [{name: c, address: 10.0.0.9}]}
 `
@@ -175,6 +175,7 @@ func TestConfig(t *testing.T) {
 	assert.Equal(t, "s3cret", sc.Neighbors[0].Password)
 	assert.Len(t, sc.Neighbors[0].Families, 2)
 	assert.Greater(t, len(sc.Neighbors[1].Families), 6, "all families by default")
+	assert.Equal(t, "2001:db8::9", sc.Neighbors[0].Addresses[0].String())
 	assert.Equal(t, 128, sc.Neighbors[1].Prefix.Bits())
 
 	for old, change := range map[string][2]string{
@@ -189,6 +190,7 @@ func TestConfig(t *testing.T) {
 		"parse address":  {`"2001:db8::1"`, "x"},
 		"read password":  {"DIR/pw", "DIR/nope"},
 		"is empty":       {"DIR/pw", "DIR/empty"},
+		"addresses":      {`"2001:db8::9"`, "x"},
 		"families":       {"vpnv4", "ipx"},
 		"bmp router":     {"address: 10.0.0.9", "address: x"},
 		"bgp: ":          {"  asn: 65000\n", "  asn: 0\n"},

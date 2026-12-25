@@ -39,6 +39,8 @@ const (
 type Router struct {
 	Name   string
 	Prefix netip.Prefix
+	// Addresses the router uses as next hop, besides its own.
+	Addresses []netip.Addr
 }
 
 // Station accepts BMP sessions.
@@ -164,6 +166,7 @@ type monitor struct {
 	router  netip.Addr
 	name    string
 	named   bool
+	known   []string // Other addresses of the router.
 	// up holds the parameters learned from Peer Up, which apply to every RIB
 	// view of that peer. A view becomes a peer when its first route arrives.
 	up   map[ribKey]*rib
@@ -175,7 +178,12 @@ func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) 
 	if !named {
 		name = addr.String()
 	}
+	known := make([]string, len(r.Addresses))
+	for i, a := range r.Addresses {
+		known[i] = a.String()
+	}
 	return &monitor{
+		known:   known,
 		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
 		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{},
 	}
@@ -319,7 +327,7 @@ func (m *monitor) open(key ribKey, r *rib) {
 func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
 	p := &pb.Peer{
 		Source: "bmp", Router: m.router.String(), RouterName: m.name, Address: key.addr.String(),
-		Asn: ph.PeerAS, Rib: key.rib,
+		Asn: ph.PeerAS, Rib: key.rib, Addresses: m.known,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	if ph.PeerBGPID.IsValid() {

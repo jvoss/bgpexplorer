@@ -65,6 +65,7 @@ type Peer struct {
 	VRFRD      string    `db:"vrf_rd" json:"vrf_rd,omitempty"`
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
+	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`
@@ -73,7 +74,7 @@ type Peer struct {
 	Synced     bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
 }
 
-const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, up, since, session_id, flaps, down_reason, synced"
+const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, up, since, session_id, flaps, down_reason, synced"
 
 // Peers lists every known peer.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
@@ -83,13 +84,13 @@ func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, up, since, session_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, up, since, session_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")

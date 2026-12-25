@@ -59,6 +59,7 @@ message Peer {
   uint64 session_id = 10;   // Unix nanoseconds when the session established.
   uint32 local_asn = 11;
   repeated string families = 12;
+  repeated string addresses = 13; // Other addresses of the router, such as loopbacks.
 }
 
 message Route {

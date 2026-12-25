@@ -66,7 +66,7 @@ func TestLocRIBWinsOverGuessing(t *testing.T) {
 	res := perspective.Build([]routestore.Route{
 		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", path, bmp("adj-in-pre", "192.0.2.1", 1299)),
 		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.5", []uint32{15169}, bmp("adj-in-pre", "192.0.2.5", 15169)),
-		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", path, bmp("loc-rib", "", 1299)),
+		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", path, bmp("loc-rib", "", 65000)),
 		route("pe1", "10.0.0.1", "8.8.8.0/24", "10.0.0.1", path, bmp("adj-out-post", "10.0.0.9", 65000)),
 		route("pe1", "10.0.0.1", "8.8.8.0/25", "10.0.0.1", path, bmp("adj-out-post", "10.0.0.9", 65000)), // Says nothing about its own choice.
 	}, nil)
@@ -106,4 +106,17 @@ func TestOddEndings(t *testing.T) {
 	assert.Equal(t, perspective.Exit{Kind: "neighbor", Router: "quiet", NeighborAS: 7}, v["e"].Exit)
 	assert.Equal(t, "local", v["f"].Exit.Kind)
 	assert.Empty(t, perspective.Build(nil, nil).Routers)
+}
+
+func TestNextHopsInOtherForms(t *testing.T) {
+	pe := peer("pe1", "10.0.0.1")
+	pe.Addresses = []string{"2001:db8::1"}
+	v := byName(perspective.Build([]routestore.Route{
+		route("pe1", "10.0.0.1", "2600::/32", "2001:db8::1", []uint32{1299}),
+		route("a", "10.0.0.2", "2600::/32", "2001:db8::1", []uint32{1299}),
+		route("b", "10.0.0.3", "2600::/32", "::ffff:10.0.0.1", []uint32{1299}),
+	}, []metastore.Peer{pe}))
+	assert.Equal(t, "pe1", v["a"].Exit.Router)
+	assert.Equal(t, "pe1", v["b"].Exit.Router)
+	assert.Equal(t, "neighbor", v["b"].Exit.Kind)
 }

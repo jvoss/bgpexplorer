@@ -412,7 +412,7 @@ func (s *Server) routerViews(ctx context.Context, in *viewsIn) (*out[perspective
 	}
 	// Only routers that exchange this kind of route can lack one.
 	ps = slices.DeleteFunc(ps, func(p metastore.Peer) bool {
-		return !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
+		return len(p.Families) > 0 && !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
 	})
 	return &out[perspective.Result]{perspective.Build(rs, ps)}, nil
 }
