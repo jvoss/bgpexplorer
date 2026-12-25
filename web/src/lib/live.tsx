@@ -22,6 +22,7 @@ type Topic =
 const USES: Record<string, Partial<Record<Topic, number>>> = {
   reach: { watched: 1_000, network: 2_000, health: 0 },
   router: { watched: 1_000, network: 2_000, health: 0 },
+  compare: { watched: 1_000, network: 2_000, health: 0 },
   detail: { watched: 1_000, health: 0 },
   history: { watched: 1_000, health: 0 },
   vpns: { watched: 3_000, vrfs: 0, health: 0 },

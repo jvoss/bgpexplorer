@@ -33,6 +33,7 @@ type Filter struct {
 	Collector string
 	PeerID    string
 	Router    string   // Address or name.
+	Peer      string   // As Router, for the neighbor.
 	Routers   []string // Any of these addresses.
 	RIB       string
 
@@ -42,10 +43,11 @@ type Filter struct {
 	Label        *uint32
 	NextHop      string
 	OriginAS     *uint32
-	ASNs         []uint32 // All must appear in the path.
-	ASPath       string   // Regular expression over the printed path.
-	Communities  []string // All must be present, of any kind.
-	RouteTargets []string // Any may be present.
+	ASNs         []uint32   // All must appear in the path.
+	ASPath       string     // Regular expression over the printed path.
+	Communities  []string   // All must be present, of any kind.
+	RouteTargets []string   // Any may be present.
+	MoreTargets  [][]string // Any of each.
 	ExcludeRDs   []string
 	Numbers      []Comparison
 	Texts        map[string]string // By column: one of TextColumns.
@@ -125,8 +127,11 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	eq("peer_id", f.PeerID)
 	eq("rib", f.RIB)
 	eq("mac", f.MAC) // Part of the EVPN key.
-	if f.Router != "" {
-		p := q.str(f.Router)
+	for _, who := range []string{f.Router, f.Peer} {
+		if who == "" {
+			continue
+		}
+		p := q.str(who)
 		add("(router = " + p + " OR router_name = " + p + " OR peer_addr = " + p + ")")
 	}
 	if len(f.Routers) > 0 {
@@ -171,6 +176,9 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 	if len(f.RouteTargets) > 0 {
 		has("hasAny(route_targets, [" + q.list(f.RouteTargets) + "])")
+	}
+	for _, rts := range f.MoreTargets {
+		has("hasAny(route_targets, [" + q.list(rts) + "])")
 	}
 	for _, c := range f.Numbers {
 		has("ifNull(" + NumberColumns[c.Column] + " " + c.Op + " " + q.u64(c.Value) + ", 0)")

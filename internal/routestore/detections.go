@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,6 +21,13 @@ const settled = 10 * time.Minute
 
 // before limits changes to a window whose end belongs to the next one.
 func (q *query) before(from, to time.Time) string { return q.during(from, to.Add(-1)) }
+
+// stored limits changes to those that arrived in a window whose end belongs to
+// the next one. What a collector held back during an outage arrives late, and
+// must not be missed for that.
+func (q *query) stored(from, to time.Time) string {
+	return fmt.Sprintf("inserted_at >= %s AND inserted_at < %s AND seq >= %s", q.time(from), q.time(to), q.u64(nanos(from.Add(-lateness))))
+}
 
 // OriginChange is a known prefix with a new origin AS, or a new prefix inside
 // a known one with an unrelated origin.
@@ -49,9 +57,9 @@ func (o *OriginChange) Parent() netip.Prefix {
 // announced yields each prefix and origin first announced in the window.
 func announced(q *query, from, to time.Time) string {
 	return fmt.Sprintf(`SELECT family, prefix_addr, prefix_len, origin_as AS origin, argMax(as_path, seq) AS path, argMax(as_path_asns, seq) AS asns,
-		  argMax(toString(collector), seq) AS collector, argMax(toString(peer_id), seq) AS peer_id
+		  argMax(toString(collector), seq) AS collector, argMax(toString(peer_id), seq) AS peer_id, min(changed_at) AS started
 		FROM route_events WHERE %s AND withdrawn = 0 AND origin_as != 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
-		GROUP BY family, prefix_addr, prefix_len, origin_as`, q.before(from, to))
+		GROUP BY family, prefix_addr, prefix_len, origin_as`, q.stored(from, to))
 }
 
 // NewOrigins finds known prefixes announced by an AS that never announced them
@@ -60,16 +68,17 @@ func (s *Store) NewOrigins(ctx context.Context, from, to time.Time) ([]OriginCha
 	q := newQuery()
 	a := announced(q, from, to)
 	sql := fmt.Sprintf(`WITH a AS (%s),
-		h AS (SELECT family, prefix_addr, prefix_len, groupArrayIf(origin_as, first < %s) AS known, groupArray(origin_as) AS o, groupArray(first) AS f
+		h AS (SELECT family, prefix_addr, prefix_len, groupArray(origin_as) AS o, groupArray(first) AS f
 		      FROM (SELECT family, prefix_addr, prefix_len, origin_as, min(first_seen) AS first FROM prefix_origins
 		            WHERE (family, prefix_addr, prefix_len) IN (SELECT family, prefix_addr, prefix_len FROM a)
 		            GROUP BY family, prefix_addr, prefix_len, origin_as)
 		      GROUP BY family, prefix_addr, prefix_len)
 		SELECT toString(a.family) AS family, a.prefix_addr AS prefix_addr, a.prefix_len AS prefix_len, a.origin AS origin, a.path AS path,
-		       a.collector AS collector, a.peer_id AS peer_id, a.prefix_addr AS parent_addr, a.prefix_len AS parent_len, arraySort(h.known) AS known
+		       a.collector AS collector, a.peer_id AS peer_id, a.prefix_addr AS parent_addr, a.prefix_len AS parent_len,
+		       arraySort(arrayFilter((o, f) -> f < a.started - %d, h.o, h.f)) AS known
 		FROM a INNER JOIN h ON a.family = h.family AND a.prefix_addr = h.prefix_addr AND a.prefix_len = h.prefix_len
-		WHERE notEmpty(h.known) AND NOT has(h.known, a.origin) AND h.f[indexOf(h.o, a.origin)] >= %s
-		ORDER BY prefix_addr LIMIT %d`, a, q.time(from.Add(-settled)), q.time(from), detectionLimit)
+		WHERE notEmpty(known) AND NOT has(known, a.origin) AND h.f[indexOf(h.o, a.origin)] >= a.started
+		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), detectionLimit)
 	return fetch[OriginChange](ctx, s, sql, q)
 }
 
@@ -79,22 +88,26 @@ func (s *Store) NewOrigins(ctx context.Context, from, to time.Time) ([]OriginCha
 func (s *Store) NewSpecifics(ctx context.Context, from, to time.Time) ([]OriginChange, error) {
 	q := newQuery()
 	a := announced(q, from, to)
-	f := q.time(from)
 	sql := fmt.Sprintf(`WITH a AS (%s),
-		fresh AS (SELECT * FROM a WHERE (family, prefix_addr, prefix_len) NOT IN (
-		    SELECT family, prefix_addr, prefix_len FROM prefix_origins WHERE first_seen < %s) LIMIT 20000),
+		seen AS (SELECT family, prefix_addr, prefix_len, min(first_seen) AS first FROM prefix_origins
+		    WHERE (family, prefix_addr, prefix_len) IN (SELECT family, prefix_addr, prefix_len FROM a) GROUP BY family, prefix_addr, prefix_len),
+		fresh AS (SELECT a.* FROM a INNER JOIN seen AS s ON a.family = s.family AND a.prefix_addr = s.prefix_addr AND a.prefix_len = s.prefix_len
+		    WHERE s.first >= a.started LIMIT 20000),
 		c AS (SELECT *, if(family = 'ipv4-unicast', 96, 0) AS off, arrayJoin(range(if(family = 'ipv4-unicast', 8, 16), prefix_len)) AS n,
-		      tupleElement(IPv6CIDRToRange(prefix_addr, toUInt8(off + n)), 1) AS net FROM fresh)
-		SELECT toString(c.family) AS family, c.prefix_addr AS prefix_addr, c.prefix_len AS prefix_len, c.origin AS origin, any(c.path) AS path,
-		       any(c.collector) AS collector, any(c.peer_id) AS peer_id, argMax(c.net, c.n) AS parent_addr, toUInt8(max(c.n)) AS parent_len,
-		       argMax(h.known, c.n) AS known
-		FROM c INNER JOIN (
-		  SELECT family, prefix_addr, prefix_len, arraySort(groupUniqArray(origin_as)) AS known FROM prefix_origins WHERE first_seen < %s
-		  AND (family, prefix_addr, prefix_len) IN (SELECT family, net, toUInt8(n) FROM c) GROUP BY family, prefix_addr, prefix_len
-		) AS h ON h.family = c.family AND h.prefix_addr = c.net AND h.prefix_len = toUInt8(c.n)
-		GROUP BY c.family, c.prefix_addr, c.prefix_len, c.origin
-		HAVING NOT hasAny(argMax(c.asns, c.n), argMax(h.known, c.n))
-		ORDER BY prefix_addr LIMIT %d`, a, f, q.time(from.Add(-settled)), detectionLimit)
+		      tupleElement(IPv6CIDRToRange(prefix_addr, toUInt8(off + n)), 1) AS net FROM fresh),
+		h AS (SELECT family, prefix_addr, prefix_len, groupArray(origin_as) AS o, groupArray(first) AS f
+		      FROM (SELECT family, prefix_addr, prefix_len, origin_as, min(first_seen) AS first FROM prefix_origins
+		            WHERE (family, prefix_addr, prefix_len) IN (SELECT family, net, toUInt8(n) FROM c)
+		            GROUP BY family, prefix_addr, prefix_len, origin_as)
+		      GROUP BY family, prefix_addr, prefix_len),
+		m AS (SELECT c.*, arraySort(arrayFilter((o, f) -> f < c.started - %d, h.o, h.f)) AS known FROM c
+		      INNER JOIN h ON h.family = c.family AND h.prefix_addr = c.net AND h.prefix_len = toUInt8(c.n) WHERE notEmpty(known))
+		SELECT toString(m.family) AS family, m.prefix_addr AS prefix_addr, m.prefix_len AS prefix_len, m.origin AS origin, any(m.path) AS path,
+		       any(m.collector) AS collector, any(m.peer_id) AS peer_id, argMax(m.net, m.n) AS parent_addr, toUInt8(max(m.n)) AS parent_len,
+		       argMax(m.known, m.n) AS known
+		FROM m GROUP BY m.family, m.prefix_addr, m.prefix_len, m.origin
+		HAVING NOT hasAny(argMax(m.asns, m.n), argMax(m.known, m.n))
+		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), detectionLimit)
 	return fetch[OriginChange](ctx, s, sql, q)
 }
 
@@ -113,7 +126,7 @@ func (s *Store) OriginPairs(ctx context.Context, from, to time.Time, limit int) 
 	q := newQuery()
 	return fetch[OriginPair](ctx, s, fmt.Sprintf(`SELECT DISTINCT collector, peer_id, family, prefix_addr, prefix_len, origin_as FROM route_events
 		WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 0 AND family IN ('ipv4-unicast', 'ipv6-unicast') LIMIT %d`,
-		q.before(from, to), limit), q)
+		q.stored(from, to), limit), q)
 }
 
 // Hygiene counts routes of one peer that break a common filtering rule.
@@ -151,7 +164,7 @@ func (s *Store) HygieneIssues(ctx context.Context, from, to time.Time) ([]Hygien
 		    if((family = 'ipv4-unicast' AND prefix_len > 24) OR (family = 'ipv6-unicast' AND prefix_len > 48), 'too-specific', ''),
 		    if(as_path_length >= 50, 'long-path', '')])) AS rule
 		  FROM route_events WHERE %s AND withdrawn = 0 AND notEmpty(as_path_asns) AND family IN ('ipv4-unicast', 'ipv6-unicast'))
-		GROUP BY rule, collector, peer_id, family ORDER BY c DESC LIMIT %d`, strings.Join(ranges, " OR "), q.before(from, to), detectionLimit)
+		GROUP BY rule, collector, peer_id, family ORDER BY c DESC LIMIT %d`, strings.Join(ranges, " OR "), q.stored(from, to), detectionLimit)
 	return fetch[Hygiene](ctx, s, sql, q)
 }
 
@@ -180,7 +193,7 @@ func (s *Store) Leaks(ctx context.Context, from, to time.Time, transitFree []uin
 		        p[arrayFirst(i -> i > idx[1] AND NOT has(top, p[i]), arrayEnumerate(p))] AS leaker
 		      FROM route_events WHERE %s AND withdrawn = 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
 		        AND length(idx) >= 2 AND idx[-1] - idx[1] + 1 > length(idx))
-		GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.before(from, to), detectionLimit)
+		GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.stored(from, to), detectionLimit)
 	return fetch[Leak](ctx, s, sql, q)
 }
 
@@ -290,7 +303,7 @@ func (s *Store) RDTargets(ctx context.Context) ([]RDTargets, error) {
 		FROM rib FINAL ARRAY JOIN route_targets AS rt WHERE rd != '' GROUP BY rd HAVING length(rts) > 1 LIMIT 500000`, newQuery())
 }
 
-// LostDefault is a peer that withdrew its default route.
+// LostDefault is a router that has no default route any more.
 type LostDefault struct {
 	Collector string `ch:"collector"`
 	PeerID    string `ch:"peer_id"`
@@ -299,12 +312,17 @@ type LostDefault struct {
 	RD        string `ch:"rd"`
 }
 
-// LostDefaults finds default routes whose last change in the window was a
-// withdrawal.
+// LostDefaults finds default routes that were withdrawn in the window and are
+// gone from the best view there is of the router: its own table if it reports
+// that, or else everything that it received.
 func (s *Store) LostDefaults(ctx context.Context, from, to time.Time) ([]LostDefault, error) {
 	q := newQuery()
-	return fetch[LostDefault](ctx, s, fmt.Sprintf(`SELECT toString(collector) AS collector, toString(peer_id) AS peer_id, toString(family) AS family, nlri, toString(rd) AS rd
-		FROM route_events WHERE %s AND prefix_len = 0
-		  AND nlri IN ('0.0.0.0/0', '::/0', '[5]:[0]:[0]:[0.0.0.0]', '[5]:[0]:[0]:[::]')
-		GROUP BY collector, peer_id, family, nlri, rd HAVING argMax(withdrawn, seq) = 1 LIMIT %d`, q.before(from, to), detectionLimit), q)
+	const which = "prefix_len = 0 AND nlri IN ('0.0.0.0/0', '::/0', '[5]:[0]:[0]:[0.0.0.0]', '[5]:[0]:[0]:[::]') AND rib NOT LIKE 'adj-out%'"
+	return fetch[LostDefault](ctx, s, `SELECT toString(any(e.collector)) AS collector, toString(any(e.peer_id)) AS peer_id, toString(e.family) AS family, e.nlri AS nlri, toString(e.rd) AS rd
+		FROM (SELECT DISTINCT router_name, collector, peer_id, family, nlri, rd, peer_rd, rib = 'loc-rib' AS own FROM route_events WHERE `+q.stored(from, to)+` AND withdrawn = 1 AND `+which+`) AS e
+		LEFT JOIN (SELECT router_name, family, nlri, rd, peer_rd, count() AS n, countIf(rib = 'loc-rib') AS own FROM rib FINAL WHERE `+which+`
+		           GROUP BY router_name, family, nlri, rd, peer_rd) AS l
+		ON l.router_name = e.router_name AND l.family = e.family AND l.nlri = e.nlri AND l.rd = e.rd AND l.peer_rd = e.peer_rd
+		WHERE if(e.own, l.own, l.n) = 0
+		GROUP BY e.router_name, e.family, e.nlri, e.rd, e.peer_rd LIMIT `+strconv.Itoa(detectionLimit), q)
 }

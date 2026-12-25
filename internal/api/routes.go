@@ -162,7 +162,7 @@ type Path struct {
 	Route   routestore.Route `json:"route"`
 	Verdict bestpath.Verdict `json:"verdict"`
 	ASPA    rpki.State       `json:"aspa" enum:"valid,invalid,not-found,unknown" doc:"Whether the AS path agrees with what networks publish about their providers. not-found means that too few of them did"`
-	Leaker  uint32           `json:"leaker,omitempty" doc:"The AS that should not have passed the route on, for an invalid path"`
+	Leakers []uint32         `json:"leakers,omitempty" doc:"Networks of which one should not have passed the route on, for an invalid path. One if it is certain"`
 }
 
 // Origin is the RPKI state of one origin AS.
@@ -207,7 +207,7 @@ func (s *Server) destination(rs []routestore.Route, vrfs []metastore.VRF) Destin
 	for i := range rs {
 		r := &rs[i]
 		d.Paths[i] = Path{Route: *r, Verdict: verdicts[i]}
-		d.Paths[i].ASPA, d.Paths[i].Leaker = s.authorized(r)
+		d.Paths[i].ASPA, d.Paths[i].Leakers = s.authorized(r)
 		if r.RD != "" && !slices.Contains(d.RDs, r.RD) {
 			d.RDs = append(d.RDs, r.RD)
 		}
@@ -235,9 +235,9 @@ func (s *Server) destination(rs []routestore.Route, vrfs []metastore.VRF) Destin
 
 // authorized checks an AS path of the internet table. A set in it hides who
 // passed the route on.
-func (s *Server) authorized(r *routestore.Route) (rpki.State, uint32) {
+func (s *Server) authorized(r *routestore.Route) (rpki.State, []uint32) {
 	if r.RD != "" || r.ASPath == "" || strings.ContainsAny(r.ASPath, "{([") || (r.Family != "ipv4-unicast" && r.Family != "ipv6-unicast") {
-		return rpki.Unknown, 0
+		return rpki.Unknown, nil
 	}
 	return s.rpki.Path(r.ASPathASNs)
 }
@@ -517,8 +517,8 @@ func (s *Server) routerView(ctx context.Context, in *viewIn) (*out[perspective.V
 			v := res.Routers[i]
 			for k := range v.Candidates {
 				c := &v.Candidates[k]
-				st, leaker := s.authorized(&c.Route)
-				c.ASPA, c.Leaker = string(st), leaker
+				st, leakers := s.authorized(&c.Route)
+				c.ASPA, c.Leakers = string(st), leakers
 			}
 			return &out[perspective.View]{v}, nil
 		}
@@ -546,7 +546,12 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 	if in.NLRI == "" && in.VRF == "" { // A monitored VRF table is not the global one.
 		rs = slices.DeleteFunc(rs, func(r routestore.Route) bool { return r.PeerRD != "" })
 	}
-	ps, err := s.meta.Peers(ctx)
+	var ps []metastore.Peer
+	if in.At.IsZero() {
+		ps, err = s.meta.Peers(ctx)
+	} else {
+		ps, err = s.meta.PeersAt(ctx, in.At)
+	}
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}

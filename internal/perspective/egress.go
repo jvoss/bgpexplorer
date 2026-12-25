@@ -30,29 +30,10 @@ const maxUses = 25
 // Egress sorts each router's table by the router that traffic goes to. A next
 // hop on a router's own link counts as the router itself.
 func Egress(uses []routestore.HopUse, peers []metastore.Peer) []EgressRow {
-	owner, locations := map[string]string{}, map[string]string{}
-	claim := func(addr, router string) {
-		if a := plain(addr); a != "" && owner[a] == "" {
-			owner[a] = router
-		}
-	}
+	owner, locations, neighbors := owners(peers), map[string]string{}, links(peers)
 	for i := range peers {
 		p := &peers[i]
 		locations[p.RouterName] = cmp.Or(locations[p.RouterName], p.Location)
-		claim(p.Router, p.RouterName)
-		for _, a := range p.Addresses {
-			claim(a, p.RouterName)
-		}
-		if p.Source == "bgp" || p.RIB == "loc-rib" {
-			claim(p.BGPID, p.RouterName)
-		}
-	}
-	// The neighbors that a router monitors sit on its links.
-	links := map[string]string{}
-	for i := range peers {
-		if p := &peers[i]; p.Source == "bmp" && p.ASN != p.LocalASN {
-			links[plain(p.Address)] = p.RouterName
-		}
 	}
 	type pair struct {
 		egress string
@@ -68,8 +49,10 @@ func Egress(uses []routestore.HopUse, peers []metastore.Peer) []EgressRow {
 			to = pair{name, true}
 		case owner[hop] != "":
 			to = pair{owner[hop], true}
-		case links[hop] != "":
-			to = pair{links[hop], true}
+		case neighbors[hop][name]:
+			to = pair{name, true}
+		case only(neighbors[hop]) != "":
+			to = pair{only(neighbors[hop]), true}
 		}
 		if rows[name] == nil {
 			rows[name] = map[pair]uint64{}

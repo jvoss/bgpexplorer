@@ -83,15 +83,13 @@ func (d *Dispatcher) hold(ctx context.Context, r *metastore.AlertRule, events []
 	if len(events) == 0 {
 		return events, nil
 	}
+	if r.Source == SourceSession {
+		return d.holdSessions(ctx, r, events, quiet)
+	}
 	var held, over []int64
 	out := events[:0:0]
 	for i := range events {
-		switch x := events[i].Data.(type) {
-		case *metastore.PeerEvent:
-			if len(quiet.now) > 0 && quiet.covers([]string{x.RouterName}) {
-				continue
-			}
-		case *metastore.Anomaly:
+		if x, ok := events[i].Data.(*metastore.Anomaly); ok {
 			if events[i].Status == StatusResolved {
 				over = append(over, x.ID)
 			} else if quiet.anomaly(x) {
@@ -111,12 +109,72 @@ func (d *Dispatcher) hold(ctx context.Context, r *metastore.AlertRule, events []
 	}), err
 }
 
-// release sends what was held and is still wrong after the work.
-func (d *Dispatcher) release(ctx context.Context, r *metastore.AlertRule, dest *metastore.AlertDestination, target *Target, name string, limit int, quiet *planned) error {
-	as, err := d.meta.HeldAlerts(ctx, r.ID, 1000)
+// holdSessions keeps back sessions that go down during maintenance. Nobody hears
+// that such a session is back, but of one that went down before the work they do.
+func (d *Dispatcher) holdSessions(ctx context.Context, r *metastore.AlertRule, events []Event, quiet *planned) ([]Event, error) {
+	before, err := d.meta.HeldSessions(ctx, r.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	held := map[string]metastore.PeerEvent{}
+	key := func(e *metastore.PeerEvent) string { return e.Collector + "/" + e.PeerID }
+	for i := range before {
+		held[key(&before[i])] = before[i]
+	}
+	var gone []metastore.PeerEvent
+	out := events[:0:0]
+	for i := range events {
+		x, ok := events[i].Data.(*metastore.PeerEvent)
+		if !ok {
+			continue
+		}
+		_, was := held[key(x)]
+		if !x.Up && len(quiet.now) > 0 && quiet.covers([]string{x.RouterName}) {
+			held[key(x)] = *x
+			continue
+		}
+		if was {
+			delete(held, key(x))
+			gone = append(gone, *x)
+			if x.Up {
+				continue
+			}
+		}
+		out = append(out, events[i])
+	}
+	if err := d.meta.ReleaseSessions(ctx, r.ID, gone); err != nil {
+		return nil, err
+	}
+	keep := make([]metastore.PeerEvent, 0, len(held))
+	for _, e := range held {
+		keep = append(keep, e)
+	}
+	return out, d.meta.HoldSessions(ctx, r.ID, keep)
+}
+
+// stillDown returns the held sessions that did not come back after the work.
+func (d *Dispatcher) stillDown(ctx context.Context, r *metastore.AlertRule, quiet *planned) ([]Event, error) {
+	held, err := d.meta.HeldSessions(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	var events []Event
+	var back []metastore.PeerEvent
+	for i := range held {
+		switch x := &held[i]; {
+		case len(quiet.now) > 0 && quiet.covers([]string{x.RouterName}):
+		case !x.Up:
+			events = append(events, Event{ID: fmt.Sprintf("held-%d-%s-%s-%d", r.ID, x.Collector, x.PeerID, x.Time.Unix()), Type: "session.down", Time: x.Time,
+				Title: x.Session() + " did not come back after the maintenance", Rule: r.Name, Status: StatusFiring, Severity: "warning", Data: x, About: x.Collector + "/" + x.PeerID})
+		case !matches(r.Selector.Events, "up"): // Otherwise its event is on the way.
+			back = append(back, *x)
+		}
+	}
+	return events, d.meta.ReleaseSessions(ctx, r.ID, back)
+}
+
+func (d *Dispatcher) stillOpen(ctx context.Context, r *metastore.AlertRule, quiet *planned) ([]Event, error) {
+	as, err := d.meta.HeldAlerts(ctx, r.ID, 1000)
 	var events []Event
 	for i := range as {
 		if a := &as[i]; !quiet.anomaly(a) {
@@ -124,17 +182,40 @@ func (d *Dispatcher) release(ctx context.Context, r *metastore.AlertRule, dest *
 				Title: a.Title, Rule: r.Name, Status: StatusFiring, Severity: a.Severity, Data: a, About: a.Fingerprint})
 		}
 	}
+	return events, err
+}
+
+// release sends what was held and is still wrong after the work.
+func (d *Dispatcher) release(ctx context.Context, r *metastore.AlertRule, dest *metastore.AlertDestination, target *Target, name string, limit int, quiet *planned) error {
+	var events []Event
+	var err error
+	switch r.Source {
+	case SourceAnomaly:
+		events, err = d.stillOpen(ctx, r, quiet)
+	case SourceSession:
+		events, err = d.stillDown(ctx, r, quiet)
+	}
+	if err != nil {
+		return err
+	}
 	for part := range slices.Chunk(events, limit) {
 		if dest != nil {
 			if err := d.sender.Send(ctx, dest.Kind, target, part); err != nil {
 				return err
 			}
 		}
-		ids := make([]int64, len(part))
+		var ids []int64
+		var sessions []metastore.PeerEvent
 		for i := range part {
-			if a, ok := part[i].Data.(*metastore.Anomaly); ok {
-				ids[i] = a.ID
+			switch x := part[i].Data.(type) {
+			case *metastore.Anomaly:
+				ids = append(ids, x.ID)
+			case *metastore.PeerEvent:
+				sessions = append(sessions, *x)
 			}
+		}
+		if err := d.meta.ReleaseSessions(ctx, r.ID, sessions); err != nil {
+			return err
 		}
 		if _, err := d.meta.ReleaseAlerts(ctx, r.ID, ids); err != nil {
 			return err

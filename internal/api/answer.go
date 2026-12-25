@@ -70,9 +70,8 @@ func (s *Server) answer(ctx context.Context, in *ViewsInput, f *perspective.Flee
 	origins := []*routestore.Route{} // One route for each origin.
 	for i := range f.Paths {
 		r := &f.Paths[i].Route
-		if _, leaker := s.authorized(r); leaker != 0 {
-			asns = append(asns, leaker)
-		}
+		_, leakers := s.authorized(r)
+		asns = append(asns, leakers...)
 		if !slices.ContainsFunc(origins, func(o *routestore.Route) bool { return o.OriginAS == r.OriginAS && o.NLRI == r.NLRI }) {
 			origins, asns = append(origins, r), append(asns, r.OriginAS)
 		}
@@ -154,6 +153,10 @@ func (s *Server) provenance(ctx context.Context, f *perspective.Fleet, origins [
 	const most = 3
 	var ps []perspective.Point
 	for _, r := range origins[:min(len(origins), most)] {
+		if r.OriginAS == 0 && r.ASPath != "" {
+			ps = append(ps, point("info", "%s is an aggregate. Its AS path ends in a set, so its origin is not certain.", cmp.Or(r.Prefix, r.NLRI)))
+			continue
+		}
 		if r.OriginAS == 0 {
 			ps = append(ps, point("info", "%s comes from inside your network.", cmp.Or(r.Prefix, r.NLRI)))
 			continue
@@ -172,11 +175,16 @@ func (s *Server) provenance(ctx context.Context, f *perspective.Fleet, origins [
 		}
 		ps = append(ps, p)
 	}
-	seen := map[uint32]bool{}
+	seen := map[string]bool{}
 	for i := range f.Paths {
-		if st, leaker := s.authorized(&f.Paths[i].Route); st == rpki.Invalid && leaker != 0 && !seen[leaker] && !off["aspa-invalid"] {
-			seen[leaker] = true
-			ps = append(ps, point("critical", "%s was not authorized to pass this route on, which looks like a leak (ASPA invalid).", as(leaker)))
+		st, leakers := s.authorized(&f.Paths[i].Route)
+		names := make([]string, len(leakers))
+		for k, n := range leakers {
+			names[k] = as(n)
+		}
+		if who := strings.Join(names, " or "); st == rpki.Invalid && !seen[who] && !off["aspa-invalid"] {
+			seen[who] = true
+			ps = append(ps, point("critical", "%s was not authorized to pass this route on, which looks like a leak (ASPA invalid).", who))
 		}
 	}
 	return ps, err
@@ -210,6 +218,9 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 	if len(ms) == 0 {
 		var since time.Time
 		for i := range f.Routers {
+			if !f.Routers[i].Up && f.Routers[i].Path >= 0 {
+				return nil, nil // Nobody watches it, so nobody knows.
+			}
 			if f.Routers[i].ChangedAt.After(since) {
 				since = f.Routers[i].ChangedAt
 			}
@@ -220,11 +231,11 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 		return []perspective.Point{point("good", "Stable: no change since %s.", moment(since))}, nil
 	}
 	m := &ms[0]
-	what := "was announced with AS path " + cmp.Or(m.ASPath, "empty")
+	what := "a path was announced, AS path " + cmp.Or(m.ASPath, "empty")
 	if m.Kind == "withdraw" {
-		what = "was withdrawn"
+		what = "a path was withdrawn"
 	}
-	last := fmt.Sprintf("The last change was at %s: it %s on %s.", moment(m.Time), what, some(m.Names, int(m.Routers), 3)) //nolint:gosec // a count of routers
+	last := fmt.Sprintf("The last change was at %s: %s, on %s.", moment(m.Time), what, some(m.Names, int(m.Routers), 3)) //nolint:gosec // a count of routers
 	switch {
 	case len(ms) >= restless:
 		return []perspective.Point{point("warning", "Unstable: it changed %d times or more in 24 hours. %s", len(ms), last)}, nil

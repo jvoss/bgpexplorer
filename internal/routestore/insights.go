@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -56,6 +57,31 @@ func (s *Store) OwnPrefixes(ctx context.Context, own []ASNs, limit int) ([]OwnPr
 		  AND prefix_len <= if(family = 'ipv4-unicast', 24, 48) AND NOT (%[4]s)
 		GROUP BY family, prefix_addr, prefix_len ORDER BY family, prefix_addr, prefix_len LIMIT %[5]d`,
 		origin, inNet, oneOf(origin, own), strings.Join(hidden, " OR "), limit), q)
+}
+
+// Exported tells which of the prefixes a router passes on to another network.
+// Only routers that report their Adj-RIB-Out over BMP show that.
+func (s *Store) Exported(ctx context.Context, prefixes []netip.Prefix, own []ASNs) (map[netip.Prefix]bool, error) {
+	out := map[netip.Prefix]bool{}
+	for part := range slices.Chunk(prefixes, 1000) {
+		q := newQuery()
+		in := make([]string, len(part))
+		for i, p := range part {
+			in[i] = fmt.Sprintf("(toIPv6(%s), %d)", q.str(mapped(p.Addr()).String()), p.Bits())
+		}
+		rows, err := fetch[struct {
+			Addr netip.Addr `ch:"prefix_addr"`
+			Len  uint8      `ch:"prefix_len"`
+		}](ctx, s, fmt.Sprintf(`SELECT DISTINCT prefix_addr, prefix_len FROM rib FINAL WHERE family IN ('ipv4-unicast', 'ipv6-unicast') AND %s
+			AND rib LIKE 'adj-out%%' AND NOT %s AND (prefix_addr, prefix_len) IN (%s)`, inNet, oneOf("peer_as", own), strings.Join(in, ", ")), q)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[netip.PrefixFrom(r.Addr.Unmap(), int(r.Len))] = true
+		}
+	}
+	return out, nil
 }
 
 // NeighborUse is what the network gets from a neighboring one.
@@ -173,5 +199,5 @@ func (s *Store) NewPaths(ctx context.Context, from, to time.Time, limit int) ([]
 	return fetch[PathUse](ctx, s, fmt.Sprintf(`SELECT arrayCompact(as_path_asns) AS asns, any(toString(collector)) AS collector, any(toString(peer_id)) AS peer_id,
 		  uniq(nlri) AS c, arraySort(groupUniqArray(10)(nlri)) AS examples
 		FROM route_events WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 2 AND family IN ('ipv4-unicast', 'ipv6-unicast') AND match(as_path, '^[0-9 ]+$')
-		GROUP BY asns LIMIT %d`, q.before(from, to), limit), q)
+		GROUP BY asns LIMIT %d`, q.stored(from, to), limit), q)
 }

@@ -2244,11 +2244,8 @@ export interface components {
        * @enum {string}
        */
       aspa?: "valid" | "invalid" | "not-found" | "unknown";
-      /**
-       * Format: int32
-       * @description The AS that should not have passed the route on, for an invalid path
-       */
-      leaker?: number;
+      /** @description Networks of which one should not have passed the route on, for an invalid path. One if it is certain */
+      leakers?: number[];
       route: components["schemas"]["Route"];
       selected: boolean;
       verdict: components["schemas"]["Verdict"];
@@ -3428,11 +3425,8 @@ export interface components {
        * @enum {string}
        */
       aspa: "valid" | "invalid" | "not-found" | "unknown";
-      /**
-       * Format: int32
-       * @description The AS that should not have passed the route on, for an invalid path
-       */
-      leaker?: number;
+      /** @description Networks of which one should not have passed the route on, for an invalid path. One if it is certain */
+      leakers?: number[];
       route: components["schemas"]["Route"];
       verdict: components["schemas"]["Verdict"];
     };
@@ -3446,12 +3440,17 @@ export interface components {
     };
     PeerEvent: {
       address: string;
+      /** Format: int64 */
+      asn: number;
       collector: string;
       /** Format: int64 */
       id: number;
       peer_id: string;
       reason: string;
+      rib: string;
       router_name: string;
+      /** @enum {string} */
+      source: "bgp" | "bmp";
       /** Format: date-time */
       time: string;
       up: boolean;

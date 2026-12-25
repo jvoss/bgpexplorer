@@ -161,7 +161,7 @@ func TestAnswer(t *testing.T) {
 		return f.Answer.Headline + "\n" + strings.Join(all, "\n"), f.Answer.Points
 	}
 	text, points := ask("address=20.1.2.3")
-	for _, want := range []string{"1 of 2 routers uses next hop 192.0.2.1", "One router has no route", "critical: 20.0.0.0/8 is announced by Neighbor (AS65009). The owner of the prefix did not authorize", "2 changes in 24 hours", "it was announced with AS path 65003 65009 on rr2", "critical: Open anomaly since", "New origin.", "Planned work goes on until", "Line card"} {
+	for _, want := range []string{"1 of 2 routers uses next hop 192.0.2.1", "One router has no route", "critical: 20.0.0.0/8 is announced by Neighbor (AS65009). The owner of the prefix did not authorize", "2 changes in 24 hours", "a path was announced, AS path 65003 65009, on rr2", "critical: Open anomaly since", "New origin.", "Planned work goes on until", "Line card"} {
 		assert.Contains(t, text, want)
 	}
 	assert.Equal(t, "critical", points[0].Tone, "the worst comes first")
@@ -177,7 +177,7 @@ func TestAnswer(t *testing.T) {
 	text, _ = ask("address=40.0.0.0/8")
 	assert.Contains(t, text, "No router has a route")
 	assert.Contains(t, text, "warning: Unstable")
-	assert.Contains(t, text, "it was withdrawn on rr2")
+	assert.Contains(t, text, "a path was withdrawn, on rr2")
 
 	e.feed.Announce(now.Add(-50*time.Hour), v4, "", "50.0.0.0/8", testdb.Path(""), func(_ *pb.Route, a *pb.Attributes) { a.OriginAs = 0 })
 	text, _ = ask("address=50.0.0.1")

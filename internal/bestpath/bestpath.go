@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
@@ -120,6 +121,18 @@ var steps = []step{
 	}, func(b, w *routestore.Route) string {
 		return fmt.Sprintf("Higher MED (%d, best has %d)", med(w), med(b))
 	}},
+	{"ebgp", func(a, b *routestore.Route) int {
+		x, y := external(a), external(b)
+		if x == y || a.Source != "bmp" || b.Source != "bmp" {
+			return 0 // Who sent it is only known for what a router received.
+		}
+		if x {
+			return -1
+		}
+		return 1
+	}, func(_, _ *routestore.Route) string {
+		return "Learned from a router of the same AS, and a path straight from a neighbor network goes first"
+	}},
 	{"router-id", func(a, b *routestore.Route) int { return routerID(a).Compare(routerID(b)) },
 		func(b, w *routestore.Route) string {
 			return fmt.Sprintf("Higher router ID (%s, best has %s). A router would compare the IGP cost to the next hop first, which a collector cannot see", routerID(w), routerID(b))
@@ -135,6 +148,16 @@ func mobility(r *routestore.Route) uint32 {
 		return 0
 	}
 	return *r.MACMobility
+}
+
+// external reports whether a neighbor network sent the path. Routers of one AS
+// always tell each other a local preference; the first AS alone would not do,
+// because route servers leave themselves out.
+func external(r *routestore.Route) bool {
+	if r.OriginatorID != "" || len(r.ASPathASNs) == 0 {
+		return false
+	}
+	return r.ASPathASNs[0] == r.PeerAS || r.LocalPref == nil
 }
 
 func compare(a, b *routestore.Route) (int, step) {
@@ -196,7 +219,19 @@ func Rank(paths []routestore.Route) []Verdict {
 			verdicts[i].Step, verdicts[i].Reason = "equal", "Equal to the best path in every step"
 			continue
 		}
-		verdicts[i].Step, verdicts[i].Reason = s.name, s.why(&paths[0], &paths[i])
+		if c < 0 {
+			verdicts[i].Step, verdicts[i].Reason = s.name, s.why(&paths[0], &paths[i])
+			continue
+		}
+		// It would beat the best path, but lost before to another one from the
+		// same neighbor AS. That happens because of MED.
+		for j := i - 1; j > 0; j-- {
+			if c, s := compare(&paths[j], &paths[i]); c < 0 && firstAS(&paths[j]) == firstAS(&paths[i]) {
+				verdicts[i].Step = s.name
+				verdicts[i].Reason = strings.ReplaceAll(s.why(&paths[j], &paths[i]), "best has", fmt.Sprintf("another path from AS%d has", firstAS(&paths[i])))
+				break
+			}
+		}
 	}
 	return verdicts
 }

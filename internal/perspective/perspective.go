@@ -51,7 +51,7 @@ type Candidate struct {
 	Verdict  bestpath.Verdict `json:"verdict"`
 	Selected bool             `json:"selected"`
 	ASPA     string           `json:"aspa,omitempty" enum:"valid,invalid,not-found,unknown" doc:"Whether the AS path agrees with what networks publish about their providers. not-found means that too few of them did"`
-	Leaker   uint32           `json:"leaker,omitempty" doc:"The AS that should not have passed the route on, for an invalid path"`
+	Leakers  []uint32         `json:"leakers,omitempty" doc:"Networks of which one should not have passed the route on, for an invalid path. One if it is certain"`
 }
 
 // Hop is one router on the way.
@@ -123,6 +123,9 @@ type node struct {
 	View
 	routes []routestore.Route
 	owned  map[string]bool
+	// decides says that the router reports its Loc-RIB, and filters that it
+	// reports what its import policy let through.
+	decides, filters bool
 }
 
 const maxHops = 16
@@ -149,7 +152,16 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 	for i := range peers {
 		p := &peers[i]
 		n := get(p.RouterName, p.Router, p.Collector)
-		n.Up = n.Up || p.Up
+		// A session that nobody watches any more says nothing about now.
+		n.Up = n.Up || p.LiveCopies > 0
+		if p.Synced && p.VRFRD == "" {
+			switch p.RIB {
+			case "loc-rib":
+				n.decides = true
+			case "adj-in-post":
+				n.filters = true
+			}
+		}
 		n.Location = cmp.Or(n.Location, p.Location)
 		for _, a := range p.Addresses {
 			n.own(a)
@@ -222,35 +234,53 @@ func (n *node) own(addr string) {
 	}
 }
 
+// basis tells what a route says about the router's choice. A route that import
+// policy may have refused says nothing when there is a view behind the policy.
+func (n *node) basis(r *routestore.Route) Basis {
+	switch {
+	case strings.HasPrefix(r.RIB, "adj-out"):
+		return NoRoute
+	case r.RIB == "loc-rib":
+		return LocRIB
+	case n.decides:
+		return NoRoute
+	case r.Source == "bgp":
+		return Advertised
+	case r.RIB == "adj-in-post" || !n.filters:
+		return Estimated
+	}
+	return NoRoute
+}
+
 // choose works out the router's longest match and which paths it uses.
 func (n *node) choose() {
 	n.Basis = NoRoute
-	use := map[Basis][]routestore.Route{}
+	for i := range n.routes {
+		n.decides = n.decides || n.routes[i].RIB == "loc-rib"
+		n.filters = n.filters || n.routes[i].RIB == "adj-in-post"
+	}
 	longest := -1
 	for i := range n.routes {
-		r := &n.routes[i]
-		if out := strings.HasPrefix(r.RIB, "adj-out"); !out {
-			longest = max(longest, int(r.PrefixLen))
+		if n.basis(&n.routes[i]) != NoRoute {
+			longest = max(longest, int(n.routes[i].PrefixLen))
 		}
 	}
-	policy := false // Post-policy routes are what the decision really saw.
-	for i := range n.routes {
-		policy = policy || n.routes[i].RIB == "adj-in-post" && int(n.routes[i].PrefixLen) == longest
-	}
+	use := map[Basis][]routestore.Route{}
+	var received []routestore.Route // Of these the router chose, if it tells us.
 	for i := range n.routes {
 		r := n.routes[i]
 		if int(r.PrefixLen) != longest {
 			continue
 		}
+		b := n.basis(&r)
 		switch {
 		case strings.HasPrefix(r.RIB, "adj-out"):
 			n.AdvertisedTo = include(n.AdvertisedTo, r.PeerAddr)
-		case r.RIB == "loc-rib":
-			use[LocRIB] = append(use[LocRIB], r)
-		case r.Source == "bgp":
-			use[Advertised] = append(use[Advertised], r)
-		case r.RIB == "adj-in-post" || !policy:
-			use[Estimated] = append(use[Estimated], r)
+		case r.Source == "bmp" && r.RIB != "loc-rib" && (r.RIB == "adj-in-post" || !n.filters):
+			received = append(received, r)
+		}
+		if b != NoRoute {
+			use[b] = append(use[b], r)
 		}
 	}
 	for _, b := range []Basis{LocRIB, Advertised, Estimated} {
@@ -272,9 +302,13 @@ func (n *node) choose() {
 	if n.Basis == LocRIB {
 		n.Selected = chosen // Every entry of the Loc-RIB is in use.
 	}
+	if n.Basis == Advertised && len(chosen) > 1 {
+		n.Basis = Estimated // With ADD-PATH a router tells more than its choice.
+		received = nil
+	}
 	// Candidates come from what the router received, if it tells us.
-	received := distinct(use[Estimated])
-	if n.Basis != Estimated && len(received) > 0 {
+	received = distinct(received)
+	if len(received) > 0 {
 		verdicts = bestpath.Rank(received)
 	} else {
 		received = chosen

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { call, client, type Fleet, type Moment, query, type Summary, without } from "../lib/api";
@@ -34,7 +34,8 @@ export function Reach() {
     queryKey: ["reach", target, location, at],
     queryFn: () =>
       call(client.GET("/api/v1/routes/routers", { params: { query: query({ ...target, location, at }) } })),
-    placeholderData: keepPreviousData,
+    // Another moment may take a while to load. The answer for another destination must not stay on the page.
+    placeholderData: (before, from) => (hashKey([from?.queryKey[1]]) === hashKey([target]) ? before : undefined),
     enabled: known && (address === undefined || access.global || vrf !== undefined),
     ...timed(at),
   });
@@ -51,7 +52,9 @@ export function Reach() {
         </p>
       </div>
       {(address === undefined || access.global || vrf !== undefined) && (
-        <Load of={reach}>{(f) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} />}</Load>
+        <Load of={reach}>
+          {(f, stale) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} stale={stale} />}
+        </Load>
       )}
       {address !== undefined && !access.global && vrf === undefined && (
         <section>
@@ -91,11 +94,13 @@ function Answer({
   target,
   router,
   at,
+  stale,
 }: {
   of: Fleet;
   target: Destination;
   router: string | undefined;
   at: string | undefined;
+  stale: boolean;
 }) {
   const navigate = useNavigate({ from: "/reach" });
   const { history } = useAccess();
@@ -115,7 +120,7 @@ function Answer({
   const map = { of: shownAs, color, selected: shown?.router, onSelect: select };
   return (
     <>
-      <InWords of={of} target={target} router={router} at={at} />
+      <InWords of={of} target={target} router={router} at={at} stale={stale} />
       <Matched of={of} asked={target.address} />
       {history && <History route={origin} at={at} />}
       {routed && (
@@ -163,11 +168,13 @@ function InWords({
   target,
   router,
   at,
+  stale,
 }: {
   of: Fleet;
   target: Destination;
   router: string | undefined;
   at: string | undefined;
+  stale: boolean;
 }) {
   const { headline, points } = of.answer;
   const text = () => {
@@ -194,7 +201,7 @@ function InWords({
           ))}
         </ul>
       )}
-      <Copy text={text}>Copy for a ticket</Copy>
+      {!stale && <Copy text={text}>Copy for a ticket</Copy>}
     </section>
   );
 }

@@ -537,11 +537,13 @@ components:
             - not-found
             - unknown
           type: string
-        leaker:
-          description: The AS that should not have passed the route on, for an invalid path
-          format: int32
-          minimum: 0
-          type: integer
+        leakers:
+          description: Networks of which one should not have passed the route on, for an invalid path. One if it is certain
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
         route:
           $ref: "#/components/schemas/Route"
         selected:
@@ -3226,11 +3228,13 @@ components:
             - not-found
             - unknown
           type: string
-        leaker:
-          description: The AS that should not have passed the route on, for an invalid path
-          format: int32
-          minimum: 0
-          type: integer
+        leakers:
+          description: Networks of which one should not have passed the route on, for an invalid path. One if it is certain
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
         route:
           $ref: "#/components/schemas/Route"
         verdict:
@@ -3265,6 +3269,9 @@ components:
       properties:
         address:
           type: string
+        asn:
+          format: int64
+          type: integer
         collector:
           type: string
         id:
@@ -3274,7 +3281,14 @@ components:
           type: string
         reason:
           type: string
+        rib:
+          type: string
         router_name:
+          type: string
+        source:
+          enum:
+            - bgp
+            - bmp
           type: string
         time:
           format: date-time
@@ -3288,6 +3302,9 @@ components:
         - peer_id
         - router_name
         - address
+        - asn
+        - source
+        - rib
         - up
         - reason
       type: object

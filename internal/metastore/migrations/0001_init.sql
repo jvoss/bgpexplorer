@@ -331,8 +331,8 @@ BEGIN
     RETURN NULL;
 END $$;
 CREATE TRIGGER anomaly_opened AFTER INSERT ON anomalies FOR EACH ROW EXECUTE FUNCTION record_anomaly_event();
-CREATE TRIGGER anomaly_changed AFTER UPDATE OF status ON anomalies FOR EACH ROW
-    WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION record_anomaly_event();
+CREATE TRIGGER anomaly_changed AFTER UPDATE OF status, severity ON anomalies FOR EACH ROW
+    WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.severity IS DISTINCT FROM NEW.severity) EXECUTE FUNCTION record_anomaly_event();
 
 CREATE TABLE alert_destinations (
     id         bigserial PRIMARY KEY,
@@ -380,6 +380,15 @@ CREATE TABLE held_alerts (
     rule_id    bigint NOT NULL REFERENCES alert_rules ON DELETE CASCADE,
     anomaly_id bigint NOT NULL REFERENCES anomalies ON DELETE CASCADE,
     PRIMARY KEY (rule_id, anomaly_id)
+);
+
+-- Sessions that went down during maintenance, and that a rule kept quiet about.
+CREATE TABLE held_sessions (
+    rule_id   bigint NOT NULL REFERENCES alert_rules ON DELETE CASCADE,
+    collector text NOT NULL,
+    peer_id   text NOT NULL,
+    ts        timestamptz NOT NULL,
+    PRIMARY KEY (rule_id, collector, peer_id)
 );
 
 -- What rules raised, for the page that shows it live.

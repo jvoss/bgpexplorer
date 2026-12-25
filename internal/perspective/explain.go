@@ -135,8 +135,12 @@ func Compare(a, b *View, as Label) Comparison {
 	}
 	both := []routestore.Route{*p, *q}
 	switch v := bestpath.Rank(both)[1]; v.Step {
-	case "router-id", "cluster-list", "peer-address", "equal":
-		say("Both paths are equal in local preference, AS path length, origin and MED. A router then prefers a path from its own neighbor, and after that the nearer exit. That is normal.")
+	case "ebgp", "router-id", "cluster-list", "peer-address", "equal":
+		equal := "local preference, AS path length, origin and MED"
+		if value(p.MED) != value(q.MED) {
+			equal = "local preference, AS path length and origin, and MED does not count between different neighbor networks"
+		}
+		say("Both paths are equal in %s. A router then prefers a path from its own neighbor, and after that the nearer exit. That is normal.", equal)
 	default:
 		loser := a
 		if alike(&both[0], p, nil) {

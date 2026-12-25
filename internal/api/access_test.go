@@ -267,6 +267,53 @@ func TestGroupAccess(t *testing.T) {
 	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
 }
 
+// Nobody claims to know about routers that nobody watches, or that were not
+// there at the time.
+func TestAnswersKnowTheirLimits(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	e.feed.Announce(now.Add(-26*time.Hour), "ipv4-unicast", "", "20.1.0.0/16", testdb.Path("3356 {100,200}", 3356), func(_ *pb.Route, a *pb.Attributes) { a.OriginAs = 0 })
+	peer := func(id, router string, since time.Time) *metastore.Peer {
+		return &metastore.Peer{Collector: "col-1", ID: id, Source: "bgp", Router: router, RouterName: id, Families: []string{}, Since: since, SessionID: 1}
+	}
+	require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: now.Add(-48 * time.Hour), SessionID: 1}))
+	require.NoError(t, e.meta.PeerUp(t.Context(), peer("new", "10.0.0.8", now.Add(-time.Minute))))
+	require.NoError(t, e.meta.PeerUp(t.Context(), peer("gone", "10.0.0.9", now.Add(-20*time.Hour))))
+	require.NoError(t, e.meta.PeerDown(t.Context(), peer("gone", "10.0.0.9", now), now.Add(-time.Hour), "gone"))
+	type fleet struct {
+		Routers []struct {
+			Router string
+			Up     bool
+		}
+		Answer struct{ Points []struct{ Text string } }
+	}
+	ask := func(at time.Time) (map[string]bool, string) {
+		path := "/routes/routers?address=20.1.2.3"
+		if !at.IsZero() {
+			path += "&at=" + at.UTC().Format(time.RFC3339)
+		}
+		f := get[fleet](e, path)
+		up := map[string]bool{}
+		for _, r := range f.Routers {
+			up[r.Router] = r.Up
+		}
+		return up, fmt.Sprint(f.Answer.Points)
+	}
+	up, text := ask(time.Time{})
+	assert.Equal(t, map[string]bool{"rr1": true, "new": true, "gone": false}, up)
+	assert.Contains(t, text, "Stable: no change since")
+	assert.Contains(t, text, "Its AS path ends in a set")
+	assert.NotContains(t, text, "inside your network")
+	up, _ = ask(now.Add(-12 * time.Hour))
+	assert.Equal(t, map[string]bool{"rr1": true, "gone": true}, up, "as it was then")
+
+	require.NoError(t, e.meta.CollectorOffline(t.Context(), "col-1"))
+	up, text = ask(time.Time{})
+	assert.False(t, up["rr1"])
+	assert.NotContains(t, text, "Stable")
+}
+
 func TestKeysAfterNewPassword(t *testing.T) {
 	e := setup(t)
 	bob, err := e.meta.UserByName(t.Context(), "viewer")

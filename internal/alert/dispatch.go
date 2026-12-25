@@ -136,10 +136,8 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 			limit = singleBatch
 		}
 	}
-	if r.Source == SourceAnomaly {
-		if err := d.release(ctx, r, dest, target, name, limit, quiet); err != nil {
-			return err
-		}
+	if err := d.release(ctx, r, dest, target, name, limit, quiet); err != nil {
+		return err
 	}
 	for range maxPages {
 		events, at, id, more, err := d.next(ctx, r, now, limit)
@@ -211,10 +209,10 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 			p := &ps[i]
 			id = uint64(p.ID) //nolint:gosec // a serial number
 			status, severity := StatusFiring, "warning"
-			state, title := "down", "Session with "+p.RouterName+" went down"
+			state, title := "down", p.Session()+" went down"
 			if p.Up {
 				status = StatusResolved
-				state, title = "up", "Session with "+p.RouterName+" came up"
+				state, title = "up", p.Session()+" came up"
 			}
 			if p.Reason != "" {
 				title += ": " + p.Reason

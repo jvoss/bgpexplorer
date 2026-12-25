@@ -88,22 +88,22 @@ func TestPath(t *testing.T) {
 		{"customer":"AS1","providers":["AS0"]},{"customer":"AS2","providers":["AS0"]}]}`)))
 	assert.Equal(t, 5, v.ASPAs())
 	for _, c := range []struct {
-		path   []uint32
-		want   rpki.State
-		leaker uint32
+		path     []uint32
+		want     rpki.State
+		suspects []uint32
 	}{
-		{nil, rpki.Valid, 0},
-		{[]uint32{10}, rpki.Valid, 0},
-		{[]uint32{1, 10}, rpki.Valid, 0},
-		{[]uint32{20, 2, 1, 10}, rpki.Valid, 0},         // Up, across, down.
-		{[]uint32{20, 20, 2, 1, 1, 10}, rpki.Valid, 0},  // Prepending says nothing.
-		{[]uint32{2, 30, 1, 10}, rpki.Invalid, 30},      // A customer between two providers.
-		{[]uint32{2, 99, 98, 97, 10}, rpki.Invalid, 97}, // 10 says that 97 is no provider of it.
-		{[]uint32{98, 97, 99}, rpki.NotFound, 0},
+		{nil, rpki.Valid, nil},
+		{[]uint32{10}, rpki.Valid, nil},
+		{[]uint32{1, 10}, rpki.Valid, nil},
+		{[]uint32{20, 2, 1, 10}, rpki.Valid, nil},                         // Up, across, down.
+		{[]uint32{20, 20, 2, 1, 1, 10}, rpki.Valid, nil},                  // Prepending says nothing.
+		{[]uint32{2, 30, 1, 10}, rpki.Invalid, []uint32{30}},              // A customer between two providers.
+		{[]uint32{2, 99, 98, 97, 10}, rpki.Invalid, []uint32{97, 98, 99}}, // 10 says that 97 is no provider of it, and nobody else says anything.
+		{[]uint32{98, 97, 99}, rpki.NotFound, nil},
 	} {
-		st, leaker := v.Path(c.path)
+		st, suspects := v.Path(c.path)
 		assert.Equal(t, c.want, st, "%v", c.path)
-		assert.Equal(t, c.leaker, leaker, "%v", c.path)
+		assert.Equal(t, c.suspects, suspects, "%v", c.path)
 	}
 	require.Error(t, v.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"10.0.0.0/8"}],"aspas":[{"customer":"x"}]}`)))
 	require.Error(t, v.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"10.0.0.0/8"}],"aspas":[{"customer":1,"providers":["x"]}]}`)))

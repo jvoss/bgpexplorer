@@ -39,3 +39,22 @@ func TestEgress(t *testing.T) {
 	assert.Len(t, rows[1].Uses, 25)
 	assert.Equal(t, uint64(200), rows[1].Destinations)
 }
+
+// At an exchange, many routers of one network peer with the same address.
+func TestSharedNeighbors(t *testing.T) {
+	var peers []metastore.Peer
+	for _, r := range []string{"fra1", "fra2"} {
+		peers = append(peers, metastore.Peer{Source: "bmp", RIB: "adj-in-pre", RouterName: r, Router: "10.0.0." + r[3:], Address: "80.81.192.1", ASN: 6695, LocalASN: 64500})
+	}
+	rows := perspective.Egress([]routestore.HopUse{
+		{Router: "10.0.0.1", RouterName: "fra1", NextHop: "80.81.192.1", Destinations: 5},
+		{Router: "10.0.0.2", RouterName: "fra2", NextHop: "80.81.192.1", Destinations: 6},
+		{Router: "10.0.0.3", RouterName: "core", NextHop: "80.81.192.1", Destinations: 7},
+	}, peers)
+	require.Len(t, rows, 3)
+	assert.Equal(t, perspective.EgressUse{Egress: "80.81.192.1", Destinations: 7}, rows[0].Uses[0], "either of them")
+	assert.Equal(t, perspective.EgressUse{Egress: "fra1", Known: true, Destinations: 5}, rows[1].Uses[0])
+	assert.Equal(t, perspective.EgressUse{Egress: "fra2", Known: true, Destinations: 6}, rows[2].Uses[0])
+	assert.NotContains(t, perspective.Hops("fra2", peers), "80.81.192.1")
+	assert.Contains(t, perspective.Hops("fra1", peers[:1]), "80.81.192.1")
+}

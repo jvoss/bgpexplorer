@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -36,7 +38,10 @@ func OwnNetworks(ctx context.Context, m *metastore.Store) ([]routestore.ASNs, er
 // ownPrefixes looks after what the operator announces. An invalid prefix is
 // dropped by many networks, so that is an outage in progress.
 func (d *Detector) ownPrefixes(ctx context.Context, p *pass) error {
-	if n, _ := d.rpki.Status(); n == 0 || p.to.Sub(d.own.at) < ownEvery {
+	if n, _ := d.rpki.Status(); n == 0 {
+		return errNoData
+	}
+	if p.to.Sub(d.own.at) < ownEvery {
 		return nil
 	}
 	own, err := OwnNetworks(ctx, d.meta)
@@ -50,13 +55,23 @@ func (d *Detector) ownPrefixes(ctx context.Context, p *pass) error {
 	if d.own.protected == nil {
 		d.own.protected = map[netip.Prefix]bool{}
 	}
+	inside, err := d.insideOnly(ctx, ps, own)
+	if err != nil {
+		return err
+	}
 	d.own.at = p.to
+	if len(inside) > 0 {
+		p.add(metastore.Anomaly{Kind: KindOwnInvalid, Severity: Info,
+			Title: plural(len(inside), "more specific prefix", "more specific prefixes") + " of yours would be RPKI invalid outside your network"},
+			map[string]any{"prefixes": len(inside), "examples": some(inside)}, "inside")
+	}
 	for i := range ps {
 		x := ps[i].Prefix()
 		for _, origin := range ps[i].Origins {
 			switch st, _ := d.rpki.Validate(x, origin); {
 			case st == rpki.Valid:
 				d.own.protected[x] = true
+			case st == rpki.Invalid && inside[x.String()]:
 			case st == rpki.Invalid:
 				p.add(metastore.Anomaly{Kind: KindOwnInvalid, Severity: Critical, Family: ps[i].Family, NLRI: x.String(),
 					Title: fmt.Sprintf("Your prefix %s from AS%d is RPKI invalid, so others may drop it", x, origin)},
@@ -70,6 +85,42 @@ func (d *Detector) ownPrefixes(ctx context.Context, p *pass) error {
 	return nil
 }
 
+// insideOnly finds invalid prefixes that nobody has seen leave the network and
+// that lie in a valid one. Networks are full of those, and outsiders use the
+// larger one.
+func (d *Detector) insideOnly(ctx context.Context, ps []routestore.OwnPrefix, own []routestore.ASNs) (map[string]bool, error) {
+	valid := map[netip.Prefix]bool{}
+	var doubtful []netip.Prefix
+	for i := range ps {
+		x := ps[i].Prefix()
+		for _, origin := range ps[i].Origins {
+			switch st, _ := d.rpki.Validate(x, origin); st {
+			case rpki.Valid:
+				valid[x] = true
+			case rpki.Invalid:
+				doubtful = append(doubtful, x)
+			default:
+			}
+		}
+	}
+	doubtful = slices.DeleteFunc(doubtful, func(x netip.Prefix) bool {
+		for n := x.Bits() - 1; n > 0; n-- {
+			if valid[netip.PrefixFrom(x.Addr(), n).Masked()] {
+				return false
+			}
+		}
+		return true
+	})
+	exported, err := d.routes.Exported(ctx, doubtful, own)
+	inside := map[string]bool{}
+	for _, x := range doubtful {
+		if !exported[x] {
+			inside[x.String()] = true
+		}
+	}
+	return inside, err
+}
+
 // paths checks new AS paths against what networks publish about their providers.
 func (d *Detector) paths(ctx context.Context, p *pass) error {
 	if d.rpki.ASPAs() == 0 {
@@ -81,18 +132,24 @@ func (d *Detector) paths(ctx context.Context, p *pass) error {
 	}
 	type finding struct {
 		first    *routestore.PathUse
+		leakers  []uint32
 		count    uint64
 		examples map[string]bool
 	}
-	found := map[uint32]*finding{}
+	found := map[string]*finding{}
 	for i := range ps {
-		st, leaker := d.rpki.Path(ps[i].ASNs)
+		st, leakers := d.rpki.Path(ps[i].ASNs)
 		if st != rpki.Invalid {
 			continue
 		}
+		key := make([]string, len(leakers))
+		for k, n := range leakers {
+			key[k] = "AS" + asn(n)
+		}
+		leaker := strings.Join(key, " or ")
 		f := found[leaker]
 		if f == nil {
-			f = &finding{first: &ps[i], examples: map[string]bool{}}
+			f = &finding{first: &ps[i], leakers: leakers, examples: map[string]bool{}}
 			found[leaker] = f
 		}
 		f.count += ps[i].Count
@@ -102,8 +159,8 @@ func (d *Detector) paths(ctx context.Context, p *pass) error {
 	}
 	for leaker, f := range found {
 		p.add(metastore.Anomaly{Kind: KindPathInvalid, Severity: Warning, Collector: f.first.Collector, PeerID: f.first.PeerID,
-			Title: fmt.Sprintf("AS%d passes on routes that the networks before it did not give it to pass on", leaker)},
-			map[string]any{"leaker": leaker, "count": f.count, "examples": some(f.examples), "as_path": fmt.Sprint(f.first.ASNs)}, asn(leaker))
+			Title: leaker + " passes on routes that the networks before it did not give it to pass on"},
+			map[string]any{"leakers": f.leakers, "count": f.count, "examples": some(f.examples), "as_path": fmt.Sprint(f.first.ASNs)}, leaker)
 	}
 	return nil
 }

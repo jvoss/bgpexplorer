@@ -42,9 +42,12 @@ func newLab(t *testing.T) *lab {
 	return l
 }
 
+// soon is when what was stored just now has settled.
+func soon() time.Time { return time.Now().Add(10 * time.Second) }
+
 func (l *lab) run() map[string][]metastore.Anomaly {
 	l.t.Helper()
-	require.NoError(l.t, detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet).Run(l.t.Context(), time.Now()))
+	require.NoError(l.t, detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet).Run(l.t.Context(), soon()))
 	as, err := l.meta.Anomalies(l.t.Context(), metastore.AnomalyFilter{Limit: 100})
 	require.NoError(l.t, err)
 	out := map[string][]metastore.Anomaly{}
@@ -88,11 +91,65 @@ func TestHijacks(t *testing.T) {
 	assert.Equal(t, map[string]string{"11.0.0.0/8": "critical", "12.0.0.0/16": "info"}, sev, "a ROA settles severity")
 	require.Len(t, got[detect.KindSubPrefix], 2)
 	assert.ElementsMatch(t, []string{"13.0.1.0/24", "2600:0:1::/48"}, []string{got[detect.KindSubPrefix][0].NLRI, got[detect.KindSubPrefix][1].NLRI})
-	assert.Len(t, got[detect.KindRPKIInvalid], 1)
-	assert.Contains(t, got[detect.KindRPKIInvalid][0].Title, "AS666 announces a prefix")
-	assert.Contains(t, string(got[detect.KindRPKIInvalid][0].Details), "rr1")
+	invalid := map[string]string{}
+	for _, a := range got[detect.KindRPKIInvalid] {
+		invalid[a.Title] = string(a.Details)
+	}
+	require.Len(t, invalid, 2, "AS100 had 12.0.0.0/16 before AS300 took it over")
+	assert.Contains(t, invalid["AS666 announces a prefix that RPKI forbids"], "rr1")
 
 	assert.Len(t, l.run()[detect.KindOriginChange], 2, "a second pass reports nothing twice")
+}
+
+// A collector keeps changes while the server is away. They count all the same.
+func TestLateNews(t *testing.T) {
+	l := newLab(t)
+	d := detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	long := time.Now().Add(-5 * time.Hour)
+	l.Announce(long, v4, "", "11.0.0.0/8", testdb.Path("3356 100", 3356, 100))
+	require.NoError(t, d.Run(t.Context(), soon()))
+	time.Sleep(6 * time.Second) // The first window ends 5 s from its start.
+	l.Announce(time.Now().Add(-time.Hour), v4, "", "11.0.0.0/8", testdb.Path("3356 666", 3356, 666))
+	l.Announce(time.Now().Add(-time.Hour), v4, "", "11.5.0.0/16", testdb.Path("3356 666", 3356, 666))
+	require.NoError(t, d.Run(t.Context(), soon()))
+	as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Limit: 9})
+	require.NoError(t, err)
+	kinds := []string{}
+	for _, a := range as {
+		kinds = append(kinds, a.Kind)
+	}
+	assert.ElementsMatch(t, []string{detect.KindOriginChange, detect.KindSubPrefix}, kinds)
+}
+
+// What a check could not look for is not over.
+func TestNoFalseAllClear(t *testing.T) {
+	l := newLab(t)
+	d := detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	for _, k := range []string{detect.KindCustomerLeak, detect.KindOwnInvalid, detect.KindSessionFlap} {
+		_, err := l.meta.RecordAnomalies(t.Context(), []metastore.Anomaly{{Fingerprint: k, Kind: k, Severity: "critical", Title: k, LastSeen: time.Now().Add(-time.Hour)}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, l.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "RED", Export: []string{"65000:1"}, Import: []string{}}}))
+	require.NoError(t, l.Store.Close())
+	require.Error(t, d.Run(t.Context(), time.Now()))
+	as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 9})
+	require.NoError(t, err)
+	kinds := []string{}
+	for _, a := range as {
+		kinds = append(kinds, a.Kind)
+	}
+	assert.ElementsMatch(t, []string{detect.KindCustomerLeak, detect.KindOwnInvalid}, kinds, "only the check of the sessions ran")
+}
+
+func TestNeighborsHaveNames(t *testing.T) {
+	l := newLab(t)
+	p := &metastore.Peer{Collector: "col-1", ID: "n1", Source: "bmp", RIB: "adj-in-pre", Router: "10.0.0.2", RouterName: "edge1", Address: "203.0.113.1", ASN: 3356, Families: []string{}, Since: time.Now().Add(-time.Hour), SessionID: 1}
+	require.NoError(t, l.meta.PeerUp(t.Context(), p))
+	require.NoError(t, l.meta.PeerDown(t.Context(), p, time.Now(), "hold timer"))
+	got := l.run()[detect.KindSessionDown]
+	require.Len(t, got, 1)
+	assert.Equal(t, "Session of edge1 with AS3356 (203.0.113.1) is down", got[0].Title)
+	assert.Equal(t, "warning", got[0].Severity)
 }
 
 func TestLeaksHygieneAndDefault(t *testing.T) {
@@ -106,6 +163,14 @@ func TestLeaksHygieneAndDefault(t *testing.T) {
 	l.Announce(now, v4, "", "10.2.0.0/16", testdb.Path("")) // Our own network may use private space.
 	l.Announce(now, v4, "", "0.0.0.0/0")
 	l.Withdraw(now, v4, "", "0.0.0.0/0")
+	// A router that hears a default from two neighbors still has one.
+	for i, id := range []string{"n1", "n2"} {
+		f := &testdb.Feed{T: t, Store: l.Store, Peer: &pb.Peer{Id: id, Source: "bmp", Router: "10.0.0.2", RouterName: "edge1", Address: "203.0.113." + strconv.Itoa(i+1), Asn: 3356, Rib: "adj-in-pre", SessionId: 1}}
+		f.Announce(now, v4, "", "0.0.0.0/0")
+		if i == 0 {
+			f.Withdraw(now, v4, "", "0.0.0.0/0")
+		}
+	}
 	got := l.run()
 	require.Len(t, got[detect.KindRouteLeak], 1)
 	assert.Contains(t, got[detect.KindRouteLeak][0].Title, "AS9999")
@@ -116,7 +181,8 @@ func TestLeaksHygieneAndDefault(t *testing.T) {
 	assert.Len(t, rules, 3)
 	assert.Contains(t, rules["rr1 announces reserved address space"], "10.1.0.0/16")
 	assert.NotContains(t, rules["rr1 announces reserved address space"], "10.2.0.0/16")
-	assert.Len(t, got[detect.KindDefaultLost], 1)
+	require.Len(t, got[detect.KindDefaultLost], 1)
+	assert.Equal(t, "rr1 has lost its default route", got[detect.KindDefaultLost][0].Title)
 }
 
 func TestEVPN(t *testing.T) {
@@ -260,10 +326,11 @@ func TestInternalRouting(t *testing.T) {
 func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {
 	l := newLab(t)
 	require.NoError(t, l.meta.SaveASRanges(t.Context(), []metastore.ASRange{{First: 65000, Last: 65010, Name: "Us", Ours: true}}, false))
-	now := time.Now()
+	now := soon()
 	inside := testdb.Path("")
 	l.Announce(now.Add(-time.Minute), v4, "", "20.1.0.0/16", inside)
 	l.Announce(now.Add(-time.Minute), v4, "", "20.2.0.0/16", inside)
+	l.Announce(now.Add(-time.Minute), v4, "", "20.1.5.0/24", inside) // Inside a valid one, as in every network.
 	l.Announce(now.Add(-time.Minute), v4, "", "20.3.0.0/16", testdb.Path("2 30 1 10", 2, 30, 1, 10))
 	l.Announce(now.Add(-time.Minute), v4, "", "5.5.5.0/24", testdb.Path("2 666", 2, 666))
 	require.NoError(t, l.space.Load(strings.NewReader("5.5.0.0/16")))
@@ -278,16 +345,21 @@ func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {
 		require.NoError(t, err)
 		out := map[string]string{}
 		for _, a := range as {
-			out[a.Kind] = a.Title
+			out[a.Kind] = strings.TrimPrefix(out[a.Kind]+"\n"+a.Title, "\n")
 		}
 		return out
 	}
 	got := titles(now)
-	assert.Equal(t, "Your prefix 20.2.0.0/16 from AS65000 is RPKI invalid, so others may drop it", got[detect.KindOwnInvalid])
+	assert.ElementsMatch(t, []string{"Your prefix 20.2.0.0/16 from AS65000 is RPKI invalid, so others may drop it", "a more specific prefix of yours would be RPKI invalid outside your network"},
+		strings.Split(got[detect.KindOwnInvalid], "\n"))
 	assert.NotContains(t, got, detect.KindOwnUncovered)
 	assert.Contains(t, got[detect.KindPathInvalid], "AS30 passes on routes")
 	assert.Equal(t, "AS666 announces a prefix in address space that nobody was given", got[detect.KindUnassigned])
+	// Once a router passes it on, it matters.
+	out := &testdb.Feed{T: t, Store: l.Store, Peer: &pb.Peer{Id: "o1", Source: "bmp", Router: "10.0.0.2", RouterName: "edge1", Address: "203.0.113.1", Asn: 3356, Rib: "adj-out-post", SessionId: 1}}
+	out.Announce(now.Add(-time.Minute), v4, "", "20.1.5.0/24", inside)
+	assert.Contains(t, titles(now.Add(6 * time.Minute))[detect.KindOwnInvalid], "Your prefix 20.1.5.0/24 from AS65000")
 	roas(`{"asn":1,"prefix":"20.2.0.0/16"}`)
-	got = titles(now.Add(6 * time.Minute))
+	got = titles(now.Add(12 * time.Minute))
 	assert.Equal(t, "Your prefix 20.1.0.0/16 has lost its ROA", got[detect.KindOwnUncovered])
 }

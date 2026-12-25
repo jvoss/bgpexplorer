@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,9 +60,10 @@ var formats = map[string]format{
 		return map[string]any{"type": "message", "attachments": []any{map[string]any{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}}}
 	}},
 	FormatAlertmanager: {path: "/api/v2/alerts", auth: "Bearer ", tracks: true, body: func(_ *Target, es []Event) any {
-		out := make([]any, len(es))
+		out := make([]any, 0, len(es))
 		for i := range es {
-			out[i] = alertmanager(&es[i])
+			out = append(out, alertmanager(&es[i]))
+			out = append(out, lesser(&es[i])...)
 		}
 		return out
 	}},
@@ -130,6 +132,22 @@ func alertmanager(e *Event) any {
 		starts = a.FirstSeen
 	}
 	return map[string]any{"labels": e.labels(), "annotations": map[string]string{"summary": e.Title}, "startsAt": starts, "endsAt": ends}
+}
+
+// lesser ends what an anomaly was before it got worse. The severity is a label,
+// for routing, and to Alertmanager other labels are another alert.
+func lesser(e *Event) []any {
+	a, ok := e.Data.(*metastore.Anomaly)
+	if !ok || a.Occurrences < 2 {
+		return nil
+	}
+	var out []any
+	for _, s := range severities[:max(0, slices.Index(severities, e.Severity))] {
+		x := *e
+		x.Severity, x.Status = s, StatusResolved
+		out = append(out, alertmanager(&x))
+	}
+	return out
 }
 
 func alerta(e *Event) any {

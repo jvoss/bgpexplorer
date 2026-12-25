@@ -183,6 +183,23 @@ type Shift struct {
 	New        []string `ch:"new"`
 }
 
+// Earliest returns the time of the oldest change among those that arrived in a
+// window, or the start of the window.
+func (s *Store) Earliest(ctx context.Context, f *Filter, from, to time.Time) (time.Time, error) {
+	q := newQuery()
+	key, _ := f.conditions(q)
+	rows, err := fetch[struct {
+		Seq uint64 `ch:"first"`
+	}](ctx, s, "SELECT min(seq) AS first FROM route_events WHERE "+where(append(key, q.stored(from, to)))+" HAVING count() > 0", q)
+	if err != nil || len(rows) == 0 {
+		return from, err
+	}
+	if t := time.Unix(0, int64(rows[0].Seq)); t.Before(from) { //nolint:gosec // a time in nanoseconds
+		return t.Add(-time.Microsecond), nil
+	}
+	return from, nil
+}
+
 // Shifts lists the routes that match before or after, changed between the two
 // times, and still differ in one of the attributes or came or went.
 func (s *Store) Shifts(ctx context.Context, f *Filter, attributes []string, from, to time.Time, before, after []View, limit int) ([]Shift, error) {

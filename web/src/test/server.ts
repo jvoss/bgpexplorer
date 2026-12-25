@@ -85,7 +85,7 @@ export function reset(): void {
     let status = 200;
     let body: unknown;
     if (handler !== undefined) {
-      body = handler(s);
+      body = await handler(s);
       if (isRefusal(body)) ({ status, body } = body);
     } else if (known !== undefined) body = answers[known];
     else if (r.method === "GET") throw new Error(`nothing recorded for ${names[1] ?? path}`);

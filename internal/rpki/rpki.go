@@ -157,14 +157,15 @@ func (v *Validator) ASPAs() int {
 // Path checks an AS path, neighbor first, against what networks publish about
 // their providers. Traffic paths go up from customer to provider, across at
 // most one peering, and down again. A path that comes down and goes up again
-// is a leak, and the network at that point is returned with it.
+// is a leak. The networks where that can have happened are returned with it: one
+// if it is certain, several if too few networks published their providers.
 //
 // This is the downstream procedure of draft-ietf-sidrops-aspa-verification. It
 // is the mildest one, so what it calls invalid is so whatever the neighbor is.
-func (v *Validator) Path(asns []uint32) (state State, leaker uint32) {
+func (v *Validator) Path(asns []uint32) (state State, suspects []uint32) {
 	t := v.cur.Load()
 	if t == nil || len(t.aspas) == 0 {
-		return Unknown, 0
+		return Unknown, nil
 	}
 	path := make([]uint32, 0, len(asns)) // Origin first, prepending removed.
 	for i := len(asns) - 1; i >= 0; i-- {
@@ -174,7 +175,7 @@ func (v *Validator) Path(asns []uint32) (state State, leaker uint32) {
 	}
 	n := len(path)
 	if n == 0 {
-		return Valid, 0
+		return Valid, nil
 	}
 	// How far a run of customer to provider hops can go, and surely goes.
 	ramp := func(at func(int) uint32) (most, least int) {
@@ -195,11 +196,11 @@ func (v *Validator) Path(asns []uint32) (state State, leaker uint32) {
 	maxDown, minDown := ramp(func(i int) uint32 { return path[n-1-i] })
 	switch {
 	case maxUp+maxDown < n:
-		return Invalid, path[maxUp]
+		return Invalid, path[maxUp : n-maxDown]
 	case minUp+minDown < n:
-		return NotFound, 0
+		return NotFound, nil
 	}
-	return Valid, 0
+	return Valid, nil
 }
 
 // Refresh loads from a file path or HTTPS URL now and then periodically. Old

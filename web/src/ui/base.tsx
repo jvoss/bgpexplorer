@@ -83,16 +83,17 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 interface LoadProps<T> {
   of: UseQueryResult<T>;
-  children: (data: T) => ReactNode;
+  /** `stale` says that the data belongs to an earlier question, until the new answer arrives. */
+  children: (data: T, stale: boolean) => ReactNode;
 }
 
 /** Shows a query's result, and keeps the last one visible while it reloads. */
 export function Load<T>({ of, children }: LoadProps<T>) {
   if (of.data !== undefined) {
     return (
-      <div className={of.isPlaceholderData ? "stale" : undefined}>
+      <div className={of.isPlaceholderData ? "stale" : undefined} aria-busy={of.isPlaceholderData}>
         {of.error !== null && <Notice tone="critical">This is the last known state. {errorText(of.error)}</Notice>}
-        {children(of.data)}
+        {children(of.data, of.isPlaceholderData)}
       </div>
     );
   }

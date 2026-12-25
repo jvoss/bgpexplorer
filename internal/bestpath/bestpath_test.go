@@ -85,3 +85,27 @@ func TestMEDOrderIndependence(t *testing.T) {
 		assert.Equal(t, "c", paths[0].RouterName)
 	}
 }
+
+func TestNeighborsGoBeforeTheOwnNetwork(t *testing.T) {
+	inside, outside := base("inside"), base("outside")
+	inside.Source, inside.PeerAS = "bmp", 65000
+	outside.Source, outside.PeerAS, outside.PeerAddr = "bmp", 65001, "203.0.113.9"
+	paths := []routestore.Route{inside, outside}
+	v := bestpath.Rank(paths)
+	assert.Equal(t, "outside", paths[0].RouterName)
+	assert.Equal(t, "ebgp", v[1].Step)
+}
+
+// MED counts within one neighbor AS, so a path can lose to one that is itself
+// not the best.
+func TestReasonNamesTheRightOpponent(t *testing.T) {
+	best, winner, loser := base("best"), base("winner"), base("loser")
+	best.ASPathASNs, best.PeerAddr = []uint32{65009, 65002}, "10.0.0.2"
+	winner.MED, winner.PeerAddr = p(uint32(10)), "10.0.0.3"
+	loser.MED, loser.PeerAddr = p(uint32(50)), "10.0.0.1"
+	paths := []routestore.Route{loser, winner, best}
+	v := bestpath.Rank(paths)
+	assert.Equal(t, []string{"best", "winner", "loser"}, []string{paths[0].RouterName, paths[1].RouterName, paths[2].RouterName})
+	assert.Equal(t, "med", v[2].Step)
+	assert.Equal(t, "Higher MED (50, another path from AS65001 has 10)", v[2].Reason)
+}

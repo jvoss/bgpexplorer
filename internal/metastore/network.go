@@ -83,6 +83,33 @@ type Peer struct {
 	LiveCopies int64     `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
 }
 
+// Neighbor describes whom a router talks to in a session that it reports over
+// BMP. It is empty for a session with a collector and for the router's own table.
+func (p *Peer) Neighbor() string { return neighbor(p.Source, p.RIB, p.Address, p.ASN) }
+
+func neighbor(source, rib, address string, asn int64) string {
+	if source != "bmp" || rib == "loc-rib" || address == "" {
+		return ""
+	}
+	return fmt.Sprintf("AS%d (%s)", asn, address)
+}
+
+// session names a session in a sentence.
+func session(router, neighbor string) string {
+	if neighbor == "" {
+		return "Session with " + router
+	}
+	return "Session of " + router + " with " + neighbor
+}
+
+// Session names the session in a sentence.
+func (p *Peer) Session() string { return session(p.RouterName, p.Neighbor()) }
+
+// Session names the session in a sentence.
+func (e *PeerEvent) Session() string {
+	return session(e.RouterName, neighbor(e.Source, e.RIB, e.Address, e.ASN))
+}
+
 // Standby reports whether another collector's copy of this view is in use.
 func (p *Peer) Standby() bool { return p.Speaker != "" && p.Speaker != p.Collector }
 
@@ -178,6 +205,16 @@ const peerColumns = "collector, id, source, router, router_name, address, asn, l
 // Peers lists every known peer.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
 	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views ORDER BY collector, router_name, address, vrf_rd, rib")
+}
+
+// PeersAt lists the peers there were at a time, with the state they had. Of
+// sessions older than what is kept, the present state is all that is known.
+func (s *Store) PeersAt(ctx context.Context, at time.Time) ([]Peer, error) {
+	return collect[Peer](ctx, s, `SELECT `+strings.NewReplacer(", up, since,", ", was AS up, coalesce(at, since) AS since,", "live_copies", "CASE WHEN was THEN 1 ELSE 0 END::bigint AS live_copies").Replace(peerColumns)+` FROM (
+		  SELECT p.*, e.ts AS at, coalesce(e.up, p.up) AS was FROM peer_views p LEFT JOIN LATERAL (
+		    SELECT ts, up FROM peer_events e WHERE e.collector = p.collector AND e.peer_id = p.id AND ts <= $1 ORDER BY ts DESC LIMIT 1) e ON true
+		  WHERE e.ts IS NOT NULL OR p.since <= $1) p
+		ORDER BY collector, router_name, address, vrf_rd, rib`, at)
 }
 
 // Place is a location and how many routers stand there.
@@ -282,13 +319,16 @@ type PeerEvent struct {
 	PeerID     string    `db:"peer_id" json:"peer_id"`
 	RouterName string    `db:"router_name" json:"router_name"`
 	Address    string    `db:"address" json:"address"`
+	ASN        int64     `db:"asn" json:"asn"`
+	Source     string    `db:"source" json:"source" enum:"bgp,bmp"`
+	RIB        string    `db:"rib" json:"rib"`
 	Up         bool      `db:"up" json:"up"`
 	Reason     string    `db:"reason" json:"reason"`
 }
 
 // PeerEvents lists session transitions since a time, newest first.
 func (s *Store) PeerEvents(ctx context.Context, since time.Time, limit int) ([]PeerEvent, error) {
-	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, e.up, e.reason
+	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, p.asn, p.source, p.rib, e.up, e.reason
 		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
 		WHERE e.ts >= $1 ORDER BY e.ts DESC, e.id DESC LIMIT $2`, since, limit)
 }
@@ -331,7 +371,10 @@ func (s *Store) RecordAnomalies(ctx context.Context, as []Anomaly) (int, error) 
 		FROM jsonb_to_recordset($1::jsonb) AS x(fingerprint text, kind text, severity text, title text, family text, nlri text, rd text,
 		  collector text, peer_id text, details jsonb, last_seen timestamptz)
 		ON CONFLICT (fingerprint) WHERE status != 'resolved' DO UPDATE SET last_seen = excluded.last_seen, title = excluded.title,
-		  details = excluded.details, severity = excluded.severity, occurrences = anomalies.occurrences + 1
+		  details = excluded.details,
+		  -- While it is open it only gets worse, so that whoever was told of the start is told of the end.
+		  severity = CASE WHEN array_position(ARRAY['info', 'warning', 'critical'], excluded.severity) > array_position(ARRAY['info', 'warning', 'critical'], anomalies.severity)
+		    THEN excluded.severity ELSE anomalies.severity END, occurrences = anomalies.occurrences + 1
 		RETURNING (xmax = 0) AS inserted`, b)
 	if err != nil {
 		return 0, wrap("record anomalies", err)

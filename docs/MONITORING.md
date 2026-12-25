@@ -9,6 +9,9 @@ that lack data, such as RPKI, say so and stay quiet.
   RPKI invalid, route leaks, AS paths that ASPA records forbid, unassigned
   address space, and private or overly long prefixes.
 - **Your own prefixes:** one that is RPKI invalid, or that has lost its ROA.
+  More specific prefixes that stay inside a valid one are only a note, unless a
+  router is seen passing them on to another network. That needs BMP with the
+  Adj-RIB-Out.
 - **Inside the network:** many routers changing their exit at once, next hops on
   a router that is gone, a lost default route, a table that shrinks or grows.
   Routers that leave at another place than their neighbors are off by default,
@@ -20,6 +23,10 @@ that lack data, such as RPKI, say so and stay quiet.
 
 An anomaly that lasts, such as a lost session, resolves by itself when it is
 over. One that marks an event, such as a changed origin, stays open for a day.
+While a check cannot run, for example because the database is away, what it
+found before stays open. While an anomaly is open, its severity only rises.
+
+Changes that a collector kept during an outage are checked when they arrive.
 
 ## Monitors
 
@@ -47,8 +54,8 @@ If a destination fails, the rule keeps its place and goes on from there later.
 Nothing is skipped.
 
 **Maintenance.** Plan work under Alerts for routers, locations or everything.
-Alerts about them wait. At the end, those that are still true are sent. The
-others are dropped. Rules about route changes are not affected.
+Alerts about them wait. At the end, those that are still true are sent, also
+sessions that did not come back. The others are dropped. Rules about route changes are not affected.
 
 Other systems can plan it too, with an API key that has the operator role:
 

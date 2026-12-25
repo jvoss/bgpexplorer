@@ -12,7 +12,7 @@ import (
 )
 
 func peer(name, addr string) metastore.Peer {
-	return metastore.Peer{Collector: "c1", Source: "bgp", Router: addr, RouterName: name, Address: addr, BGPID: addr, Up: true}
+	return metastore.Peer{Collector: "c1", Source: "bgp", Router: addr, RouterName: name, Address: addr, BGPID: addr, Up: true, LiveCopies: 1}
 }
 
 type opt func(*routestore.Route)
@@ -122,4 +122,30 @@ func TestNextHopsInOtherForms(t *testing.T) {
 	assert.Equal(t, "pe1", v["a"].Exit.Router)
 	assert.Equal(t, "pe1", v["b"].Exit.Router)
 	assert.Equal(t, "neighbor", v["b"].Exit.Kind)
+}
+
+func TestPolicyDecidesOverLongerMatches(t *testing.T) {
+	refused := route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.6", []uint32{666}, bmp("adj-in-pre", "192.0.2.6", 666))
+	for rib, want := range map[string]perspective.Basis{"loc-rib": perspective.LocRIB, "adj-in-post": perspective.Estimated} {
+		res := perspective.Build([]routestore.Route{refused, route("pe1", "10.0.0.1", "8.0.0.0/8", "192.0.2.1", []uint32{3356}, bmp(rib, "192.0.2.1", 3356))}, nil)
+		assert.Equal(t, want, res.Routers[0].Basis)
+		assert.Equal(t, "8.0.0.0/8", res.Routers[0].Prefix, rib)
+	}
+	// A router that reports its table has no route if the table has none.
+	loc := metastore.Peer{Collector: "c1", Source: "bmp", RIB: "loc-rib", Router: "10.0.0.1", RouterName: "pe1", LiveCopies: 1, Synced: true}
+	res := perspective.Build([]routestore.Route{refused}, []metastore.Peer{loc})
+	assert.Equal(t, perspective.NoRoute, res.Routers[0].Basis)
+	assert.True(t, res.Routers[0].Up)
+	loc.Synced, loc.Up, loc.LiveCopies = false, true, 0 // Its table is still on the way, and its collector is gone.
+	res = perspective.Build([]routestore.Route{refused}, []metastore.Peer{loc})
+	assert.Equal(t, perspective.Estimated, res.Routers[0].Basis)
+	assert.False(t, res.Routers[0].Up, "nobody watches it")
+}
+
+func TestAdditionalPathsAreAnEstimate(t *testing.T) {
+	a, b := route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", []uint32{1299, 15169}), route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.5", []uint32{3356, 15169})
+	b.PathID = 2
+	res := perspective.Build([]routestore.Route{a, b}, []metastore.Peer{peer("pe1", "10.0.0.1")})
+	assert.Equal(t, perspective.Estimated, res.Routers[0].Basis)
+	assert.Len(t, res.Routers[0].Candidates, 2)
 }

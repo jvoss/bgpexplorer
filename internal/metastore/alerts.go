@@ -194,7 +194,7 @@ func (s *Store) AnomalyEventsAfter(ctx context.Context, after uint64, limit int)
 
 // PeerEventsAfter returns session changes in order.
 func (s *Store) PeerEventsAfter(ctx context.Context, after uint64, limit int) ([]PeerEvent, error) {
-	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, e.up, e.reason
+	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, p.asn, p.source, p.rib, e.up, e.reason
 		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
 		WHERE e.id > $1 AND e.`+settledRow+` ORDER BY e.id LIMIT $2`, after, limit)
 }

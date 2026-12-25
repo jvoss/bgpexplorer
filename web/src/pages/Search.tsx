@@ -46,7 +46,9 @@ export function SearchHelp() {
           </div>
         ))}
       </dl>
-      <p className="hint">Terms combine: every one of them must match.</p>
+      <p className="hint">
+        Terms combine: every one of them must match. Only family: and location: can be repeated to mean any of them.
+      </p>
     </details>
   );
 }

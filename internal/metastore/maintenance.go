@@ -3,6 +3,8 @@ package metastore
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Maintenance is planned work, during which alerts wait.
@@ -75,4 +77,37 @@ func (s *Store) ReleaseAlerts(ctx context.Context, rule int64, anomalies []int64
 // HeldAlerts returns the anomalies that a rule holds and that are still open.
 func (s *Store) HeldAlerts(ctx context.Context, rule int64, limit int) ([]Anomaly, error) {
 	return collect[Anomaly](ctx, s, "SELECT "+anomalyColumns+" FROM anomalies WHERE status = 'open' AND id IN (SELECT anomaly_id FROM held_alerts WHERE rule_id = $1) ORDER BY id LIMIT $2", rule, limit)
+}
+
+// HeldSessions returns the sessions whose end a rule kept quiet about, as they
+// are now. Time is when they went down.
+func (s *Store) HeldSessions(ctx context.Context, rule int64) ([]PeerEvent, error) {
+	return collect[PeerEvent](ctx, s, `SELECT 0::bigint AS id, h.ts, h.collector, h.peer_id, p.router_name, p.address, p.asn, p.source, p.rib,
+		  (p.up OR p.since > h.ts) AS up, p.down_reason AS reason
+		FROM held_sessions h JOIN peers p ON p.collector = h.collector AND p.id = h.peer_id WHERE h.rule_id = $1 ORDER BY h.ts`, rule)
+}
+
+// HoldSessions remembers sessions that went down.
+func (s *Store) HoldSessions(ctx context.Context, rule int64, es []PeerEvent) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		for i := range es {
+			if _, err := tx.Exec(ctx, `INSERT INTO held_sessions VALUES ($1, $2, $3, $4)
+				ON CONFLICT (rule_id, collector, peer_id) DO UPDATE SET ts = excluded.ts`, rule, es[i].Collector, es[i].PeerID, es[i].Time); err != nil {
+				return wrap("hold sessions", err)
+			}
+		}
+		return nil
+	})
+}
+
+// ReleaseSessions forgets held sessions.
+func (s *Store) ReleaseSessions(ctx context.Context, rule int64, es []PeerEvent) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		for i := range es {
+			if _, err := tx.Exec(ctx, "DELETE FROM held_sessions WHERE rule_id = $1 AND collector = $2 AND peer_id = $3", rule, es[i].Collector, es[i].PeerID); err != nil {
+				return wrap("release sessions", err)
+			}
+		}
+		return nil
+	})
 }

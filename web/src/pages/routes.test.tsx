@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type { Fleet, Place, Route, Summary, View } from "../lib/api";
 import { as, closed, fill, open, press } from "../test/page";
-import { last, on, recording, refuse, sent } from "../test/server";
+import { FakeStream, last, on, recording, refuse, sent } from "../test/server";
 import { some } from "../test/some";
 
 const fleet = () => recording<Fleet>("GET /routes/routers");
@@ -57,6 +57,19 @@ describe("how routers reach a route", () => {
     expect(screen.getByText("No router has a problem")).toBeInTheDocument();
     await user.click(screen.getByLabelText("Only problems"));
     expect(screen.getByText("No router has that name")).toBeInTheDocument();
+  });
+  test("no answer of another question stays on the page", async () => {
+    on("GET /routes/routers", small());
+    const { url, router } = await open(URL20);
+    expect(screen.getByRole("button", { name: "Copy for a ticket" })).toBeInTheDocument();
+    // The same destination at another moment: the old answer is marked, and nobody copies it.
+    on("GET /routes/routers", new Promise(() => undefined));
+    await act(() => router.navigate({ to: "/reach", search: { address: "20.0.0.1", at: "2026-01-01T00:00:00Z" } }));
+    await waitFor(() => expect(url()).toContain("at="));
+    expect(document.querySelector("[aria-busy=true] .verdict")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy for a ticket" })).toBeNull();
+    await act(() => router.navigate({ to: "/reach", search: { address: "30.0.0.1" } }));
+    await waitFor(() => expect(document.querySelector(".verdict")).toBeNull());
   });
   test("many routers are summed up", async () => {
     const { user, url } = await open(URL20);
@@ -138,6 +151,10 @@ describe("the answer in words", () => {
     await waitFor(() => expect(url()).toContain("with=b"));
     expect(await screen.findByText("Longer path.")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Both routers" })).toHaveTextContent("No route");
+    const asked = () => sent.filter((x) => x.path === "/routes/compare").length;
+    const before = asked();
+    FakeStream.all[0]?.send({ topics: ["routes"], routes: 1, watched: true });
+    await waitFor(() => expect(asked()).toBeGreaterThan(before), { timeout: 4000 });
     await user.clear(screen.getByLabelText("Compare a with"));
     await waitFor(() => expect(url()).not.toContain("with="));
   });
@@ -176,7 +193,7 @@ describe("one router's decision", () => {
       advertised_to: ["x"],
       candidates: [
         candidate({ route: { ...route, id: "1" }, selected: true, verdict: { best: true, reason: "" } }),
-        candidate({ route: { ...route, id: "2" }, aspa: "invalid", leaker: 666 }),
+        candidate({ route: { ...route, id: "2" }, aspa: "invalid", leakers: [666] }),
       ] as never,
       exit: exit("neighbor", 1, { router: "b", neighbor_as: 174 }),
       trail: [

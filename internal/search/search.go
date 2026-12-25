@@ -88,20 +88,28 @@ func Parse(text string, names Lookup) (*routestore.Filter, error) {
 		return nil, bad("The query has more than %d terms.", MaxTerms)
 	}
 	var tables []string
+	once := map[string]string{}
 	for _, t := range terms {
 		key, value, ok := strings.Cut(t, ":")
 		set, known := keys[strings.ToLower(key)]
 		if !ok || !known {
-			if err := bare(f, t); err != nil {
+			if key, err = kind(t); err != nil {
 				return nil, err
 			}
-			continue
+			set, value = keys[key], t
 		}
-		value = strings.Trim(value, `"`)
+		key, value = strings.ToLower(key), strings.Trim(value, `"`)
 		if value == "" {
 			return nil, bad("%s: needs a value.", key)
 		}
-		switch strings.ToLower(key) {
+		// A route has one of these, so two different ones never match together.
+		if _, text := routestore.TextColumns[key]; text || slices.Contains(single, key) {
+			if v, used := once[key]; used && v != value {
+				return nil, bad("Use %s: only once. Every term must match.", key)
+			}
+			once[key] = value
+		}
+		switch key {
 		case "vrf":
 			if err := inVRF(f, value, names.VRF); err != nil {
 				return nil, err
@@ -113,7 +121,7 @@ func Parse(text string, names Lookup) (*routestore.Filter, error) {
 			}
 			continue
 		}
-		if strings.EqualFold(key, "table") {
+		if key == "table" {
 			if tables, ok = tableFamilies[strings.ToLower(value)]; !ok {
 				return nil, bad("%q is not a table. Use global, vpn or evpn.", value)
 			}
@@ -125,6 +133,8 @@ func Parse(text string, names Lookup) (*routestore.Filter, error) {
 	}
 	return f, limit(f, tables)
 }
+
+var single = []string{"rd", "nlri", "collector", "router", "peer", "rib", "nh", "origin", "path", "label", "vni", "type", "mac", "esi"}
 
 // tableFamilies names the kinds of tables that people think in.
 var tableFamilies = map[string][]string{
@@ -188,6 +198,15 @@ func atLocation(f *routestore.Filter, name string, routers func(string) ([]strin
 	return nil
 }
 
+// withTargets wants one of the targets. A second term wants one of its own too.
+func withTargets(f *routestore.Filter, rts []string) {
+	if len(f.RouteTargets) == 0 {
+		f.RouteTargets = rts
+		return
+	}
+	f.MoreTargets = append(f.MoreTargets, rts)
+}
+
 func inVRF(f *routestore.Filter, name string, vrf func(string) ([]string, error)) error {
 	rts, err := vrf(name)
 	if errors.Is(err, ErrUnknownVRF) {
@@ -199,7 +218,7 @@ func inVRF(f *routestore.Filter, name string, vrf func(string) ([]string, error)
 	if len(rts) == 0 {
 		return bad("VRF %q has no import route targets.", name)
 	}
-	f.RouteTargets = append(f.RouteTargets, rts...)
+	withTargets(f, rts)
 	return nil
 }
 
@@ -286,7 +305,7 @@ var keys = map[string]setter{
 		if err != nil {
 			return bad("%q is not a route target. Use a form like 65000:100.", v)
 		}
-		f.RouteTargets = append(f.RouteTargets, rt)
+		withTargets(f, []string{rt})
 		return nil
 	},
 	"rd": func(f *routestore.Filter, v string) error {
@@ -303,7 +322,7 @@ var keys = map[string]setter{
 	"nlri":      text(func(f *routestore.Filter) *string { return &f.NLRI }),
 	"collector": text(func(f *routestore.Filter) *string { return &f.Collector }),
 	"router":    text(func(f *routestore.Filter) *string { return &f.Router }),
-	"peer":      text(func(f *routestore.Filter) *string { return &f.Router }),
+	"peer":      text(func(f *routestore.Filter) *string { return &f.Peer }),
 	"rib":       text(func(f *routestore.Filter) *string { return &f.RIB }),
 	"nh": func(f *routestore.Filter, v string) error {
 		a, err := netip.ParseAddr(v)
@@ -410,26 +429,27 @@ func parsePrefix(v string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 
-func bare(f *routestore.Filter, t string) error {
+// kind recognizes a value without a key.
+func kind(t string) (string, error) {
 	if _, err := netip.ParseAddr(t); err == nil {
-		return keys["lookup"](f, t)
+		return "lookup", nil
 	}
 	if _, err := netip.ParsePrefix(t); err == nil {
-		return keys["prefix"](f, t)
+		return "prefix", nil
 	}
 	if m, err := net.ParseMAC(t); err == nil && len(m) == 6 {
-		return keys["mac"](f, t)
+		return "mac", nil
 	}
 	switch {
 	case asnPattern.MatchString(t):
-		return keys["as"](f, t)
+		return "as", nil
 	case esiPattern.MatchString(t):
-		return keys["esi"](f, t)
+		return "esi", nil
 	case communityPattern.MatchString(t):
-		return keys["community"](f, t)
+		return "community", nil
 	}
 	if _, err := bgpdecode.ParseFamily(t); err == nil {
-		return keys["family"](f, t)
+		return "family", nil
 	}
-	return bad("%q is not recognized. Search by address, prefix, AS number, MAC or community, or use a term such as rt:65000:100.", t)
+	return "", bad("%q is not recognized. Search by address, prefix, AS number, MAC or community, or use a term such as rt:65000:100.", t)
 }

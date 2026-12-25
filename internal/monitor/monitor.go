@@ -373,6 +373,10 @@ func (r *run) change() error {
 	if err != nil {
 		return err
 	}
+	// What collectors held back during an outage lies further back.
+	if from, err = r.routes.Earliest(r.ctx, f, from, to); err != nil {
+		return err
+	}
 	_, before, err := r.filter(from)
 	if err != nil {
 		return err

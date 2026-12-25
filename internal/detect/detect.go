@@ -75,6 +75,8 @@ const (
 	// The first pass after a restart looks this far back. Fingerprints keep
 	// it from reporting the same thing twice.
 	catchUp = 10 * time.Minute
+	// farthest bounds the window of a check that failed for long.
+	farthest = 6 * time.Hour
 )
 
 // Config tunes the detectors.
@@ -108,14 +110,14 @@ type Detector struct {
 	bogons *bogons.Set
 	cfg    Config
 	log    *slog.Logger
-	last   time.Time
+	last   map[string]time.Time // When each check looked last.
 	egress egressMemory
 	own    ownMemory
 }
 
 // New returns a detector.
 func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, b *bogons.Set, cfg Config, log *slog.Logger) *Detector {
-	return &Detector{routes: r, meta: m, rpki: v, bogons: b, cfg: cfg, log: log}
+	return &Detector{routes: r, meta: m, rpki: v, bogons: b, cfg: cfg, log: log, last: map[string]time.Time{}}
 }
 
 type check struct {
@@ -160,12 +162,22 @@ func (p *pass) peerName(collector, id string) string {
 	return "a peer that is no longer known"
 }
 
+// source names a peer as the source of routes: a router, or for BMP one neighbor
+// of it.
+func (p *pass) source(collector, id string) string {
+	x, ok := p.peers[collector+"/"+id]
+	if n := x.Neighbor(); ok && n != "" {
+		if strings.HasPrefix(x.RIB, "adj-out") {
+			return x.RouterName + " towards " + n
+		}
+		return n + " at " + x.RouterName
+	}
+	return p.peerName(collector, id)
+}
+
 // Run performs one pass. A failing check does not stop the others.
 func (d *Detector) Run(ctx context.Context, now time.Time) error {
-	p := &pass{from: d.last, to: now.Add(-ingestDelay), peers: map[string]metastore.Peer{}, off: map[string]bool{}}
-	if p.from.IsZero() {
-		p.from = p.to.Add(-catchUp)
-	}
+	p := &pass{to: now.Add(-ingestDelay), peers: map[string]metastore.Peer{}, off: map[string]bool{}}
 	peers, err := d.meta.Peers(ctx)
 	if err != nil {
 		return err
@@ -181,6 +193,8 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 		p.off[k.Kind] = !k.Enabled
 	}
 	var errs []error
+	var looked []string // Kinds that somebody looked for.
+	var done []string
 	for _, c := range []check{
 		{"origins", []string{KindOriginChange, KindSubPrefix}, d.origins},
 		{"rpki", []string{KindRPKIInvalid}, d.invalid},
@@ -202,19 +216,43 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 		if !slices.ContainsFunc(c.kinds, func(k string) bool { return !p.off[k] }) {
 			continue
 		}
-		if err := c.run(ctx, p); err != nil {
-			errs = append(errs, fmt.Errorf("check %s: %w", c.name, err))
+		p.from = p.to.Add(-catchUp)
+		if t, ok := d.last[c.name]; ok {
+			p.from = later(t, p.to.Add(-farthest))
 		}
+		switch err := c.run(ctx, p); {
+		case errors.Is(err, errNoData):
+		case err != nil:
+			errs = append(errs, fmt.Errorf("check %s: %w", c.name, err))
+			continue
+		default:
+			looked = append(looked, c.kinds...)
+		}
+		done = append(done, c.name)
 	}
 	created, err := d.meta.RecordAnomalies(ctx, p.found)
 	if err != nil {
-		return errors.Join(append(errs, err)...) // The window is retried.
+		return errors.Join(append(errs, err)...) // The windows are retried.
 	}
 	if created > 0 {
 		d.log.Info("found anomalies", "new", created)
 	}
-	d.last = p.to
-	return errors.Join(append(errs, d.meta.ResolveQuiet(ctx, ongoing, ongoingQuiet), d.meta.ResolveQuiet(ctx, events, eventQuiet))...)
+	for _, name := range done {
+		d.last[name] = p.to
+	}
+	// Of what nobody could look for, nobody knows whether it is over.
+	over := slices.DeleteFunc(slices.Clone(ongoing), func(k string) bool { return !slices.Contains(looked, k) })
+	return errors.Join(append(errs, d.meta.ResolveQuiet(ctx, over, ongoingQuiet), d.meta.ResolveQuiet(ctx, events, eventQuiet))...)
+}
+
+// errNoData says that a check has nothing to compare with at the moment.
+var errNoData = errors.New("no data")
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func (d *Detector) origins(ctx context.Context, p *pass) error {
@@ -300,6 +338,9 @@ func (d *Detector) invalid(ctx context.Context, p *pass) error {
 	}
 	for origin, f := range found {
 		title := fmt.Sprintf("AS%d announces %s that RPKI forbids", origin, plural(len(f.prefixes), "prefix", "prefixes"))
+		if origin == 0 {
+			title = fmt.Sprintf("RPKI forbids %s whose AS path ends in a set, so that nobody can tell the origin", plural(len(f.prefixes), "prefix", "prefixes"))
+		}
 		p.add(metastore.Anomaly{Kind: KindRPKIInvalid, Severity: Warning, Collector: f.first.Collector, PeerID: f.first.PeerID, Title: title},
 			map[string]any{"origin": origin, "prefixes": len(f.prefixes), "examples": some(f.prefixes), "accepted_by": len(f.routers), "routers": some(f.routers)}, asn(origin))
 	}
@@ -343,7 +384,7 @@ func (d *Detector) hygiene(ctx context.Context, p *pass) error {
 			continue
 		}
 		p.add(metastore.Anomaly{Kind: KindHygiene, Severity: Info, Family: h.Family, Collector: h.Collector, PeerID: h.PeerID,
-			Title: p.peerName(h.Collector, h.PeerID) + " " + hygieneTitles[h.Rule]},
+			Title: p.source(h.Collector, h.PeerID) + " " + hygieneTitles[h.Rule]},
 			map[string]any{"rule": h.Rule, "count": h.Count, "examples": h.Examples}, h.Rule, h.Collector, h.PeerID, h.Family)
 	}
 	return err
@@ -389,7 +430,7 @@ func (d *Detector) storms(ctx context.Context, p *pass) error {
 			continue
 		}
 		p.add(metastore.Anomaly{Kind: KindStorm, Severity: Warning, Collector: s.Collector, PeerID: s.PeerID,
-			Title: fmt.Sprintf("%s sends %.0f changes per minute, normally %.0f", p.peerName(s.Collector, s.PeerID), s.Current, s.Mean)},
+			Title: fmt.Sprintf("%s sends %.0f changes per minute, normally %.0f", p.source(s.Collector, s.PeerID), s.Current, s.Mean)},
 			map[string]any{"per_minute": s.Current, "mean": s.Mean, "deviation": s.Deviation}, s.Collector, s.PeerID)
 	}
 	return err
@@ -406,7 +447,7 @@ func (d *Detector) sizes(ctx context.Context, p *pass) error {
 			kind, severity, verb = KindTableGrowth, Warning, "grew"
 		}
 		p.add(metastore.Anomaly{Kind: kind, Severity: severity, Family: c.Family, Collector: c.Collector, PeerID: c.PeerID,
-			Title: fmt.Sprintf("%s routes from %s %s from %d to %d", c.Family, p.peerName(c.Collector, c.PeerID), verb, c.Before, c.After)},
+			Title: fmt.Sprintf("%s routes from %s %s from %d to %d", c.Family, p.source(c.Collector, c.PeerID), verb, c.Before, c.After)},
 			map[string]any{"before": c.Before, "after": c.After}, c.Collector, c.PeerID, c.Family)
 	}
 	return err
@@ -415,11 +456,11 @@ func (d *Detector) sizes(ctx context.Context, p *pass) error {
 func (d *Detector) defaults(ctx context.Context, p *pass) error {
 	ds, err := d.routes.LostDefaults(ctx, p.from, p.to)
 	for _, x := range ds {
-		if p.repeated(x.Collector, x.PeerID) || p.settling(x.Collector, x.PeerID) {
+		if p.settling(x.Collector, x.PeerID) {
 			continue
 		}
 		p.add(metastore.Anomaly{Kind: KindDefaultLost, Severity: Warning, Family: x.Family, NLRI: x.NLRI, RD: x.RD, Collector: x.Collector, PeerID: x.PeerID,
-			Title: p.peerName(x.Collector, x.PeerID) + " withdrew its default route"}, map[string]any{}, x.Collector, x.PeerID, x.Family, x.RD, x.NLRI)
+			Title: p.peerName(x.Collector, x.PeerID) + " has lost its default route"}, map[string]any{}, p.peerName(x.Collector, x.PeerID), x.Family, x.RD, x.NLRI)
 	}
 	return err
 }
@@ -512,7 +553,10 @@ func sorted(m map[string]bool) []string {
 func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	for _, x := range p.peers {
 		if !x.Up {
-			severity, title := Critical, fmt.Sprintf("Session with %s is down", x.RouterName)
+			severity, title := Critical, x.Session()+" is down"
+			if x.Neighbor() != "" { // The router is fine. One of many neighbors is not.
+				severity = Warning
+			}
 			if x.LiveCopies > 0 {
 				severity, title = Warning, fmt.Sprintf("%s lost its session with collector %s. Another collector still sees it", x.RouterName, x.Collector)
 			}
@@ -533,7 +577,7 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 	for k, n := range downs {
 		if x, ok := p.peers[k]; ok && n >= 3 {
 			p.add(metastore.Anomaly{Kind: KindSessionFlap, Severity: Warning, Collector: x.Collector, PeerID: x.ID,
-				Title: fmt.Sprintf("Session with %s went down %d times in 30 minutes", x.RouterName, n)},
+				Title: fmt.Sprintf("%s went down %d times in 30 minutes", x.Session(), n)},
 				map[string]any{"count": n, "last_reason": x.DownReason}, k)
 		}
 	}

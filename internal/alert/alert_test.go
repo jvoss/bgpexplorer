@@ -315,6 +315,7 @@ func TestReceivers(t *testing.T) {
 	type got struct {
 		path, auth string
 		body       map[string]any
+		items      int
 	}
 	var all []got
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +324,7 @@ func TestReceivers(t *testing.T) {
 		if json.Unmarshal(b, &g.body) != nil { // Alertmanager takes a list.
 			var l []map[string]any
 			_ = json.Unmarshal(b, &l)
-			g.body = l[0]
+			g.body, g.items = l[0], len(l)
 		}
 		all = append(all, g)
 		w.WriteHeader(http.StatusAccepted)
@@ -349,6 +350,9 @@ func TestReceivers(t *testing.T) {
 	require.Len(t, am, 1)
 	assert.Equal(t, "/base/api/v2/alerts", am[0].path)
 	assert.Equal(t, "Bearer tok", am[0].auth)
+	assert.Equal(t, 2, am[0].items)
+	an.Occurrences = 2
+	assert.Equal(t, 6, send(alert.FormatAlertmanager)[0].items, "what it was before it got worse ends too")
 	labels, _ := am[0].body["labels"].(map[string]any)
 	assert.Equal(t, "origin-change", labels["alertname"])
 	assert.Equal(t, "11.0.0.0/8", labels["prefix"])
@@ -482,7 +486,66 @@ func TestMaintenanceHoldsAlerts(t *testing.T) {
 	}, 15*time.Second, 200*time.Millisecond)
 	assert.Len(t, sent(2), 2)
 	require.NoError(t, l.meta.DeleteMaintenance(ctx, work.ID))
-	assert.Equal(t, "Berlin, lasting", sent(3)[2])
+	assert.ElementsMatch(t, []string{"Berlin, lasting", "Session with ber1 did not come back after the maintenance"}, sent(4)[2:])
 	require.NoError(t, l.d.Run(ctx, time.Now()))
-	assert.Len(t, sent(3), 3, "once")
+	assert.Len(t, sent(4), 4, "once")
+}
+
+// An incident that somebody opened before the work ends when the session is
+// back. One that nobody heard of does not.
+func TestSessionsBackDuringMaintenance(t *testing.T) {
+	l := newLab(t)
+	ctx := t.Context()
+	h := newHook(t)
+	l.rule("sessions", "session", l.destination(alert.Webhook, &alert.Target{URL: h.URL, Secret: "s3cret", Format: alert.FormatJSON}), metastore.Selector{})
+	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	peer := func(id string, session int64) *metastore.Peer {
+		return &metastore.Peer{Collector: "c1", ID: id, RouterName: id, Router: "10.0.0.1", Families: []string{}, Since: time.Now(), SessionID: session}
+	}
+	titles := func() []string {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return slices.Clone(h.titles)
+	}
+	sent := func(want ...string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			require.NoError(t, l.d.Run(ctx, time.Now()))
+			return len(titles()) >= len(want)
+		}, 15*time.Second, 200*time.Millisecond)
+		assert.ElementsMatch(t, want, titles())
+	}
+	require.NoError(t, l.meta.PeerUp(ctx, peer("a", 1)))
+	require.NoError(t, l.meta.PeerUp(ctx, peer("b", 1)))
+	require.NoError(t, l.meta.PeerDown(ctx, peer("a", 1), time.Now(), ""))
+	seen := []string{"Session with a came up", "Session with b came up", "Session with a went down"}
+	sent(seen...)
+	work := metastore.Maintenance{Name: "all", StartsAt: time.Now().Add(-time.Minute), EndsAt: time.Now().Add(time.Hour), Routers: []string{}, Locations: []string{}, CreatedBy: "t"}
+	_, err := l.meta.SaveMaintenance(ctx, &work)
+	require.NoError(t, err)
+	require.NoError(t, l.meta.PeerDown(ctx, peer("b", 1), time.Now(), ""))
+	require.NoError(t, l.meta.PeerUp(ctx, peer("b", 2)))
+	require.NoError(t, l.meta.PeerUp(ctx, peer("a", 2)))
+	sent(append(seen, "Session with a came up")...)
+}
+
+func TestAlertmanagerFollowsSeverity(t *testing.T) {
+	l := newLab(t)
+	ctx := t.Context()
+	h := newHook(t)
+	l.rule("bad", "anomaly", l.destination(alert.Webhook, &alert.Target{URL: h.URL, Secret: "s3cret", Format: alert.FormatJSON}), metastore.Selector{MinSeverity: "critical"})
+	for _, s := range []string{"warning", "critical", "warning"} {
+		_, err := l.meta.RecordAnomalies(ctx, []metastore.Anomaly{{Fingerprint: "1", Kind: "x", Severity: s, Title: "worse", LastSeen: time.Now()}})
+		require.NoError(t, err)
+	}
+	require.Eventually(t, func() bool {
+		require.NoError(t, l.d.Run(ctx, time.Now()))
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.titles) > 0
+	}, 15*time.Second, 200*time.Millisecond, "told when it gets worse")
+	as, err := l.meta.Anomalies(ctx, metastore.AnomalyFilter{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, as, 1)
+	assert.Equal(t, "critical", as[0].Severity)
 }
