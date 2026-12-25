@@ -471,6 +471,21 @@ components:
         - severity
         - count
       type: object
+    Answer:
+      additionalProperties: false
+      properties:
+        headline:
+          description: How the routers reach it
+          type: string
+        points:
+          description: What else is worth knowing, the worst first
+          items:
+            $ref: "#/components/schemas/Point"
+          type: array
+      required:
+        - headline
+        - points
+      type: object
     AuditEntry:
       additionalProperties: false
       properties:
@@ -718,6 +733,30 @@ components:
         - pattern
         - text
         - updated_at
+      type: object
+    Comparison:
+      additionalProperties: false
+      properties:
+        headline:
+          type: string
+        reasons:
+          description: Why they differ, the deciding one first
+          items:
+            type: string
+          type: array
+        routers:
+          description: Both views
+          items:
+            $ref: "#/components/schemas/View"
+          type: array
+        same:
+          description: Whether the traffic of both leaves in the same place
+          type: boolean
+      required:
+        - same
+        - headline
+        - reasons
+        - routers
       type: object
     CountedGroup:
       additionalProperties: false
@@ -1133,6 +1172,8 @@ components:
     Fleet:
       additionalProperties: false
       properties:
+        answer:
+          $ref: "#/components/schemas/Answer"
         exits:
           description: Most used first. More than one means routers disagree
           items:
@@ -1151,6 +1192,7 @@ components:
         - routers
         - exits
         - paths
+        - answer
       type: object
     Group:
       additionalProperties: false
@@ -2996,6 +3038,9 @@ components:
         lasting_allowed:
           description: Whether new keys may be made that never expire
           type: boolean
+        mcp:
+          description: Whether agents can use the tools at /mcp
+          type: boolean
         pause_after_days:
           description: Keys pause when you have not signed in for so many days. 0 means that they do not
           format: int64
@@ -3005,6 +3050,7 @@ components:
         - allowed
         - lasting_allowed
         - pause_after_days
+        - mcp
       type: object
     OwnNames:
       additionalProperties: false
@@ -3409,6 +3455,22 @@ components:
       required:
         - routers
         - kind
+      type: object
+    Point:
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+        tone:
+          enum:
+            - critical
+            - warning
+            - good
+            - info
+          type: string
+      required:
+        - tone
+        - text
       type: object
     PublicAS:
       additionalProperties: false
@@ -9774,6 +9836,122 @@ paths:
         - key: []
         - session: []
       summary: Search routes, now or at a past time
+      tags:
+        - Routes
+  /api/v1/routes/compare:
+    get:
+      description: Requires the viewer role.
+      operationId: compare-routers
+      parameters:
+        - description: IP address or prefix. Each router uses its own longest match
+          explode: false
+          in: query
+          name: address
+          schema:
+            description: IP address or prefix. Each router uses its own longest match
+            maxLength: 64
+            type: string
+        - description: Look in this VRF of the catalog instead of the global table
+          explode: false
+          in: query
+          name: vrf
+          schema:
+            description: Look in this VRF of the catalog instead of the global table
+            maxLength: 100
+            type: string
+        - description: Only the routers at this location
+          explode: false
+          in: query
+          name: location
+          schema:
+            description: Only the routers at this location
+            maxLength: 100
+            type: string
+        - description: "With nlri: compare one exact route instead of an address"
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: "With nlri: compare one exact route instead of an address"
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: nlri
+          schema:
+            maxLength: 400
+            type: string
+        - explode: false
+          in: query
+          name: rd
+          schema:
+            maxLength: 64
+            type: string
+        - explode: false
+          in: query
+          name: at
+          schema:
+            format: date-time
+            type: string
+        - description: Router name
+          explode: false
+          in: query
+          name: router
+          required: true
+          schema:
+            description: Router name
+            maxLength: 200
+            type: string
+        - description: Name of the other router
+          explode: false
+          in: query
+          name: with
+          required: true
+          schema:
+            description: Name of the other router
+            maxLength: 200
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Comparison"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Why two routers treat a destination differently
       tags:
         - Routes
   /api/v1/routes/count:

@@ -144,7 +144,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		if c.NoPasswords && len(c.SSORoles.Admins) == 0 {
 			log.Warn("passwords are off and BGPX_SSO_ADMINS is empty: only an access rule can make somebody an administrator")
 		}
-		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys,
+		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys, NoMCP: c.NoMCP,
 			KeysPauseAfter: time.Duration(c.KeyPauseDays) * 24 * time.Hour, Settings: c.Settings}
 		if c.SSO != nil {
 			ac.SSO = sso.New(c.SSO)

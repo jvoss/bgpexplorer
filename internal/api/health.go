@@ -74,7 +74,7 @@ func (h *Health) metaDown() bool   { return h != nil && h.meta.down.Load() }
 
 // needRoutes lists the operations that are nothing without the route database.
 var needRoutes = map[string]bool{
-	"search-routes": true, "count-routes": true, "lookup": true, "route-detail": true, "router-views": true, "router-view": true,
+	"search-routes": true, "count-routes": true, "lookup": true, "route-detail": true, "router-views": true, "router-view": true, "compare-routers": true,
 	"search-destinations": true, "route-history": true, "events": true, "diff": true, "churn": true, "table-sizes": true,
 	"distribution": true, "flapping": true, "get-vrf": true, "route-targets": true,
 }

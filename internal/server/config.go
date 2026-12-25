@@ -59,6 +59,7 @@ type Config struct {
 	NoPasswords  bool
 	LastingKeys  bool // Allows API keys that never expire.
 	PersonalKeys bool
+	NoMCP        bool
 	KeyPauseDays int // After which personal keys of an identity provider's people pause. Zero never pauses them.
 	Settings     []api.Setting
 	AuditDays    int
@@ -175,6 +176,7 @@ func (r *reader) sso(c *Config) {
 	}
 	c.LastingKeys = r.flag("API_KEYS_WITHOUT_EXPIRY")
 	c.PersonalKeys = !r.flag("DISABLE_PERSONAL_API_KEYS")
+	c.NoMCP = r.flag("DISABLE_MCP")
 	c.KeyPauseDays = r.number("API_KEYS_PAUSE_DAYS", 0, 0, 3650)
 	c.AuditDays, c.UnusedDays = r.number("AUDIT_RETENTION_DAYS", 400, 1, 3650), r.number("SSO_FORGET_DAYS", 180, 1, 3650)
 	c.NoPasswords = r.flag("DISABLE_PASSWORD_LOGIN")

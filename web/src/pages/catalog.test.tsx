@@ -500,10 +500,12 @@ describe("your own account", () => {
       allowed: true,
       lasting_allowed: true,
       pause_after_days: 90,
+      mcp: true,
     });
     on("POST /auth/keys", { ...key, secret: "bgpx_secret" });
     on("DELETE /auth/keys/{id}", undefined);
     const { user } = await open("/settings");
+    expect(screen.getByText(/claude mcp add --transport http/)).toBeInTheDocument();
     for (const t of ["Never expires", "Expired", "The same as you", /do not sign in here for 90 days/])
       expect(screen.getByText(t)).toBeInTheDocument();
     await press(user, "Create API key");

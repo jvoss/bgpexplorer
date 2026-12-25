@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { Fleet, Place, Route, Summary, View } from "../lib/api";
 import { as, closed, fill, open, press } from "../test/page";
 import { last, on, recording, refuse, sent } from "../test/server";
@@ -47,7 +47,6 @@ describe("how routers reach a route", () => {
     const strands = within(some(document.querySelector<HTMLElement>(".strands")));
     expect(strands.getByText("through a session down")).toBeInTheDocument();
     expect(screen.getByText(/Routers match different prefixes/)).toBeInTheDocument();
-    expect(screen.getByText(/1 router cannot deliver/)).toBeInTheDocument();
     await user.click(strands.getByRole("button", { name: /^b/ }));
     await waitFor(() => expect(url()).toContain("router=b"));
     await press(user, "By egress router");
@@ -87,7 +86,7 @@ describe("how routers reach a route", () => {
       paths: [],
     });
     await open(`${URL20}&at=2026-01-01T00:00:00Z`);
-    expect(screen.getByText("No router has a route to this destination.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "In words" })).toBeInTheDocument();
     expect(screen.getByText(/Move the timeline/)).toBeInTheDocument();
     await open("/reach");
     expect(screen.getByText("Search for an address or a prefix to start")).toBeInTheDocument();
@@ -111,6 +110,36 @@ describe("how routers reach a route", () => {
     fireEvent.change(screen.getByLabelText("Point in time"), { target: { value: String(Date.now() + 5000) } });
     await press(user, "7 days");
     await waitFor(() => expect(sent.filter((s) => s.path === "/routes/history").length).toBeGreaterThan(1));
+  });
+});
+
+describe("the answer in words", () => {
+  test("is copied for a ticket, with a link to this moment", async () => {
+    const { user } = await open(`${URL20}&vrf=RED`);
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await press(user, "Copy for a ticket");
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    const text = some(write.mock.calls[0])[0];
+    expect(text).toMatch(/^20\.0\.0\.1 in VRF RED, .* UTC\n/);
+    expect(text).toContain(fleet().answer.headline);
+    expect(text).toMatch(/\/reach\?address=20\.0\.0\.1&vrf=RED&at=\d{4}-/);
+    // Without HTTPS there is no clipboard, and an older way takes over.
+    write.mockRejectedValue(new Error("not allowed"));
+    Object.assign(document, { execCommand: () => false });
+    await press(user, "Copy for a ticket");
+    expect(await screen.findByText("The browser did not allow it")).toBeInTheDocument();
+  });
+  test("tells why two routers differ", async () => {
+    on("GET /routes/routers", small());
+    const [a, b] = [view(), { ...view(), router: "b", selected: [], exit: exit("no-route", 1) }];
+    on("GET /routes/compare", { same: false, headline: "They differ.", reasons: ["Longer path."], routers: [a, b] });
+    const { user, url } = await open(`${URL20}&router=a`);
+    await fill(user, "Compare a with", "b");
+    await waitFor(() => expect(url()).toContain("with=b"));
+    expect(await screen.findByText("Longer path.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Both routers" })).toHaveTextContent("No route");
+    await user.clear(screen.getByLabelText("Compare a with"));
+    await waitFor(() => expect(url()).not.toContain("with="));
   });
 });
 

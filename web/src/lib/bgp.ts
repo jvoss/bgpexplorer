@@ -220,36 +220,6 @@ export function follow(v: Pick<View, "trail" | "exit">, as: Label = plainLabel):
   }
 }
 
-/** Sums up how the routers behave in one sentence. */
-export function summarize(exits: Place[], as: Label = plainLabel): string {
-  const first = exits[0];
-  if (first === undefined) return "No router has shown a route to this destination.";
-  const total = exits.reduce((n, e) => n + e.routers, 0);
-  const routes = exits.filter((e) => e.kind !== "no-route");
-  if (routes.length === 0) return "No router has a route to this destination.";
-  if (exits.length === 1) {
-    const all = total === 1 ? "The only router with a view" : `All ${total} routers`;
-    const one = total === 1;
-    switch (first.kind) {
-      case "neighbor":
-        return `${all} ${one ? "leaves" : "leave"} through ${first.router ?? "one router"} to ${exitName(first, as)}.`;
-      case "local":
-        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first, as)}.`;
-      case "loop":
-        return `${all} ${one ? "is" : "are"} caught in a forwarding loop.`;
-      default:
-        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first, as)}, which no peered router owns.`;
-    }
-  }
-  const missing = total - routes.reduce((n, e) => n + e.routers, 0);
-  const lead = routes[0] ?? first;
-  const main =
-    routes.length === 1
-      ? `${lead.routers} of ${total} routers reach it through ${exitName(lead, as)}`
-      : `${total - missing} routers use ${routes.length} different exits. ${exitName(lead, as)} at ${lead.router ?? "an unknown router"} is the most common`;
-  return missing === 0 ? `${main}.` : `${main}, and ${missing === 1 ? "one router has" : `${missing} have`} no route.`;
-}
-
 /** Groups exits by the router they are on, to show how traffic crosses the network itself. */
 export function byEgress(f: Fleet): Fleet {
   const exits: Place[] = [];

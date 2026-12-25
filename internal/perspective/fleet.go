@@ -43,6 +43,19 @@ type Fleet struct {
 	Routers []Summary `json:"routers"`
 	Exits   []Place   `json:"exits" doc:"Most used first. More than one means routers disagree"`
 	Paths   []PathUse `json:"paths" doc:"Distinct paths in use, most used first"`
+	Answer  Answer    `json:"answer"`
+}
+
+// Answer says in words what goes on with a destination.
+type Answer struct {
+	Headline string  `json:"headline" doc:"How the routers reach it"`
+	Points   []Point `json:"points" doc:"What else is worth knowing, the worst first"`
+}
+
+// Point is one thing worth knowing.
+type Point struct {
+	Tone string `json:"tone" enum:"critical,warning,good,info"`
+	Text string `json:"text"`
 }
 
 func pathKey(r *routestore.Route) string {

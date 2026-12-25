@@ -31,6 +31,7 @@ var limitedOps = map[string]func(*metastore.AccessRule) bool{
 	streamID:              always, // Says that something changed, not what.
 	"router-views":        always,
 	"router-view":         always,
+	"compare-routers":     always,
 	"search-destinations": func(r *metastore.AccessRule) bool { return r.Search },
 	"count-routes":        func(r *metastore.AccessRule) bool { return r.Search },
 	"route-history":       func(r *metastore.AccessRule) bool { return r.History },

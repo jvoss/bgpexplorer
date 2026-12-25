@@ -1518,6 +1518,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/routes/compare": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Why two routers treat a destination differently
+     * @description Requires the viewer role.
+     */
+    get: operations["compare-routers"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/routes/count": {
     parameters: {
       query?: never;
@@ -2136,6 +2156,12 @@ export interface components {
       count: number;
       severity: string;
     };
+    Answer: {
+      /** @description How the routers reach it */
+      headline: string;
+      /** @description What else is worth knowing, the worst first */
+      points: components["schemas"]["Point"][];
+    };
     AuditEntry: {
       action: string;
       actor: string;
@@ -2244,6 +2270,15 @@ export interface components {
       text: string;
       /** Format: date-time */
       updated_at: string;
+    };
+    Comparison: {
+      headline: string;
+      /** @description Why they differ, the deciding one first */
+      reasons: string[];
+      /** @description Both views */
+      routers: components["schemas"]["View"][];
+      /** @description Whether the traffic of both leaves in the same place */
+      same: boolean;
     };
     CountedGroup: {
       items: components["schemas"]["Group"][];
@@ -2436,6 +2471,7 @@ export interface components {
       withdraws: number;
     };
     Fleet: {
+      answer: components["schemas"]["Answer"];
       /** @description Most used first. More than one means routers disagree */
       exits: components["schemas"]["Place"][];
       /** @description Distinct paths in use, most used first */
@@ -3241,6 +3277,8 @@ export interface components {
       items: components["schemas"]["APIKey"][];
       /** @description Whether new keys may be made that never expire */
       lasting_allowed: boolean;
+      /** @description Whether agents can use the tools at /mcp */
+      mcp: boolean;
       /**
        * Format: int64
        * @description Keys pause when you have not signed in for so many days. 0 means that they do not
@@ -3435,6 +3473,11 @@ export interface components {
       router?: string;
       /** Format: int64 */
       routers: number;
+    };
+    Point: {
+      text: string;
+      /** @enum {string} */
+      tone: "critical" | "warning" | "good" | "info";
     };
     PublicAS: {
       facts: components["schemas"]["PublicFact"][];
@@ -9963,6 +10006,87 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RoutePage"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "compare-routers": {
+    parameters: {
+      query: {
+        /** @description IP address or prefix. Each router uses its own longest match */
+        address?: string;
+        /** @description Look in this VRF of the catalog instead of the global table */
+        vrf?: string;
+        /** @description Only the routers at this location */
+        location?: string;
+        /** @description With nlri: compare one exact route instead of an address */
+        family?: string;
+        nlri?: string;
+        rd?: string;
+        at?: string;
+        /** @description Router name */
+        router: string;
+        /** @description Name of the other router */
+        with: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Comparison"];
         };
       };
       /** @description Unauthorized */

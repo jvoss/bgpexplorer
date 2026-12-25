@@ -15,7 +15,8 @@ export default defineConfig(({ mode }) => ({
     coverage: {
       include: ["src/**/*.{ts,tsx}"],
       exclude: ["src/gen/**", "src/test/**", "src/main.tsx", "src/**/*.test.*"],
-      reporter: ["text", "json-summary"], reportOnFailure: true,
+      reporter: ["text", "json-summary"],
+      reportOnFailure: true,
       thresholds: { lines: 85, statements: 85, functions: 85, branches: 85 },
     },
   },

@@ -69,6 +69,7 @@ Each source is a file or an `https://` address, and is off until you name one.
 | `BGPX_SSO_FORGET_DAYS` | `180` | Forget accounts from single sign-on that were not used for so long |
 | `BGPX_DISABLE_PERSONAL_API_KEYS` | `false` | Only administrators make API keys |
 | `BGPX_API_KEYS_WITHOUT_EXPIRY` | `false` | Allow keys that never expire |
+| `BGPX_DISABLE_MCP` | `false` | Turn off the read-only tools for AI agents at `/mcp`. See [API and agents](API.md) |
 | `BGPX_API_KEYS_PAUSE_DAYS` | `0` | Pause a personal key when its owner has not signed in for so long. 0 means never |
 
 ### Detection and alerts

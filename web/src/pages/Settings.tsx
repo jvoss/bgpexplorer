@@ -4,7 +4,7 @@ import { type SubmitEvent, useState } from "react";
 import { type APIKey, call, client } from "../lib/api";
 import { ago } from "../lib/format";
 import { meQuery, useAccess } from "../lib/session";
-import { Confirm, Empty, errorText, Load, Notice, Table, TextField } from "../ui/base";
+import { Confirm, Copy, Empty, Load, Notice, Table, TextField, errorText } from "../ui/base";
 import { KeyForm, KeyState } from "./admin/Keys";
 import { ACCESS } from "./admin/People";
 
@@ -117,8 +117,25 @@ function OwnKeys() {
           )
         }
       </Load>
+      {keys.data?.mcp === true && <Agents />}
       {pause > 0 && <p className="hint">Your keys pause if you do not sign in here for {pause} days.</p>}
     </section>
+  );
+}
+
+/** How to give an AI agent the same view. */
+function Agents() {
+  const line = `claude mcp add --transport http bgpexplorer ${location.origin}/mcp --header "Authorization: Bearer YOUR_KEY"`;
+  return (
+    <details>
+      <summary>Connect an AI agent</summary>
+      <p>
+        Agents that speak MCP can look up and explain routes with one of your keys. A key that can only look is enough:
+        the tools change nothing. The address is <code>{location.origin}/mcp</code>. For Claude Code, run:
+      </p>
+      <pre className="raw">{line}</pre>
+      <Copy text={line}>Copy the command</Copy>
+    </details>
   );
 }
 

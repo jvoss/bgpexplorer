@@ -212,6 +212,7 @@ type ownKeys struct {
 	Allowed    bool               `json:"allowed" doc:"Whether you can make keys"`
 	Lasting    bool               `json:"lasting_allowed" doc:"Whether new keys may be made that never expire"`
 	PauseAfter int                `json:"pause_after_days" doc:"Keys pause when you have not signed in for so many days. 0 means that they do not"`
+	MCP        bool               `json:"mcp" doc:"Whether agents can use the tools at /mcp"`
 }
 
 // mayOwnKeys keeps a stolen key from making itself permanent, and leaves out
@@ -224,7 +225,7 @@ func (s *Server) registerOwnKeys(api huma.API) {
 	const tag = "Account"
 	add(api, auth.Viewer, http.MethodGet, "/auth/keys", "own-keys", "Your API keys", tag, func(ctx context.Context, _ *empty) (*out[ownKeys], error) {
 		p := caller(ctx)
-		o := ownKeys{Items: []metastore.APIKey{}, Allowed: s.mayOwnKeys(&p), Lasting: s.cfg.LastingKeys}
+		o := ownKeys{Items: []metastore.APIKey{}, Allowed: s.mayOwnKeys(&p), Lasting: s.cfg.LastingKeys, MCP: !s.cfg.NoMCP}
 		if p.SSO {
 			o.PauseAfter = int(s.cfg.KeysPauseAfter / (24 * time.Hour))
 		}

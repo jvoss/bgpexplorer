@@ -28,6 +28,42 @@ export function Status({ tone, children, title }: { tone: Tone; children: ReactN
   );
 }
 
+/** Copies text. Browsers offer the clipboard only over HTTPS, so there is another way for test systems. */
+async function copy(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the only way without HTTPS
+    const done = document.execCommand("copy");
+    area.remove();
+    return done;
+  }
+}
+
+export function Copy({ text, children }: { text: string | (() => string); children: ReactNode }) {
+  const [state, setState] = useState<"copied" | "failed">();
+  const press = async () => {
+    setState((await copy(typeof text === "string" ? text : text())) ? "copied" : "failed");
+    setTimeout(() => setState(undefined), 4000);
+  };
+  return (
+    <span className="copy">
+      <button type="button" onClick={() => void press()}>
+        {children}
+      </button>
+      <span role="status">
+        {state === "copied" && "Copied"}
+        {state === "failed" && "The browser did not allow it"}
+      </span>
+    </span>
+  );
+}
+
 export function Notice({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
     <div className={`notice ${tone}`} role={tone === "critical" ? "alert" : "status"}>

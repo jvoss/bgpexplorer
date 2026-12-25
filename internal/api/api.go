@@ -48,6 +48,8 @@ type Config struct {
 	// identity provider pause KeysPauseAfter their last sign-in.
 	PersonalKeys   bool
 	KeysPauseAfter time.Duration
+	// NoMCP turns off the tools for agents.
+	NoMCP bool
 	// Settings are what the server was started with, without secrets.
 	Settings []Setting
 	// Proxy may be nil.
@@ -119,6 +121,7 @@ func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.H
 	reg.MustRegister(s.duration)
 	mux := http.NewServeMux()
 	s.register(mux)
+	s.registerMCP(mux)
 	mux.Handle("GET /", webHandler())
 	// Rejects cross-site writes by Sec-Fetch-Site and Origin, on top of
 	// SameSite cookies.
@@ -442,7 +445,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		if !s.cfg.PlainHTTP {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 			h.Set("Cache-Control", "no-store")
 		}
 		defer func() {

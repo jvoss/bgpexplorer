@@ -122,7 +122,7 @@ func TestPublicView(t *testing.T) {
 			}
 		}
 	}
-	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "me", "as-names", "router-views", "router-view", "search-destinations", "count-routes", "route-history"}, open)
+	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "me", "as-names", "router-views", "router-view", "compare-routers", "search-destinations", "count-routes", "route-history"}, open)
 
 	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{"20.0.0.0/8"}})
 	_, body = ask("/routes/destinations")

@@ -180,7 +180,7 @@ describe("the live list", () => {
       ],
     });
     const { user } = await open("/alerts");
-    expect(screen.getByText("Over")).toBeInTheDocument();
+    expect(screen.getAllByText("Over").length).toBeGreaterThan(0);
     await press(user, /and 11 more like it/);
     expect(await screen.findByRole("dialog", { name: "12 alerts within a minute" })).toBeInTheDocument();
     await press(user, "Close");

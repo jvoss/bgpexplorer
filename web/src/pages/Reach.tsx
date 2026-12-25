@@ -4,15 +4,16 @@ import { useCallback, useState } from "react";
 import { call, client, type Fleet, type Moment, query, type Summary, without } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
 import { kindsQuery } from "../lib/queries";
-import { exitHelp, exitName, familyName, RPKI, summarize, routeName, byEgress, neighbors } from "../lib/bgp";
+import { exitHelp, exitName, familyName, RPKI, routeName, byEgress, neighbors } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
 import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
-import { Choice, Empty, Load, Status, Table } from "../ui/base";
+import { Choice, Copy, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
 import { AS, Find, RouteLink, ASPath } from "../ui/route";
+import { Compare } from "../ui/Compare";
 import { InNetBox } from "../ui/NetBox";
 import { Outside } from "../ui/Outside";
 import { Trace } from "../ui/Trace";
@@ -101,7 +102,6 @@ function Answer({
   const [group, setGroup] = useState<"exit" | "egress">("exit");
   const shownAs = group === "egress" ? byEgress(of) : of;
   const color = useExitColors(shownAs.exits);
-  const as = useASLabels(neighbors(of.exits));
   const [exit, setExit] = useState<number>();
   const routed = of.exits.some((e) => e.kind !== "no-route");
   const origin = of.paths[0]?.route;
@@ -112,19 +112,11 @@ function Answer({
     of.routers.find((r) => r.basis !== "none");
   const select = (r: string) =>
     void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
-  const trouble = of.routers.filter((r) => r.trouble !== undefined).length;
   const map = { of: shownAs, color, selected: shown?.router, onSelect: select };
   return (
     <>
-      <p className="verdict">{summarize(of.exits, as)}</p>
+      <InWords of={of} target={target} router={router} at={at} />
       <Matched of={of} asked={target.address} />
-      {trouble > 0 && (
-        <p>
-          <Status tone="warning">
-            {plural(trouble, "router")} cannot deliver, or has no route while nearly all do
-          </Status>
-        </p>
-      )}
       {history && <History route={origin} at={at} />}
       {routed && (
         <div className="split">
@@ -148,11 +140,62 @@ function Answer({
           {shown !== undefined && <Inspector target={target} router={shown.router} at={at} />}
         </div>
       )}
+      {routed && shown !== undefined && of.routers.length > 1 && (
+        <Compare
+          key={shown.router}
+          target={target}
+          router={shown.router}
+          others={of.routers.map((r) => r.router)}
+          at={at}
+        />
+      )}
       {routed && shown !== undefined && <Trace target={target} router={shown.router} at={at} onSelect={select} />}
       {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
       {routed && <Routers of={shownAs} color={color} exit={exit} selected={shown?.router} onSelect={select} />}
       {routed && origin !== undefined && <Paths of={shownAs} color={color} at={at} />}
     </>
+  );
+}
+
+/** The whole answer in words, for people who do not read routes every day, and for their tickets. */
+function InWords({
+  of,
+  target,
+  router,
+  at,
+}: {
+  of: Fleet;
+  target: Destination;
+  router: string | undefined;
+  at: string | undefined;
+}) {
+  const { headline, points } = of.answer;
+  const text = () => {
+    // The link shows this moment, also when somebody opens it next week.
+    const then = at ?? new Date().toISOString();
+    const link = new URL(`/reach?${new URLSearchParams(query({ ...target, router, at: then }))}`, location.href);
+    const where = target.vrf === undefined ? "" : ` in VRF ${target.vrf}`;
+    return [
+      `${target.address ?? target.nlri ?? ""}${where}, ${stamp(then)}`,
+      headline,
+      ...points.map((p) => `- ${p.text}`),
+      link.href,
+    ].join("\n");
+  };
+  return (
+    <section className="answer" aria-label="In words">
+      <p className="verdict">{headline}</p>
+      {points.length > 0 && (
+        <ul>
+          {points.map((p) => (
+            <li key={p.text}>
+              <Status tone={p.tone}>{p.text}</Status>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Copy text={text}>Copy for a ticket</Copy>
+    </section>
   );
 }
 

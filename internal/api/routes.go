@@ -29,6 +29,7 @@ func (s *Server) registerRoutes(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/routes/detail", "route-detail", "All paths for one destination, ranked", "Routes", s.detail)
 	add(api, auth.Viewer, http.MethodGet, "/routes/routers", "router-views", "How the routers reach a destination, and where the traffic leaves", "Routes", s.routerViews)
 	add(api, auth.Viewer, http.MethodGet, "/routes/router", "router-view", "How one router decides, with every path it received", "Routes", s.routerView)
+	add(api, auth.Viewer, http.MethodGet, "/routes/compare", "compare-routers", "Why two routers treat a destination differently", "Routes", s.compareRouters)
 	add(api, auth.Viewer, http.MethodGet, "/routes/destinations", "search-destinations", "Search routes, one entry for each destination", "Routes", s.searchDestinations)
 	add(api, auth.Viewer, http.MethodGet, "/routes/history", "route-history", "Changes grouped by what happened, however many routers took part", "Routes", s.history)
 	add(api, auth.Viewer, http.MethodGet, "/search/suggestions", "suggest", "Complete the word being typed into a search", "Routes", s.suggest)
@@ -464,7 +465,41 @@ func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[perspect
 	if err != nil {
 		return nil, err
 	}
-	return &out[perspective.Fleet]{res.Fleet()}, nil
+	f := res.Fleet()
+	if err := s.answer(ctx, in, &f); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	return &out[perspective.Fleet]{f}, nil
+}
+
+type compareIn struct {
+	ViewsInput
+	Router string `query:"router" required:"true" maxLength:"200" doc:"Router name"`
+	With   string `query:"with" required:"true" maxLength:"200" doc:"Name of the other router"`
+}
+
+func (s *Server) compareRouters(ctx context.Context, in *compareIn) (*out[perspective.Comparison], error) {
+	res, err := s.views(ctx, &in.ViewsInput)
+	if err != nil {
+		return nil, err
+	}
+	var pair [2]*perspective.View
+	for i := range res.Routers {
+		switch v := &res.Routers[i]; v.Router {
+		case in.Router:
+			pair[0] = v
+		case in.With:
+			pair[1] = v
+		}
+	}
+	if pair[0] == nil || pair[1] == nil {
+		return nil, huma.Error404NotFound("Name two different routers that carry this kind of route.")
+	}
+	as, err := s.labels(ctx, pair[0].Exit.NeighborAS, pair[1].Exit.NeighborAS)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	return &out[perspective.Comparison]{perspective.Compare(pair[0], pair[1], as)}, nil
 }
 
 type viewIn struct {

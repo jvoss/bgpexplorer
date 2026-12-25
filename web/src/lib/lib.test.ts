@@ -15,7 +15,6 @@ import {
   kindName,
   neighbors,
   routeName,
-  summarize,
   viewName,
 } from "./bgp";
 import { follow as followFeed } from "./feed";
@@ -151,36 +150,6 @@ describe("routes in words", () => {
     expect(says("loop", { router: "b" })).toContain("comes back to b");
     expect(says("loop")).toContain("already passed");
     expect(says("no-route")).toBe("Traffic is dropped, because the router has no route.");
-  });
-  test("all routers in one sentence", () => {
-    const says = (...e: Place[]) => summarize(e, as);
-    expect(says()).toContain("No router has shown");
-    expect(says(exit("no-route"))).toContain("No router has a route");
-    expect(says(exit("neighbor", { router: "r1", neighbor_as: 174 }))).toBe(
-      "The only router with a view leaves through r1 to AS174.",
-    );
-    expect(says(exit("neighbor", { neighbor_as: 174, routers: 3 }))).toBe(
-      "All 3 routers leave through one router to AS174.",
-    );
-    expect(says(exit("local", { router: "r1", routers: 2 }))).toBe("All 2 routers deliver to r1.");
-    expect(says(exit("local"))).toContain("delivers");
-    expect(says(exit("loop"))).toContain("is caught");
-    expect(says(exit("loop", { routers: 2 }))).toContain("are caught");
-    expect(says(exit("unresolved", { next_hop: "x" }))).toContain("uses next hop x");
-    expect(says(exit("unresolved", { next_hop: "x", routers: 2 }))).toContain("use next hop x");
-    expect(says(exit("neighbor", { neighbor_as: 1, routers: 3 }), exit("no-route"))).toBe(
-      "3 of 4 routers reach it through AS1, and one router has no route.",
-    );
-    expect(
-      says(
-        exit("neighbor", { neighbor_as: 1, routers: 3 }),
-        exit("neighbor", { neighbor_as: 2, router: "r2" }),
-        exit("no-route", { routers: 2 }),
-      ),
-    ).toBe("4 routers use 2 different exits. AS1 at an unknown router is the most common, and 2 have no route.");
-    expect(
-      says(exit("neighbor", { neighbor_as: 1, router: "r1" }), exit("neighbor", { neighbor_as: 2, router: "r2" })),
-    ).toMatch(/common\.$/);
   });
   test("exits of one router are one egress", () => {
     const f = recording<Fleet>("GET /routes/routers");

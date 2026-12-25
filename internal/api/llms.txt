@@ -1,0 +1,43 @@
+# bgpexplorer
+
+> Looking glass and route analytics for one network. It holds the BGP routes that the network's own routers sent, live and with history: IPv4, IPv6, L3VPN, L2VPN and EVPN. It explains how each router reaches a destination, and it watches for anomalies.
+
+All of it is read with HTTP GET and answers in JSON. Send an API key as `Authorization: Bearer KEY`. People make keys under Settings. Without a key you see what guests may see, which can be nothing.
+
+## Best way in for agents
+
+- [/mcp](/mcp): MCP server (Streamable HTTP) with read-only tools, the same API key. Start with `lookup_route`. An administrator can turn it off.
+
+## API
+
+- [/api/v1/openapi.json](/api/v1/openapi.json): the whole API, OpenAPI 3.1
+
+The operations that answer most questions:
+
+- `GET /api/v1/routes/routers?address=192.0.2.1`: how every router reaches it. `answer` says it in words
+- `GET /api/v1/routes/router?address=192.0.2.1&router=NAME`: why one router chose its path
+- `GET /api/v1/routes/compare?address=192.0.2.1&router=A&with=B`: why two routers differ
+- `GET /api/v1/routes/destinations?q=TERMS`: search, one entry for each destination
+- `GET /api/v1/routes/history?q=TERMS&from=TIME&to=TIME`: what changed, grouped across routers
+- `GET /api/v1/diff?q=TERMS&from=TIME&to=TIME`: what differs between two times
+- `GET /api/v1/anomalies?status=open`: what looks wrong
+- `GET /api/v1/peers`: routers and their sessions
+
+Add `vrf=NAME` to look inside a VRF, and `at=TIME` to look at the past. Times are RFC 3339, such as 2026-01-31T14:00:00Z.
+
+## Search terms
+
+Separated by spaces, and all of them must match.
+
+- `10.1.2.3`: longest match. `within:10.0.0.0/8`, `covering:10.1.2.0/24`
+- `AS65000`: anywhere in the path. `origin:65000`, `path:"^65000_65001_"`, `pathlen:>5`
+- `rt:65000:100`, `rd:65000:1`, `vrf:NAME`, `community:65000:100`
+- `router:NAME`, `location:NAME`, `nh:10.0.0.1`
+- `table:global`, `table:vpn`, `table:evpn`, `type:5`, `vni:50001`, `00:50:56:aa:bb:cc`
+- `med:>100`, `localpref:200`, `attr:otc`
+
+## Good to know
+
+- Routers that leave through different exits are normal in a network with many upstreams.
+- Lists come in pages: send `next_cursor` back as `cursor`.
+- 429 means too fast: wait as long as `Retry-After` says.
