@@ -194,7 +194,13 @@ func prefixCondition(q *query, p netip.Prefix, m Match) string {
 	bits := func(n int) string { return q.arg("UInt8", n) }
 	switch m {
 	case MatchLonger:
-		return fmt.Sprintf("(prefix_addr BETWEEN %s AND %s AND prefix_len >= %s)", ip(p.Addr()), ip(lastAddr(p)), bits(p.Bits()))
+		c := fmt.Sprintf("(prefix_addr BETWEEN %s AND %s AND prefix_len >= %s", ip(p.Addr()), ip(lastAddr(p)), bits(p.Bits()))
+		if p.Addr().Is6() && p.Overlaps(mappedV4) {
+			// IPv4 is stored as mapped IPv6, but it is no part of an IPv6 range.
+			// No IPv6 prefix this short starts in there.
+			c += fmt.Sprintf(" AND NOT (prefix_addr BETWEEN %s AND %s AND prefix_len <= 32)", ip(mappedV4.Addr()), ip(lastAddr(mappedV4)))
+		}
+		return c + ")"
 	case MatchCovers, MatchLongest:
 		// Enumerating the at most 129 candidates turns containment into
 		// primary key lookups.
@@ -207,6 +213,8 @@ func prefixCondition(q *query, p netip.Prefix, m Match) string {
 		return "(prefix_addr = " + ip(p.Addr()) + " AND prefix_len = " + bits(p.Bits()) + ")"
 	}
 }
+
+var mappedV4 = netip.MustParsePrefix("::ffff:0:0/96")
 
 func mapped(a netip.Addr) netip.Addr { return netip.AddrFrom16(a.As16()) }
 

@@ -213,6 +213,16 @@ func address(ctx context.Context) string {
 	return a
 }
 
+// network is what limits count by. Whoever has one IPv6 address has all of the
+// /64 around it.
+func network(ctx context.Context) string {
+	a, err := netip.ParseAddr(address(ctx))
+	if err != nil || a.Unmap().Is4() {
+		return address(ctx)
+	}
+	return netip.PrefixFrom(a.WithZone(""), 64).Masked().String()
+}
+
 func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) {
 	fail := func(c huma.Context, status int, msg string) { _ = huma.WriteErr(api, c, status, msg) }
 	return func(c huma.Context, next func(huma.Context)) {
@@ -228,7 +238,7 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 			return
 		}
 		if need == public {
-			if !s.requests.Allow("ip:" + address(ctx)) {
+			if !s.requests.Allow("ip:" + network(ctx)) {
 				c.SetHeader("Retry-After", "1")
 				fail(c, http.StatusTooManyRequests, "Too many requests. Slow down and try again.")
 				return
@@ -238,7 +248,7 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 		}
 		p, err := s.principal(c)
 		if errors.Is(err, metastore.ErrNotFound) && c.Header("Authorization") == "" {
-			p, err = auth.Principal{Name: "guest:" + address(ctx), Role: auth.Guest, Via: "guest"}, nil
+			p, err = auth.Principal{Name: "guest:" + network(ctx), Role: auth.Guest, Via: "guest"}, nil
 		}
 		if err == nil && (p.SSO || p.Via == "guest") {
 			var v *scope
@@ -259,7 +269,7 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 				return
 			}
 			// Guessing tokens is hopeless, but it should not be free either.
-			if !s.requests.Allow("ip:" + address(ctx)) {
+			if !s.requests.Allow("ip:" + network(ctx)) {
 				fail(c, http.StatusTooManyRequests, "Too many requests. Slow down and try again.")
 				return
 			}

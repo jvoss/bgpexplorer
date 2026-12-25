@@ -560,6 +560,10 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 			return nil, huma.Error422UnprocessableEntity("No router that carries this kind of route is at this location.")
 		}
 	}
+	// Of a VPN, limited callers learn only about the routers that carry it.
+	if v := scoped(ctx); v != nil && (!v.rule.Global || in.VRF != "") {
+		res.Known()
+	}
 	return &res, nil
 }
 

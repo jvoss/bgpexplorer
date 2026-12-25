@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,6 +182,21 @@ func TestLoginThrottle(t *testing.T) {
 	}
 	assert.Equal(t, 429, try("nobody", "guess", "10.9.0.2", map[string]string{"X-Forwarded-For": "7.7.7.7, 198.51.100.7, 10.9.0.1"}), "the address behind trusted proxies counts")
 	assert.Equal(t, 401, try("nobody", "guess", "10.9.0.1", map[string]string{"X-Forwarded-For": "junk"}))
+	for i := range 8 {
+		assert.Equal(t, 401, try("nobody", "guess", fmt.Sprintf("2001:db8:7::%x", i+1), nil))
+	}
+	assert.Equal(t, 429, try("nobody", "guess", "2001:db8:7::99", nil), "a /64 is one client")
+	var wrong atomic.Int32
+	var all sync.WaitGroup
+	for range 40 {
+		all.Go(func() {
+			if try("admin", "guess", "192.0.2.68", nil) == 401 {
+				wrong.Add(1)
+			}
+		})
+	}
+	all.Wait()
+	assert.EqualValues(t, 8, wrong.Load(), "many at once are no way around it")
 	log, err := e.meta.AuditLog(t.Context(), "", "", 0, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "login.failed", log[0].Action)

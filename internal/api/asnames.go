@@ -97,7 +97,17 @@ func (s *Server) asNames(ctx context.Context, in *struct {
 		return nil, s.failure(ctx, err)
 	}
 	for i := range names {
-		if n := &names[i]; n.Name == "" {
+		n := &names[i]
+		if scoped(ctx) != nil {
+			// What the operator calls others, such as customers, stays inside.
+			if n.Source == "own" && !n.Ours {
+				if n.Name, n.Source = n.Public, "public"; n.Name == "" {
+					n.Source = "none"
+				}
+			}
+			n.Description, n.Public = "", ""
+		}
+		if n.Name == "" {
 			if n.Name = asnames.Reserved(uint32(n.ASN)); n.Name != "" { //nolint:gosec // came in as uint32
 				n.Source = "reserved"
 			}

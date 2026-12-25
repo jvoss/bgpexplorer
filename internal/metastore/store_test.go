@@ -48,10 +48,10 @@ func TestAccounts(t *testing.T) {
 	require.ErrorIs(t, s.UpdateUser(ctx, 999, "viewer", false), metastore.ErrNotFound)
 
 	require.NoError(t, s.CreateSession(ctx, u.ID, tok, time.Now().Add(time.Hour)))
-	require.NoError(t, s.SetPassword(ctx, u.ID, "h3"))
+	require.NoError(t, s.SetPassword(ctx, u.ID, "h3", false))
 	_, err = s.SessionUser(ctx, tok, time.Hour)
 	require.ErrorIs(t, err, metastore.ErrNotFound, "a password change ends sessions")
-	require.ErrorIs(t, s.SetPassword(ctx, 999, "x"), metastore.ErrNotFound)
+	require.ErrorIs(t, s.SetPassword(ctx, 999, "x", false), metastore.ErrNotFound)
 	require.NoError(t, s.DeleteSession(ctx, tok))
 	us, _, err := s.People(ctx, nil, &metastore.PeopleFilter{Limit: 10})
 	require.NoError(t, err)

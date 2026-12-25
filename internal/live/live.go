@@ -146,12 +146,7 @@ func NewHub(bus Bus, log *slog.Logger) *Hub {
 // Run follows the bus until the context ends, reconnecting as needed.
 func (h *Hub) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		err := h.bus.Listen(ctx, func() { h.send(&message{Topic: Resync}) }, func(p string) {
-			m := message{}
-			if json.Unmarshal([]byte(p), &m) == nil {
-				h.send(&m)
-			}
-		})
+		err := h.bus.Listen(ctx, func() { h.send(&message{Topic: Resync}) }, h.receive)
 		if ctx.Err() != nil {
 			return
 		}
@@ -160,6 +155,13 @@ func (h *Hub) Run(ctx context.Context) {
 		case <-ctx.Done():
 		case <-time.After(2 * time.Second):
 		}
+	}
+}
+
+func (h *Hub) receive(payload string) {
+	m := message{}
+	if json.Unmarshal([]byte(payload), &m) == nil {
+		h.send(&m)
 	}
 }
 
@@ -182,6 +184,18 @@ type Subscriber struct {
 	topics map[string]struct{}
 	next   Update
 	ready  chan struct{}
+	// See Limit.
+	limited, vague bool
+}
+
+// Limit is for people who may see only some routes. They learn about changes of
+// what they watch if open says that they may see it. Keys do not say which
+// customer a route belongs to, so for anything else they learn only that
+// something changed somewhere, and the reader of Ready must not ask often.
+func (s *Subscriber) Limit(open bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.limited, s.vague = true, !open
 }
 
 // Subscribe registers a page. target is an address, a prefix, an NLRI, or
@@ -201,6 +215,16 @@ func (h *Hub) Subscribe(target string) (*Subscriber, func()) {
 func (s *Subscriber) add(m *message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.limited {
+		if m.Topic != Routes && m.Topic != Resync && m.Topic != Health {
+			return
+		}
+		changed := m.Topic == Routes && (s.vague || m.More || s.watch.any(m.Keys))
+		if m.Topic == Routes && !changed {
+			return
+		}
+		m = &message{Topic: m.Topic, More: changed}
+	}
 	if _, ok := s.topics[m.Topic]; !ok {
 		s.topics[m.Topic] = struct{}{}
 		s.next.Topics = append(s.next.Topics, m.Topic)

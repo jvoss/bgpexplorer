@@ -74,8 +74,9 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role string, disabled 
 	})
 }
 
-// SetPassword replaces a password and ends every session of the account.
-func (s *Store) SetPassword(ctx context.Context, id int64, hash string) error {
+// SetPassword replaces a password and ends every session of the account. Its API
+// keys stay unless keys is set.
+func (s *Store) SetPassword(ctx context.Context, id int64, hash string, keys bool) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "UPDATE users SET password_hash = $2 WHERE id = $1", id, hash)
 		if err != nil {
@@ -83,6 +84,11 @@ func (s *Store) SetPassword(ctx context.Context, id int64, hash string) error {
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if keys {
+			if _, err := tx.Exec(ctx, "UPDATE api_keys SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", id); err != nil {
+				return wrap("revoke keys", err)
+			}
 		}
 		_, err = tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", id)
 		return wrap("end sessions", err)

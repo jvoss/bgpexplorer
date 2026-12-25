@@ -87,19 +87,24 @@ func (s *Server) login(ctx context.Context, in *loginIn) (*sessionOut, error) {
 	// Throttling by address and account together would let a botnet guess one
 	// account; by account alone it would let anyone lock it. So the account
 	// limit counts per address, and each address has its own limit too.
-	pair, ip := "pair:"+address(ctx)+":"+name, "ip:"+address(ctx)
-	if s.logins.Exhausted(pair) || s.logins.Exhausted(ip) {
+	pair, ip := "pair:"+network(ctx)+":"+name, "ip:"+network(ctx)
+	// An attempt counts before it is checked, or many at once would all pass.
+	if !s.logins.Allow(ip) {
+		return nil, huma.Error429TooManyRequests("Too many failed attempts. Wait a few minutes and try again.")
+	}
+	if !s.logins.Allow(pair) {
+		s.logins.Return(ip)
 		return nil, huma.Error429TooManyRequests("Too many failed attempts. Wait a few minutes and try again.")
 	}
 	u, token, err := s.auth.Login(ctx, name, in.Body.Password)
 	if errors.Is(err, auth.ErrDenied) {
-		s.logins.Allow(pair)
-		s.logins.Allow(ip)
 		if err := s.meta.Audit(ctx, name, "login.failed", "", address(ctx), nil); err != nil {
 			s.log.Error("could not write audit log", "error", err)
 		}
 		return nil, huma.Error401Unauthorized("Wrong username or password.")
 	}
+	s.logins.Return(pair)
+	s.logins.Return(ip)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -127,8 +132,9 @@ func (s *Server) logout(ctx context.Context, in *cookieIn) (*endOut, error) {
 
 type passwordIn struct {
 	Body struct {
-		Current string `json:"current_password" minLength:"1" maxLength:"1024"`
-		New     string `json:"new_password" minLength:"12" maxLength:"256"`
+		Current    string `json:"current_password" minLength:"1" maxLength:"1024"`
+		New        string `json:"new_password" minLength:"12" maxLength:"256"`
+		RevokeKeys bool   `json:"revoke_keys,omitempty" doc:"Also revoke your API keys. Otherwise they keep working"`
 	}
 }
 
@@ -137,23 +143,25 @@ func (s *Server) changePassword(ctx context.Context, in *passwordIn) (*endOut, e
 	if p.Via != "session" {
 		return nil, huma.Error403Forbidden("This account has no password here.")
 	}
-	if s.logins.Exhausted("password:" + p.Name) {
+	attempt := "password:" + p.Name
+	if !s.logins.Allow(attempt) {
 		return nil, huma.Error429TooManyRequests("Too many failed attempts. Wait a few minutes and try again.")
 	}
 	if _, err := s.auth.CheckPassword(ctx, p.Name, in.Body.Current); err != nil {
 		if errors.Is(err, auth.ErrDenied) {
-			s.logins.Allow("password:" + p.Name)
 			return nil, huma.Error422UnprocessableEntity("The current password is wrong.")
 		}
+		s.logins.Return(attempt)
 		return nil, s.failure(ctx, err)
 	}
+	s.logins.Return(attempt)
 	h, err := s.auth.HashPassword(ctx, p.Name, in.Body.New)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	if err := s.meta.SetPassword(ctx, p.UserID, h); err != nil {
+	if err := s.meta.SetPassword(ctx, p.UserID, h, in.Body.RevokeKeys); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	s.audit(ctx, "password.change", p.Name, nil)
+	s.audit(ctx, "password.change", p.Name, map[string]any{"keys_revoked": in.Body.RevokeKeys})
 	return &endOut{SetCookie: s.cookie("", -1)}, nil
 }

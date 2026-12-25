@@ -3419,6 +3419,8 @@ export interface components {
     PasswordInBody: {
       current_password: string;
       new_password: string;
+      /** @description Also revoke your API keys. Otherwise they keep working */
+      revoke_keys?: boolean;
     };
     Path: {
       /**
@@ -3633,6 +3635,8 @@ export interface components {
     };
     "Reset-passwordRequest": {
       password: string;
+      /** @description Also revoke the personal API keys of the account. Otherwise they keep working */
+      revoke_keys?: boolean;
     };
     Route: {
       aggregator?: string;

@@ -203,7 +203,8 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		HTTPListen: r.str("HTTP_LISTEN", ":8080"),
 		TLSCert:    r.str("TLS_CERT", ""),
 		TLSKey:     r.str("TLS_KEY", ""),
-		PlainHTTP:  r.flag("ALLOW_PLAIN_HTTP"),
+		// Behind a proxy that ends TLS, browsers still see HTTPS.
+		PlainHTTP: r.flag("ALLOW_PLAIN_HTTP") && !strings.HasPrefix(strings.ToLower(r.str("PUBLIC_URL", "")), "https://"),
 
 		IngestListen:   r.str("INGEST_LISTEN", ":7443"),
 		IngestCA:       r.str("INGEST_CA", ""),

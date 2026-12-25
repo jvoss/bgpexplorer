@@ -140,7 +140,7 @@ func createUser(ctx context.Context, c *Config, name, role string, in io.Reader)
 		if err != nil {
 			return err
 		}
-		if err := meta.SetPassword(ctx, u.ID, hash); err != nil {
+		if err := meta.SetPassword(ctx, u.ID, hash, false); err != nil {
 			return err
 		}
 		if err := meta.UpdateUser(ctx, u.ID, role, false); err != nil {

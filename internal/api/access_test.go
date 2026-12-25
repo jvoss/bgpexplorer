@@ -130,6 +130,24 @@ func TestPublicView(t *testing.T) {
 	assert.NotContains(t, body, "30.0.0.0/8")
 	code, _ = ask("/routes/routers?address=30.0.0.1")
 	assert.Equal(t, 403, code)
+	// IPv4 is stored as mapped IPv6, but ::/0 opens no IPv4.
+	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{"20.0.0.0/8", "::/0"}})
+	_, body = ask("/routes/destinations")
+	assert.Contains(t, body, "20.1.0.0/16")
+	assert.Contains(t, body, "2001:db8:20::/48")
+	assert.NotContains(t, body, "30.0.0.0/8")
+	_, body = ask("/routes/routers?family=ipv4-unicast&nlri=30.0.0.0/8")
+	assert.NotContains(t, body, `"basis":"advertised"`)
+	assert.NotContains(t, e.as(auth.Viewer, "GET", "/routes/destinations?q=within:::/0", nil).Body.String(), "30.0.0.0/8")
+
+	// Names that the operator gave to others stay inside.
+	require.NoError(t, e.meta.SaveASRanges(t.Context(), []metastore.ASRange{{First: 64512, Last: 64512, Name: "ACME Bank", Description: "contract 4711"}, {First: 65000, Last: 65000, Name: "Example Net", Description: "core", Ours: true}}, false))
+	_, body = ask("/as-names?asn=64512,65000")
+	for _, secret := range []string{"ACME", "4711", "core"} {
+		assert.NotContains(t, body, secret)
+	}
+	assert.Contains(t, body, "Example Net")
+
 	set(map[string]any{"private": true, "search": true, "history": false, "ranges": []string{}})
 	_, body = ask("/routes/destinations")
 	assert.Contains(t, body, "10.66.0.0/16", "private addresses can be opened")
@@ -226,11 +244,14 @@ func TestGroupAccess(t *testing.T) {
 		assert.NotContains(t, body, "10.2.0.0", path)
 		assert.NotContains(t, body, "20.1.0.0", path)
 	}
-	for path, want := range map[string]int{"/routes/routers?address=10.2.0.1&vrf=OTHER": 403, "/routes/routers?address=20.1.0.1": 403, "/routes/destinations?q=vrf:OTHER": 422,
+	for path, want := range map[string]int{"/routes/routers?address=10.2.0.1&vrf=OTHER": 403, "/routes/routers?address=20.1.0.1": 403, "/routes/routers?family=ipv4-unicast&nlri=x": 403, "/routes/destinations?q=vrf:OTHER": 422,
 		"/vrfs": 403, "/peers": 403, "/anomalies": 403, "/routes/history": 403, "/analytics/egress?family=ipv4-unicast": 403, "/routes/detail?family=vpnv4&nlri=10.2.0.0/16": 403} {
 		code, body := ask(path)
 		assert.Equal(t, want, code, "%s: %s", path, body)
 	}
+
+	_, body = ask("/routes/routers?family=vpnv4&nlri=10.2.0.0/16&rd=65000:2")
+	assert.NotContains(t, body, "rr1", "routers without a route of the customer")
 
 	// A change of the rules counts at once.
 	customer.Groups = []string{"nobody"}
@@ -244,6 +265,25 @@ func TestGroupAccess(t *testing.T) {
 	assert.Contains(t, e.as(auth.Admin, "GET", "/groups?q=ac", nil).Body.String(), "acme")
 	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
 	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
+}
+
+func TestKeysAfterNewPassword(t *testing.T) {
+	e := setup(t)
+	bob, err := e.meta.UserByName(t.Context(), "viewer")
+	require.NoError(t, err)
+	mine := map[string]string{"Cookie": e.login("viewer", password)}
+	w := e.do(&req{method: "POST", path: "/api/v1/auth/keys", header: mine, body: map[string]any{"name": "laptop", "role": "viewer", "expires_in_days": 30}})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var made struct{ Secret string }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &made))
+	works := func() int {
+		return e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Authorization": "Bearer " + made.Secret}}).Code
+	}
+	path := fmt.Sprintf("/users/%d/password", bob.ID)
+	require.Equal(t, 204, e.as(auth.Admin, "PUT", path, map[string]any{"password": "another long password"}).Code)
+	assert.Equal(t, 200, works())
+	require.Equal(t, 204, e.as(auth.Admin, "PUT", path, map[string]any{"password": "yet another long one", "revoke_keys": true}).Code)
+	assert.Equal(t, 401, works())
 }
 
 // A personal key does what its owner may do at the moment, and no more.
@@ -305,6 +345,8 @@ func TestPersonalKeys(t *testing.T) {
 	bob, err := e.meta.UserByName(t.Context(), "viewer")
 	require.NoError(t, err)
 	require.ErrorIs(t, e.meta.RevokePersonalKey(t.Context(), bob.ID, own.Items[0].ID), metastore.ErrNotFound, "only the owner")
+	code, _ = ask(reader, "DELETE", fmt.Sprintf("/auth/keys/%d", own.Items[0].ID), nil)
+	assert.Equal(t, 403, code, "a key cannot stop the others")
 	code, _ = ask(browser, "DELETE", fmt.Sprintf("/auth/keys/%d", own.Items[0].ID), nil)
 	assert.Equal(t, 204, code)
 	code, _ = ask(reader, "GET", "/auth/me", nil)

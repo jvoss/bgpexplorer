@@ -5,8 +5,9 @@ metadata:
   labels: {{- include "bgpx.labels" (list . "server") | nindent 4 }}
 data:
   BGPX_PUBLIC_URL: {{ .Values.publicURL | quote }}
-  # TLS ends at the ingress.
-  BGPX_ALLOW_PLAIN_HTTP: "true"
+  {{- if not (or (hasPrefix "https://" (lower .Values.publicURL)) (hasKey .Values.settings "BGPX_ALLOW_PLAIN_HTTP")) }}
+  BGPX_ALLOW_PLAIN_HTTP: "true" # Browsers would drop secure cookies.
+  {{- end }}
   BGPX_INGEST_CA: /etc/bgpx/ca.crt
   BGPX_INGEST_CERT: /etc/bgpx/tls.crt
   BGPX_INGEST_KEY: /etc/bgpx/tls.key

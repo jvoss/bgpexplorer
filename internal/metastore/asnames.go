@@ -25,18 +25,19 @@ type ASName struct {
 	Description string `db:"description" json:"description,omitempty"`
 	Public      string `db:"public" json:"public,omitempty" doc:"The public name, when an own one replaces it"`
 	Source      string `db:"source" json:"source" enum:"own,public,reserved,none"`
+	Ours        bool   `db:"ours" json:"-"`
 }
 
 const (
 	rangeColumns = "id, first, last, name, description, ours, updated_at"
-	ownName      = "LEFT JOIN LATERAL (SELECT name, description FROM as_names WHERE a.asn BETWEEN first AND last ORDER BY last - first LIMIT 1) o ON true"
+	ownName      = "LEFT JOIN LATERAL (SELECT name, description, ours FROM as_names WHERE a.asn BETWEEN first AND last ORDER BY last - first LIMIT 1) o ON true"
 )
 
 // ASNames looks up names. Every number gets an answer, if only an empty one.
 func (s *Store) ASNames(ctx context.Context, asns []int64) ([]ASName, error) {
 	return collect[ASName](ctx, s, `SELECT a.asn, coalesce(o.name, p.name, '') AS name, coalesce(o.description, '') AS description,
 		CASE WHEN o.name IS NULL THEN '' ELSE coalesce(p.name, '') END AS public,
-		CASE WHEN o.name IS NOT NULL THEN 'own' WHEN p.name IS NOT NULL THEN 'public' ELSE 'none' END AS source
+		CASE WHEN o.name IS NOT NULL THEN 'own' WHEN p.name IS NOT NULL THEN 'public' ELSE 'none' END AS source, coalesce(o.ours, false) AS ours
 		FROM (SELECT DISTINCT unnest($1::bigint[]) AS asn) a `+ownName+` LEFT JOIN public_as_names p ON p.asn = a.asn ORDER BY a.asn`, asns)
 }
 
@@ -44,7 +45,7 @@ func (s *Store) ASNames(ctx context.Context, asns []int64) ([]ASName, error) {
 // because no single number stands for them.
 func (s *Store) FindASNames(ctx context.Context, text string, limit int) ([]ASName, error) {
 	t := escapeLike.Replace(text)
-	return collect[ASName](ctx, s, `SELECT asn, name, description, '' AS public, source FROM (
+	return collect[ASName](ctx, s, `SELECT asn, name, description, '' AS public, source, false AS ours FROM (
 		  SELECT first AS asn, name, description, 'own' AS source FROM as_names WHERE first = last AND (name ILIKE $1 OR description ILIKE $1)
 		  UNION ALL SELECT asn, name, '', 'public' FROM public_as_names p WHERE name ILIKE $1
 		    AND NOT EXISTS (SELECT 1 FROM as_names WHERE p.asn BETWEEN first AND last)) x

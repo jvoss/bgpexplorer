@@ -38,6 +38,7 @@ func (l *Scope) Allows(p netip.Prefix) bool {
 
 // condition uses route targets, which belong to the content of a route.
 func (l *Scope) condition(q *query) string {
+	q.limited = true
 	either := []string{"0"} // An empty scope sees nothing.
 	if l.Global {
 		// A VRF that a router reports over BMP has a family like the global
@@ -47,11 +48,7 @@ func (l *Scope) condition(q *query) string {
 			if l.Private {
 				break
 			}
-			c := prefixCondition(q, p, MatchLonger)
-			if p.Addr().Is6() { // IPv4 is stored as mapped IPv6, which lies in ::/8.
-				c = "(family LIKE 'ipv6%' AND " + c + ")"
-			}
-			all = append(all, "(prefix_len = 0 OR NOT "+c+")")
+			all = append(all, "(prefix_len = 0 OR NOT "+prefixCondition(q, p, MatchLonger)+")")
 		}
 		if len(l.Within) > 0 {
 			in := make([]string, 0, 2*len(l.Within))

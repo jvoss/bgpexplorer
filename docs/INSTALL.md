@@ -46,8 +46,8 @@ bgpx-server user create ada admin
 `BGPX_SECRET_KEY` encrypts stored passwords of BGP sessions, tokens and webhook
 secrets. If you lose it, those have to be entered again.
 
-Behind a proxy that ends TLS, set `BGPX_ALLOW_PLAIN_HTTP=true` and name the
-proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
+Behind a proxy that ends TLS, leave out the web certificate, set
+`BGPX_PUBLIC_URL=https://bgp.example.net`, and name the proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
 proxy must not buffer `/api/v1/stream`, which carries the live updates.
 
 PgBouncer works only in session mode, because the server uses `LISTEN` and

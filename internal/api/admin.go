@@ -98,7 +98,8 @@ func (s *Server) updateUser(ctx context.Context, in *struct {
 func (s *Server) resetPassword(ctx context.Context, in *struct {
 	IDInput
 	Body struct {
-		Password string `json:"password" minLength:"12" maxLength:"256"`
+		Password   string `json:"password" minLength:"12" maxLength:"256"`
+		RevokeKeys bool   `json:"revoke_keys,omitempty" doc:"Also revoke the personal API keys of the account. Otherwise they keep working"`
 	}
 }) (*empty, error) {
 	u, err := s.meta.User(ctx, in.ID)
@@ -112,10 +113,10 @@ func (s *Server) resetPassword(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	if err := s.meta.SetPassword(ctx, in.ID, h); err != nil {
+	if err := s.meta.SetPassword(ctx, in.ID, h, in.Body.RevokeKeys); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	s.audit(ctx, "user.password", u.Username, nil)
+	s.audit(ctx, "user.password", u.Username, map[string]any{"keys_revoked": in.Body.RevokeKeys})
 	return &empty{}, nil
 }
 
@@ -251,6 +252,9 @@ func (s *Server) registerOwnKeys(api huma.API) {
 		return s.makeKey(ctx, &in.Body, &p.UserID)
 	})
 	add(api, auth.Viewer, http.MethodDelete, "/auth/keys/{id}", "revoke-own-key", "Revoke one of your API keys", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
+		if caller(ctx).Via == "key" { // A key that can only look must not stop the others.
+			return nil, huma.Error403Forbidden("Sign in to revoke a key. A key cannot do it.")
+		}
 		if err := s.meta.RevokePersonalKey(ctx, caller(ctx).UserID, in.ID); err != nil {
 			return nil, s.failure(ctx, err)
 		}

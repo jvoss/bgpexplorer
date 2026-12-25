@@ -65,6 +65,16 @@ A public looking glass is one rule for guests. A customer portal is one rule for
 each customer's group, limited to their VRFs. Guests have limits of their own on
 the number of requests, so that they cannot slow the others down.
 
+Know what a limited rule shows and what it does not:
+
+- Every route names the router that has it, with its address and location. With
+  the global table, the answer also lists routers that lack the route.
+- Of your own AS names, only those marked as your own networks are shown. Names
+  and notes that you gave to customers stay inside.
+- A rule names VRFs, and shows what they import at the moment. Operators can
+  change the import targets of a VRF, so they can also widen what such a rule
+  shows. The audit log records it.
+
 Limits are applied inside every database query rather than to its results, and a
 new part of the API stays closed to guests until somebody opens it in the code.
 
@@ -76,7 +86,8 @@ curl -H 'Authorization: Bearer bgpx_…' https://bgp.example.net/api/v1/auth/me
 
 - **Personal keys.** Everyone who is signed in can make them on the page under
   their name. A key can do what its owner can do at that moment, never more, and
-  can be limited to reading. It stops with the account.
+  can be limited to reading. It stops with the account. A new
+  password ends all sessions but not the keys, unless you tick that box.
 - **Shared keys** for tools, made by administrators. They have a role and
   belong to nobody.
 

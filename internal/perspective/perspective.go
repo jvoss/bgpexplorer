@@ -96,9 +96,18 @@ type Result struct {
 	Exits   []Group `json:"exits" doc:"Largest group first. More than one means routers disagree"`
 }
 
+// Known leaves out the routers without a route.
+func (r *Result) Known() {
+	r.keep(func(v *View) bool { return v.Basis != NoRoute })
+}
+
 // At narrows the result to the routers at one location.
 func (r *Result) At(location string) {
-	r.Routers = slices.DeleteFunc(r.Routers, func(v View) bool { return !strings.EqualFold(v.Location, location) })
+	r.keep(func(v *View) bool { return strings.EqualFold(v.Location, location) })
+}
+
+func (r *Result) keep(ok func(*View) bool) {
+	r.Routers = slices.DeleteFunc(r.Routers, func(v View) bool { return !ok(&v) })
 	here := map[string]bool{}
 	for i := range r.Routers {
 		here[r.Routers[i].Router] = true

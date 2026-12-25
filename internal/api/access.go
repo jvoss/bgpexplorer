@@ -28,7 +28,7 @@ var limitedOps = map[string]func(*metastore.AccessRule) bool{
 	"me":                  always,
 	"logout":              always,
 	"as-names":            always,
-	streamID:              always, // Says that something changed, not what.
+	streamID:              always, // See Subscriber.Limit.
 	"router-views":        always,
 	"router-view":         always,
 	"compare-routers":     always,
@@ -44,7 +44,7 @@ func always(*metastore.AccessRule) bool     { return true }
 func signedIn(r *metastore.AccessRule) bool { return !r.Guests }
 
 const (
-	maxGuests       = 24 // Requests of all guests together, so that they cannot crowd out accounts.
+	maxGuests       = 16 // Requests of all guests together, so that they cannot crowd out accounts.
 	maxGuestStreams = 500
 )
 
@@ -169,8 +169,12 @@ func confine(ctx context.Context, f *routestore.Filter) {
 
 // mayLookUp explains a refusal, where a filter alone would find nothing.
 func mayLookUp(f *routestore.Filter, vrf string) error {
-	if f.Scope != nil && vrf == "" && f.Prefix.IsValid() && !f.Scope.Allows(f.Prefix) {
+	switch {
+	case f.Scope == nil || vrf != "":
+	case f.Prefix.IsValid() && !f.Scope.Allows(f.Prefix):
 		return huma.Error403Forbidden("Your access does not include this address in the global table.")
+	case !f.Scope.Global && !slices.ContainsFunc(f.Families, func(x string) bool { return slices.Contains(vpnTables, x) || x == "l2vpn-vpls" }):
+		return huma.Error403Forbidden("Your access does not include the global table.")
 	}
 	return nil
 }
@@ -289,7 +293,7 @@ func (s *Server) startSSO(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.requests.Allow("ip:" + address(r.Context())) {
+	if !s.requests.Allow("ip:" + network(r.Context())) {
 		back(w, r, "busy")
 		return
 	}
@@ -321,7 +325,7 @@ func (s *Server) finishSSO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if !s.requests.Allow("ip:" + address(ctx)) {
+	if !s.requests.Allow("ip:" + network(ctx)) {
 		back(w, r, "busy")
 		return
 	}

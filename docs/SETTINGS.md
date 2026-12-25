@@ -22,7 +22,7 @@ settings. Secrets are not shown there.
 | --- | --- | --- |
 | `BGPX_ROLES` | `api,ingest,jobs` | What this process does. Split them to scale |
 | `BGPX_HTTP_LISTEN` | `:8080` | Web interface and API |
-| `BGPX_ALLOW_PLAIN_HTTP` | `false` | Serve without TLS, behind a proxy that ends it |
+| `BGPX_ALLOW_PLAIN_HTTP` | `false` | Let people sign in over plain HTTP, with cookies that anybody on the way can read. For tests only. Behind a proxy that ends TLS, set `BGPX_PUBLIC_URL` instead |
 | `BGPX_TRUSTED_PROXIES` | | Ranges whose `X-Forwarded-For` is believed |
 | `BGPX_INGEST_LISTEN` | `:7443` | Where collectors connect |
 | `BGPX_INGEST_ALLOW_INSECURE` | `false` | Take collectors without certificates. For tests only |
@@ -58,7 +58,7 @@ Each source is a file or an `https://` address, and is off until you name one.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `BGPX_PUBLIC_URL` | | Address of the site as people type it. Needed for OpenID Connect |
+| `BGPX_PUBLIC_URL` | | Address of the site as people type it. Needed for OpenID Connect. With `https://`, cookies are always secure |
 | `BGPX_OIDC_ISSUER`, `BGPX_OIDC_CLIENT_ID`, `BGPX_OIDC_CLIENT_SECRET` | | The identity provider |
 | `BGPX_OIDC_NAME` | `single sign-on` | Text on the button |
 | `BGPX_OIDC_SCOPES` | `profile,email,groups` | |

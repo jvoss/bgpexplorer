@@ -3208,6 +3208,9 @@ components:
           maxLength: 256
           minLength: 12
           type: string
+        revoke_keys:
+          description: Also revoke your API keys. Otherwise they keep working
+          type: boolean
       required:
         - current_password
         - new_password
@@ -3688,6 +3691,9 @@ components:
           maxLength: 256
           minLength: 12
           type: string
+        revoke_keys:
+          description: Also revoke the personal API keys of the account. Otherwise they keep working
+          type: boolean
       required:
         - password
       type: object

@@ -45,6 +45,26 @@ func next(t *testing.T, s *live.Subscriber) live.Update {
 	}
 }
 
+func TestLimitedPages(t *testing.T) {
+	h := live.NewHub(nil, quiet)
+	may, stop := h.Subscribe("20.1.2.3")
+	defer stop()
+	may.Limit(true)
+	mayNot, stop := h.Subscribe("10.66.0.0/16")
+	defer stop()
+	mayNot.Limit(false)
+	h.Receive(`{"topic":"alerts"}`)
+	h.Receive(`{"topic":"routes","n":7,"k":["30.0.0.0/8"]}`)
+	assert.Equal(t, live.Update{Topics: []string{live.Routes}, Watched: true}, next(t, mayNot), "it says the same whatever changed")
+	select {
+	case <-may.Ready():
+		t.Fatal("told about routes that are not on the page")
+	default:
+	}
+	h.Receive(`{"topic":"routes","n":7,"k":["20.0.0.0/8"]}`)
+	assert.Equal(t, live.Update{Topics: []string{live.Routes}, Watched: true}, next(t, may), "no count of the whole network")
+}
+
 func TestRouteChangesReachWatchers(t *testing.T) {
 	h, p := start(t, testdb.Meta(t))
 	subs := map[string]*live.Subscriber{}

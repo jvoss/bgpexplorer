@@ -163,3 +163,12 @@ func TestStartupFailures(t *testing.T) {
 	c.IngestInsecure, c.IngestListen, c.MetricsListen = true, "256.0.0.1:1", "127.0.0.1:0"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "listen for collectors")
 }
+
+func TestSecureCookiesBehindProxy(t *testing.T) {
+	for url, plain := range map[string]bool{"": true, "http://lab": true, "https://bgp.example.net": false} {
+		env := map[string]string{"BGPX_CLICKHOUSE_DSN": "x", "BGPX_POSTGRES_DSN": "x", "BGPX_ROLES": "api", "BGPX_ALLOW_PLAIN_HTTP": "true", "BGPX_PUBLIC_URL": url}
+		c, err := server.LoadConfig(func(k string) string { return env[k] })
+		require.NoError(t, err)
+		assert.Equal(t, plain, c.PlainHTTP, url)
+	}
+}

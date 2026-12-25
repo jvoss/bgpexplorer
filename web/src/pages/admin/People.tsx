@@ -82,6 +82,7 @@ function AddForm({ onClose }: { onClose: () => void }) {
 function Manage({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const me = useQuery(meQuery);
   const [password, setPassword] = useState("");
+  const [revoke, setRevoke] = useState(false);
   const [done, setDone] = useState("");
   const queries = useQueryClient();
   const path = { path: { id: p.id } };
@@ -105,7 +106,8 @@ function Manage({ person: p, onClose }: { person: Person; onClose: () => void })
     act.mutate({
       said: "Password set. Every session of this account was signed out.",
       stay: true,
-      run: () => call(client.PUT("/api/v1/users/{id}/password", { params: path, body: { password } })),
+      run: () =>
+        call(client.PUT("/api/v1/users/{id}/password", { params: path, body: { password, revoke_keys: revoke } })),
     });
   };
   return (
@@ -164,6 +166,10 @@ function Manage({ person: p, onClose }: { person: Person; onClose: () => void })
                 hint="At least 12 characters"
                 required
               />
+              <label className="check">
+                <input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke the
+                API keys of this account
+              </label>
               <button type="submit" disabled={act.isPending}>
                 Set password
               </button>

@@ -170,6 +170,8 @@ func statements(sql string) []string {
 type query struct {
 	params clickhouse.Parameters
 	rep    *strings.Replacer
+	// limited callers get a smaller share of the database.
+	limited bool
 }
 
 func newQuery() *query {
@@ -209,9 +211,9 @@ func (q *query) list(vs []string) string {
 	return strings.Join(ph, ", ")
 }
 
-// readSettings bound what one request may cost the shared database.
-func readSettings() clickhouse.Settings {
-	return clickhouse.Settings{
+// settings bound what one request may cost the shared database.
+func (q *query) settings() clickhouse.Settings {
+	s := clickhouse.Settings{
 		"max_execution_time":                          30,
 		"max_memory_usage":                            uint64(4 << 30),
 		"use_skip_indexes_if_final":                   1,
@@ -222,10 +224,15 @@ func readSettings() clickhouse.Settings {
 		"allow_experimental_correlated_subqueries":    0,
 		"max_threads":                                 8,
 	}
+	if q.limited {
+		s["max_execution_time"], s["max_threads"], s["max_memory_usage"] = 10, 2, uint64(1<<30)
+		s["max_bytes_before_external_group_by"], s["max_bytes_before_external_sort"] = uint64(512<<20), uint64(512<<20)
+	}
+	return s
 }
 
 func (s *Store) selectInto(ctx context.Context, dest any, sql string, q *query) error {
-	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(readSettings()))
+	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(q.settings()))
 	return classify(s.conn.Select(ctx, dest, sql))
 }
 

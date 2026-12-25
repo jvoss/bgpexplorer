@@ -11,9 +11,14 @@ import { ACCESS } from "./admin/People";
 function Password() {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [revoke, setRevoke] = useState(false);
   const change = useMutation({
     mutationFn: () =>
-      call(client.PUT("/api/v1/auth/password", { body: { current_password: current, new_password: next } })),
+      call(
+        client.PUT("/api/v1/auth/password", {
+          body: { current_password: current, new_password: next, revoke_keys: revoke },
+        }),
+      ),
     onSuccess: () => {
       setCurrent("");
       setNext("");
@@ -44,6 +49,9 @@ function Password() {
         hint="At least 12 characters"
         required
       />
+      <label className="check">
+        <input type="checkbox" checked={revoke} onChange={(e) => setRevoke(e.target.checked)} /> Also revoke my API keys
+      </label>
       <button type="submit" disabled={change.isPending}>
         Change password
       </button>

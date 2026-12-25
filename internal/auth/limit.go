@@ -29,8 +29,9 @@ func NewLimiter(r rate.Limit, burst int) *Limiter {
 // Allow takes one token.
 func (l *Limiter) Allow(key string) bool { return l.get(key).Allow() }
 
-// Exhausted reports whether the key has no token left, without taking one.
-func (l *Limiter) Exhausted(key string) bool { return l.get(key).Tokens() < 1 }
+// Return gives back a token that Allow took. The limiter never holds more than
+// its burst.
+func (l *Limiter) Return(key string) { l.get(key).AllowN(time.Now(), -1) }
 
 func (l *Limiter) get(key string) *rate.Limiter {
 	l.mu.Lock()
