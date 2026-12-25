@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -62,5 +64,32 @@ func Routes(t *testing.T) *routestore.Store {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	require.NoError(t, s.Migrate(context.Background(), 30))
+	return s
+}
+
+// MetaDSN creates an empty PostgreSQL database for one test.
+func MetaDSN(t *testing.T) string {
+	t.Helper()
+	raw := dsn(t, "BGPX_TEST_POSTGRES")
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, raw)
+	require.NoError(t, err)
+	db := name()
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+db)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = conn.Exec(ctx, "DROP DATABASE "+db+" WITH (FORCE)")
+		_ = conn.Close(ctx)
+	})
+	return withDatabase(t, raw, db)
+}
+
+// Meta returns a migrated metadata store backed by its own database.
+func Meta(t *testing.T) *metastore.Store {
+	t.Helper()
+	s, err := metastore.Open(context.Background(), MetaDSN(t))
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	require.NoError(t, s.Migrate(context.Background()))
 	return s
 }

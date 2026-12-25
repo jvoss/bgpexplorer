@@ -1,0 +1,285 @@
+package metastore
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Collector is a registered collector.
+type Collector struct {
+	ID          string    `db:"id" json:"id"`
+	Location    string    `db:"location" json:"location"`
+	Version     string    `db:"version" json:"version"`
+	RemoteAddr  string    `db:"remote_addr" json:"remote_address"`
+	BootID      int64     `db:"boot_id" json:"-"`
+	ConnectedAt time.Time `db:"connected_at" json:"connected_at"`
+	LastSeen    time.Time `db:"last_seen" json:"last_seen"`
+	Connected   bool      `db:"connected" json:"connected"`
+}
+
+// Collectors lists collectors. One that has not been heard from recently
+// counts as disconnected even if the server that held its stream died.
+func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
+	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
+		connected AND last_seen > now() - interval '90 seconds' AS connected FROM collectors ORDER BY id`)
+}
+
+// CollectorOnline registers a stream.
+func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (id) DO UPDATE SET location = excluded.location, version = excluded.version, remote_addr = excluded.remote_addr,
+		  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true`,
+		c.ID, c.Location, c.Version, c.RemoteAddr, c.BootID)
+	return wrap("register collector", err)
+}
+
+// CollectorSeen refreshes a collector's heartbeat.
+func (s *Store) CollectorSeen(ctx context.Context, id string) error {
+	return s.exec(ctx, "UPDATE collectors SET last_seen = now(), connected = true WHERE id = $1", id)
+}
+
+// CollectorOffline records the end of a stream.
+func (s *Store) CollectorOffline(ctx context.Context, id string) error {
+	return s.exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1", id)
+}
+
+// DeleteCollector forgets a retired collector and its peers.
+func (s *Store) DeleteCollector(ctx context.Context, id string) error {
+	return s.exec(ctx, "DELETE FROM collectors WHERE id = $1", id)
+}
+
+// Peer is one monitored RIB.
+type Peer struct {
+	Collector  string    `db:"collector" json:"collector"`
+	ID         string    `db:"id" json:"id"`
+	Source     string    `db:"source" json:"source" enum:"bgp,bmp"`
+	Router     string    `db:"router" json:"router"`
+	RouterName string    `db:"router_name" json:"router_name"`
+	Address    string    `db:"address" json:"address"`
+	ASN        int64     `db:"asn" json:"asn"`
+	LocalASN   int64     `db:"local_asn" json:"local_asn"`
+	BGPID      string    `db:"bgp_id" json:"bgp_id"`
+	VRFRD      string    `db:"vrf_rd" json:"vrf_rd,omitempty"`
+	RIB        string    `db:"rib" json:"rib"`
+	Families   []string  `db:"families" json:"families"`
+	Up         bool      `db:"up" json:"up"`
+	Since      time.Time `db:"since" json:"since"`
+	SessionID  int64     `db:"session_id" json:"-"`
+	Flaps      int64     `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
+	DownReason string    `db:"down_reason" json:"down_reason,omitempty"`
+	Synced     bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
+}
+
+const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, up, since, session_id, flaps, down_reason, synced"
+
+// Peers lists every known peer.
+func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peers ORDER BY collector, router_name, address, vrf_rd, rib")
+}
+
+// PeerUp records a new session. Replays of older sessions are ignored.
+func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, up, since, session_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, $13, $14)
+			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
+			  bgp_id = excluded.bgp_id, families = excluded.families, up = true, since = excluded.since, session_id = excluded.session_id,
+			  down_reason = '', synced = false
+			WHERE peers.session_id < excluded.session_id`,
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID); err != nil {
+			return wrap("record peer", err)
+		}
+		return peerEvent(ctx, tx, p, true, p.Since, "")
+	})
+}
+
+func peerEvent(ctx context.Context, tx pgx.Tx, p *Peer, up bool, at time.Time, reason string) error {
+	_, err := tx.Exec(ctx, "INSERT INTO peer_events (ts, collector, peer_id, up, reason) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+		at, p.Collector, p.ID, up, reason)
+	return wrap("record peer event", err)
+}
+
+// PeerDown records the end of a session.
+func (s *Store) PeerDown(ctx context.Context, p *Peer, at time.Time, reason string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE peers SET up = false, since = $4, flaps = flaps + 1, down_reason = $5, synced = true
+			WHERE collector = $1 AND id = $2 AND session_id = $3 AND up`, p.Collector, p.ID, p.SessionID, at, reason); err != nil {
+			return wrap("record peer down", err)
+		}
+		return peerEvent(ctx, tx, p, false, at, reason)
+	})
+}
+
+// PeerSynced marks a session's initial table as complete.
+func (s *Store) PeerSynced(ctx context.Context, collector, id string, session int64) error {
+	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session)
+	return wrap("mark peer synced", err)
+}
+
+// Stale lists peers whose old routes are due for cleanup: sessions up for a
+// while without a complete End-of-RIB, and sessions that a restarted collector
+// did not bring back.
+func (s *Store) Stale(ctx context.Context, grace time.Duration) (unsynced, orphaned []Peer, err error) {
+	unsynced, err = collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peers WHERE up AND NOT synced AND since < now() - $1::interval", grace)
+	if err != nil {
+		return nil, nil, err
+	}
+	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peers p WHERE up AND EXISTS (
+		SELECT 1 FROM collectors c WHERE c.id = p.collector AND p.session_id < c.boot_id AND to_timestamp(c.boot_id / 1e9) < now() - $1::interval)`, grace)
+	return unsynced, orphaned, err
+}
+
+// PeerEvent is a session transition.
+type PeerEvent struct {
+	ID         int64     `db:"id" json:"id"`
+	Time       time.Time `db:"ts" json:"time"`
+	Collector  string    `db:"collector" json:"collector"`
+	PeerID     string    `db:"peer_id" json:"peer_id"`
+	RouterName string    `db:"router_name" json:"router_name"`
+	Address    string    `db:"address" json:"address"`
+	Up         bool      `db:"up" json:"up"`
+	Reason     string    `db:"reason" json:"reason"`
+}
+
+// PeerEvents lists session transitions since a time, newest first.
+func (s *Store) PeerEvents(ctx context.Context, since time.Time, limit int) ([]PeerEvent, error) {
+	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, e.up, e.reason
+		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
+		WHERE e.ts >= $1 ORDER BY e.ts DESC, e.id DESC LIMIT $2`, since, limit)
+}
+
+// Anomaly is a detected problem.
+type Anomaly struct {
+	ID          int64           `db:"id" json:"id"`
+	Fingerprint string          `db:"fingerprint" json:"-"`
+	Kind        string          `db:"kind" json:"kind"`
+	Severity    string          `db:"severity" json:"severity" enum:"critical,warning,info"`
+	Title       string          `db:"title" json:"title"`
+	Family      string          `db:"family" json:"family,omitempty"`
+	NLRI        string          `db:"nlri" json:"nlri,omitempty"`
+	RD          string          `db:"rd" json:"rd,omitempty"`
+	Collector   string          `db:"collector" json:"collector,omitempty"`
+	PeerID      string          `db:"peer_id" json:"peer_id,omitempty"`
+	Details     json.RawMessage `db:"details" json:"details"`
+	Status      string          `db:"status" json:"status" enum:"open,acknowledged,resolved"`
+	FirstSeen   time.Time       `db:"first_seen" json:"first_seen"`
+	LastSeen    time.Time       `db:"last_seen" json:"last_seen"`
+	Occurrences int64           `db:"occurrences" json:"occurrences"`
+	UpdatedBy   string          `db:"updated_by" json:"updated_by,omitempty"`
+	Note        string          `db:"note" json:"note,omitempty"`
+}
+
+const anomalyColumns = "id, fingerprint, kind, severity, title, family, nlri, rd, collector, peer_id, details, status, first_seen, last_seen, occurrences, updated_by, note"
+
+// RecordAnomalies merges findings into the live records that share their
+// fingerprint, in one statement, and returns how many are new.
+func (s *Store) RecordAnomalies(ctx context.Context, as []Anomaly) (int, error) {
+	if len(as) == 0 {
+		return 0, nil
+	}
+	b, err := json.Marshal(toRows(as))
+	if err != nil {
+		return 0, wrap("encode anomalies", err)
+	}
+	rows, err := s.pool.Query(ctx, `INSERT INTO anomalies (fingerprint, kind, severity, title, family, nlri, rd, collector, peer_id, details, first_seen, last_seen)
+		SELECT DISTINCT ON (fingerprint) fingerprint, kind, severity, title, family, nlri, rd, collector, peer_id, details, last_seen, last_seen
+		FROM jsonb_to_recordset($1::jsonb) AS x(fingerprint text, kind text, severity text, title text, family text, nlri text, rd text,
+		  collector text, peer_id text, details jsonb, last_seen timestamptz)
+		ON CONFLICT (fingerprint) WHERE status != 'resolved' DO UPDATE SET last_seen = excluded.last_seen, title = excluded.title,
+		  details = excluded.details, severity = excluded.severity, occurrences = anomalies.occurrences + 1
+		RETURNING (xmax = 0) AS inserted`, b)
+	if err != nil {
+		return 0, wrap("record anomalies", err)
+	}
+	created := 0
+	var inserted bool
+	_, err = pgx.ForEachRow(rows, []any{&inserted}, func() error {
+		if inserted {
+			created++
+		}
+		return nil
+	})
+	return created, wrap("record anomalies", err)
+}
+
+// anomalyRow spells out every field: the listing type omits empty strings,
+// which would arrive in the database as NULL.
+type anomalyRow struct {
+	Fingerprint string          `json:"fingerprint"`
+	Kind        string          `json:"kind"`
+	Severity    string          `json:"severity"`
+	Title       string          `json:"title"`
+	Family      string          `json:"family"`
+	NLRI        string          `json:"nlri"`
+	RD          string          `json:"rd"`
+	Collector   string          `json:"collector"`
+	PeerID      string          `json:"peer_id"`
+	Details     json.RawMessage `json:"details"`
+	LastSeen    time.Time       `json:"last_seen"`
+}
+
+func toRows(as []Anomaly) []anomalyRow {
+	out := make([]anomalyRow, len(as))
+	for i := range as {
+		a := &as[i]
+		out[i] = anomalyRow{a.Fingerprint, a.Kind, a.Severity, a.Title, a.Family, a.NLRI, a.RD, a.Collector, a.PeerID, a.Details, a.LastSeen}
+		if len(a.Details) == 0 {
+			out[i].Details = json.RawMessage("{}")
+		}
+	}
+	return out
+}
+
+// ResolveQuiet closes anomalies of the given kinds that have stopped
+// recurring.
+func (s *Store) ResolveQuiet(ctx context.Context, kinds []string, quiet time.Duration) error {
+	_, err := s.pool.Exec(ctx, `UPDATE anomalies SET status = 'resolved', updated_by = 'system'
+		WHERE status != 'resolved' AND kind = ANY($1) AND last_seen < now() - $2::interval`, kinds, quiet)
+	return wrap("resolve anomalies", err)
+}
+
+// AnomalyFilter narrows a listing. Empty fields do not restrict.
+type AnomalyFilter struct {
+	Status, Severity, Kind, NLRI string
+	Before                       int64
+	Limit                        int
+}
+
+// Anomalies lists records, newest first by ID.
+func (s *Store) Anomalies(ctx context.Context, f AnomalyFilter) ([]Anomaly, error) {
+	return collect[Anomaly](ctx, s, "SELECT "+anomalyColumns+` FROM anomalies
+		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR severity = $2) AND ($3 = '' OR kind = $3) AND ($4 = '' OR nlri = $4) AND ($5 = 0 OR id < $5)
+		ORDER BY id DESC LIMIT $6`, f.Status, f.Severity, f.Kind, f.NLRI, f.Before, f.Limit)
+}
+
+// AnomalyCount is the number of open anomalies of one severity.
+type AnomalyCount struct {
+	Severity string `db:"severity" json:"severity"`
+	Count    int64  `db:"count" json:"count"`
+}
+
+// OpenAnomalies counts open records by severity.
+func (s *Store) OpenAnomalies(ctx context.Context) ([]AnomalyCount, error) {
+	return collect[AnomalyCount](ctx, s, "SELECT severity, count(*) AS count FROM anomalies WHERE status = 'open' GROUP BY severity ORDER BY severity")
+}
+
+// UpdateAnomaly changes a record's status and note.
+func (s *Store) UpdateAnomaly(ctx context.Context, id int64, status, note, by string) (Anomaly, error) {
+	return one[Anomaly](ctx, s, "UPDATE anomalies SET status = $2, note = $3, updated_by = $4 WHERE id = $1 RETURNING "+anomalyColumns, id, status, note, by)
+}
+
+// Prune deletes operational records older than the retention period.
+func (s *Store) Prune(ctx context.Context, keep time.Duration) error {
+	for _, sql := range []string{
+		"DELETE FROM peer_events WHERE ts < now() - $1::interval",
+		"DELETE FROM anomalies WHERE status = 'resolved' AND last_seen < now() - $1::interval",
+	} {
+		if _, err := s.pool.Exec(ctx, sql, keep); err != nil {
+			return wrap("prune", err)
+		}
+	}
+	return nil
+}
