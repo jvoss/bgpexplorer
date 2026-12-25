@@ -106,12 +106,12 @@ func seed(ctx context.Context, api string, vpns int) error {
 		return fmt.Errorf("create cookie jar: %w", err)
 	}
 	c := &http.Client{Jar: jar, Timeout: 20 * time.Second}
-	post := func(path string, body any) error {
+	send := func(method, path string, body any) error {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return fmt.Errorf("encode request: %w", err)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, api+path, bytes.NewReader(b))
+		req, err := http.NewRequestWithContext(ctx, method, api+path, bytes.NewReader(b))
 		if err != nil {
 			return fmt.Errorf("create request: %w", err)
 		}
@@ -126,6 +126,7 @@ func seed(ctx context.Context, api string, vpns int) error {
 		}
 		return nil
 	}
+	post := func(path string, body any) error { return send(http.MethodPost, path, body) }
 	if err := post("/api/v1/auth/login", map[string]string{"username": os.Getenv("SIM_USER"), "password": os.Getenv("SIM_PASSWORD")}); err != nil {
 		return err
 	}
@@ -141,6 +142,12 @@ func seed(ctx context.Context, api string, vpns int) error {
 		vrfs = append(vrfs, vrf{v.Name, v.Description, v.Customer, v.Import, v.Export})
 	}
 	if err := post("/api/v1/vrfs/import", map[string]any{"vrfs": vrfs}); err != nil {
+		return err
+	}
+	if err := send(http.MethodPut, "/api/v1/as-names/public", map[string]any{"list": sim.PublicASNames}); err != nil {
+		return err
+	}
+	if err := post("/api/v1/as-names/own/import", sim.ASNames()); err != nil {
 		return err
 	}
 	neighbors, locations := sim.Peering()

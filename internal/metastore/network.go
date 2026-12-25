@@ -341,6 +341,34 @@ func (s *Store) RecordAnomalies(ctx context.Context, as []Anomaly) (int, error) 
 	return created, wrap("record anomalies", err)
 }
 
+// AnomalyKind is a switch for one kind of anomaly.
+type AnomalyKind struct {
+	Kind      string     `db:"kind" json:"kind"`
+	Enabled   bool       `db:"enabled" json:"enabled"`
+	UpdatedBy string     `db:"updated_by" json:"updated_by,omitempty"`
+	UpdatedAt *time.Time `db:"updated_at" json:"updated_at,omitempty"`
+}
+
+// AnomalyKinds lists the switches that somebody touched. All others are on.
+func (s *Store) AnomalyKinds(ctx context.Context) ([]AnomalyKind, error) {
+	return collect[AnomalyKind](ctx, s, "SELECT kind, enabled, updated_by, updated_at FROM anomaly_kinds ORDER BY kind")
+}
+
+// SetAnomalyKind turns a kind on or off. Turning it off closes what is open.
+func (s *Store) SetAnomalyKind(ctx context.Context, kind string, enabled bool, by string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO anomaly_kinds (kind, enabled, updated_by) VALUES ($1, $2, $3)
+			ON CONFLICT (kind) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = now()`, kind, enabled, by); err != nil {
+			return wrap("switch anomaly kind", err)
+		}
+		if enabled {
+			return nil
+		}
+		_, err := tx.Exec(ctx, "UPDATE anomalies SET status = 'resolved', updated_by = $2 WHERE kind = $1 AND status != 'resolved'", kind, by)
+		return wrap("close anomalies", err)
+	})
+}
+
 // anomalyRow spells out every field: the listing type omits empty strings,
 // which would arrive in the database as NULL.
 type anomalyRow struct {

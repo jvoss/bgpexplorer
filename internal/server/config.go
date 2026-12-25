@@ -46,6 +46,7 @@ type Config struct {
 	MetricsListen string
 	RPKISource    string
 	RPKIRefresh   time.Duration
+	ASNamesSource string
 	Detect        detect.Config
 
 	SecretKey    string // Encrypts alert destinations.
@@ -150,6 +151,7 @@ func LoadConfig(get func(string) string) (*Config, error) {
 
 		MetricsListen: r.str("METRICS_LISTEN", defaultMetrics),
 		RPKISource:    r.str("RPKI_SOURCE", ""),
+		ASNamesSource: r.str("AS_NAMES_SOURCE", ""),
 		RPKIRefresh:   time.Duration(r.number("RPKI_REFRESH_MINUTES", 20, 5, 1440)) * time.Minute,
 		Detect:        detect.DefaultConfig(),
 	}

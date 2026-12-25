@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -192,4 +193,63 @@ func TestVolumeAndSessions(t *testing.T) {
 	assert.Contains(t, got[detect.KindSessionDown][0].Title, "pe9")
 	assert.Len(t, got[detect.KindSessionFlap], 1)
 	assert.Len(t, got[detect.KindCollectorDown], 1)
+}
+
+// router announces n prefixes with a next hop, as a router of its own.
+func (l *lab) router(name string, i int, location, hop string, n int, up bool) {
+	l.t.Helper()
+	p := &pb.Peer{Id: name, Source: "bgp", Router: fmt.Sprintf("10.0.1.%d", i), RouterName: name, Address: fmt.Sprintf("10.0.1.%d", i), Asn: 65000, Rib: "adj-in-pre", SessionId: 1}
+	f := &testdb.Feed{T: l.t, Store: l.Store, Peer: p}
+	for k := range n {
+		f.Announce(time.Now().Add(-time.Hour), v4, "", fmt.Sprintf("20.%d.0.0/16", k), testdb.Path("3356 100", 3356, 100), func(_ *pb.Route, a *pb.Attributes) { a.NextHop = hop })
+	}
+	require.NoError(l.t, l.meta.PeerUp(l.t.Context(), &metastore.Peer{Collector: "col-1", ID: name, Source: "bgp", RouterName: name, Router: p.Router, BGPID: "10.255.1." + strconv.Itoa(i),
+		Location: location, Families: []string{}, Since: time.Now().Add(-48 * time.Hour), SessionID: 1}))
+	if !up {
+		require.NoError(l.t, l.meta.PeerDown(l.t.Context(), &metastore.Peer{Collector: "col-1", ID: name, SessionID: 1}, time.Now().Add(-time.Hour), "gone"))
+	}
+}
+
+func TestInternalRouting(t *testing.T) {
+	l := newLab(t)
+	l.cfg.MinRoutes = 3
+	d := detect.New(l.Store, l.meta, l.rpki, l.cfg, quiet)
+	const edge1, edge2 = "10.255.1.1", "10.255.1.2"
+	l.router("edge1", 1, "", edge1, 4, true)
+	l.router("edge2", 2, "", edge2, 4, true)
+	for i := 3; i < 7; i++ {
+		hop := edge1
+		if i == 6 {
+			hop = edge2
+		}
+		l.router(fmt.Sprintf("ber%d", i), i, "Berlin", hop, 4, true)
+		l.router(fmt.Sprintf("nowhere%d", i), i+10, "", hop, 4, true)
+	}
+	kinds := func(now time.Time) map[string][]string {
+		require.NoError(t, d.Run(t.Context(), now))
+		as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 100})
+		require.NoError(t, err)
+		out := map[string][]string{}
+		for _, a := range as {
+			out[a.Kind] = append(out[a.Kind], a.Title)
+		}
+		return out
+	}
+	now := time.Now()
+	got := kinds(now)
+	assert.Equal(t, []string{"ber6 leaves through edge2, while others at Berlin use edge1"}, got[detect.KindOutlier], "routers without a location are not compared")
+	assert.Empty(t, got[detect.KindEgressShift])
+	assert.Empty(t, got[detect.KindEgressDown])
+
+	for i := 3; i < 6; i++ {
+		l.router(fmt.Sprintf("ber%d", i), i, "Berlin", edge2, 4, true)
+	}
+	require.NoError(t, l.meta.PeerDown(t.Context(), &metastore.Peer{Collector: "col-1", ID: "edge1", SessionID: 1}, now, "gone"))
+	assert.Empty(t, kinds(now.Add(time.Minute))[detect.KindEgressShift], "whole tables are read every few minutes only")
+	got = kinds(now.Add(6 * time.Minute))
+	assert.Equal(t, []string{"3 routers moved most routes from edge1 to edge2"}, got[detect.KindEgressShift])
+	assert.Equal(t, []string{"3 routers still send traffic to edge1, whose sessions are down"}, got[detect.KindEgressDown])
+
+	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindEgressDown, false, "me"))
+	assert.Empty(t, kinds(now.Add(12 * time.Minute))[detect.KindEgressDown], "turned off, it stays quiet")
 }

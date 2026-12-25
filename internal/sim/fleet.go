@@ -46,7 +46,7 @@ func (n *Network) fleet() {
 			}
 		}
 		r := &Router{Name: name, Source: FleetSource(i), ID: id, ASN: ASN, Families: []bgp.Family{bgp.RF_IPv4_UC, bgp.RF_IPv6_UC},
-			Table: n.Internet.SelectedFrom(c.x, c.y), Log: n.cfg.Log}
+			Table: n.Internet.Reflected(c.x, c.y), Log: n.cfg.Log}
 		n.addView(r)
 	}
 }

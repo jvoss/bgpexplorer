@@ -59,10 +59,11 @@ type destination struct {
 
 // Internet is the global table as each site sees it.
 type Internet struct {
-	mu    sync.RWMutex
-	dests []destination
-	down  map[uint32]bool // Neighbor AS numbers whose sessions are down.
-	cache map[attrKey]*Attrs
+	mu     sync.RWMutex
+	dests  []destination
+	down   map[uint32]bool // Neighbor AS numbers whose sessions are down.
+	cache  map[attrKey]*Attrs
+	marked map[*Attrs]*Attrs // What reflected makes of them.
 }
 
 type attrKey struct {
@@ -86,7 +87,7 @@ var famous = []destination{
 
 // NewInternet builds a table of n destinations, a tenth of them IPv6.
 func NewInternet(n int) *Internet {
-	w := &Internet{down: map[uint32]bool{}, cache: map[attrKey]*Attrs{}}
+	w := &Internet{down: map[uint32]bool{}, cache: map[attrKey]*Attrs{}, marked: map[*Attrs]*Attrs{}}
 	w.dests = append(w.dests, destination{prefix: netip.MustParsePrefix("0.0.0.0/0")})
 	w.dests = append(w.dests, famous...)
 	lengths := []int{24, 24, 24, 24, 24, 23, 22, 22, 21, 20, 19, 18, 17, 16}
@@ -259,6 +260,34 @@ func (w *Internet) SelectedFrom(x, y float64) Table {
 		}
 		return w.attrs(c, false)
 	}}
+}
+
+// Reflected is what a router at some place chose from what the reflector sent.
+func (w *Internet) Reflected(x, y float64) Table {
+	return view{w, func(d *destination) *Attrs {
+		c, ok := w.decided(d, x, y)
+		if !ok {
+			return nil
+		}
+		return w.reflected(w.attrs(c, false))
+	}}
+}
+
+// reflected returns the attributes with the marks of the route reflector. Equal
+// ones share a pointer, so that sessions can pack them into one message.
+func (w *Internet) reflected(a *Attrs) *Attrs {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	b := w.marked[a]
+	if b == nil {
+		if len(w.marked) > 200_000 {
+			clear(w.marked)
+		}
+		x := *a
+		x.Originator, b = a.NextHop, &x
+		w.marked[a] = b
+	}
+	return b
 }
 
 // LocRIB is what a site chose, with the next hop it uses.

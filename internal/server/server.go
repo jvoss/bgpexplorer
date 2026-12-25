@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"time"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
+	"github.com/jvoss/bgpexplorer/internal/asnames"
 	"github.com/jvoss/bgpexplorer/internal/detect"
+	"github.com/jvoss/bgpexplorer/internal/fetch"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
 	"github.com/jvoss/bgpexplorer/internal/live"
@@ -141,6 +144,24 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		in := ingest.New(routes, meta, pub, c.IngestInsecure, reg, log)
 		in.Manage(hub, box)
 		g.Go(func() error { return serveIngest(ctx, c, in, log) })
+	}
+	if c.has(RoleJobs) && c.ASNamesSource != "" {
+		g.Go(func() error {
+			obs.Keep(ctx, log, "AS names refresh", func(ctx context.Context) {
+				fetch.Repeat(ctx, "AS names", 24*time.Hour, log, func(ctx context.Context) (n int, err error) {
+					err = fetch.Load(ctx, c.ASNamesSource, func(r io.Reader) error {
+						names, err := asnames.Parse(r)
+						if err != nil {
+							return err
+						}
+						n = len(names)
+						return meta.LoadPublicASNames(ctx, names)
+					})
+					return n, err
+				})
+			})
+			return nil
+		})
 	}
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),

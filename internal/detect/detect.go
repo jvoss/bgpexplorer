@@ -46,12 +46,18 @@ const (
 	KindSessionDown    = "session-down"
 	KindSessionFlap    = "session-flapping"
 	KindCollectorDown  = "collector-offline"
+	KindEgressShift    = "egress-shift"
+	KindEgressDown     = "egress-down"
+	KindOutlier        = "location-outlier"
 )
+
+// Kinds lists every kind.
+func Kinds() []string { return append(slices.Clone(ongoing), events...) }
 
 // Conditions that hold until they stop are recorded on every pass and resolve
 // soon after. One-time events stay open for a day so that someone sees them.
-var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown}
-var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost}
+var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown, KindEgressDown, KindOutlier}
+var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost, KindEgressShift}
 
 // manyTargets is how many unknown route targets are reported one by one.
 const manyTargets = 25
@@ -97,6 +103,7 @@ type Detector struct {
 	cfg    Config
 	log    *slog.Logger
 	last   time.Time
+	egress egressMemory
 }
 
 // New returns a detector.
@@ -106,7 +113,9 @@ func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, cfg Config,
 
 type check struct {
 	name string
-	run  func(ctx context.Context, p *pass) error
+	// kinds it can find. With all of them off, it does not run.
+	kinds []string
+	run   func(ctx context.Context, p *pass) error
 }
 
 // pass is one run over one window.
@@ -114,9 +123,13 @@ type pass struct {
 	from, to time.Time
 	peers    map[string]metastore.Peer
 	found    []metastore.Anomaly
+	off      map[string]bool
 }
 
 func (p *pass) add(a metastore.Anomaly, details map[string]any, id ...string) {
+	if p.off[a.Kind] {
+		return
+	}
 	b, err := json.Marshal(details)
 	if err != nil {
 		b = []byte("{}")
@@ -142,7 +155,7 @@ func (p *pass) peerName(collector, id string) string {
 
 // Run performs one pass. A failing check does not stop the others.
 func (d *Detector) Run(ctx context.Context, now time.Time) error {
-	p := &pass{from: d.last, to: now.Add(-ingestDelay), peers: map[string]metastore.Peer{}}
+	p := &pass{from: d.last, to: now.Add(-ingestDelay), peers: map[string]metastore.Peer{}, off: map[string]bool{}}
 	if p.from.IsZero() {
 		p.from = p.to.Add(-catchUp)
 	}
@@ -153,12 +166,32 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 	for i := range peers {
 		p.peers[peers[i].Collector+"/"+peers[i].ID] = peers[i]
 	}
+	kinds, err := d.meta.AnomalyKinds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, k := range kinds {
+		p.off[k.Kind] = !k.Enabled
+	}
 	var errs []error
 	for _, c := range []check{
-		{"origins", d.origins}, {"rpki", d.invalid}, {"leaks", d.leaks}, {"hygiene", d.hygiene}, {"flapping", d.flapping},
-		{"storms", d.storms}, {"sizes", d.sizes}, {"defaults", d.defaults}, {"mac moves", d.macMoves}, {"duplicate addresses", d.duplicateIPs},
-		{"targets", d.targets}, {"sessions", d.sessions},
+		{"origins", []string{KindOriginChange, KindSubPrefix}, d.origins},
+		{"rpki", []string{KindRPKIInvalid}, d.invalid},
+		{"leaks", []string{KindRouteLeak}, d.leaks},
+		{"hygiene", []string{KindHygiene}, d.hygiene},
+		{"flapping", []string{KindFlapping}, d.flapping},
+		{"storms", []string{KindStorm}, d.storms},
+		{"sizes", []string{KindMassWithdrawal, KindTableGrowth}, d.sizes},
+		{"defaults", []string{KindDefaultLost}, d.defaults},
+		{"mac moves", []string{KindMACFlap}, d.macMoves},
+		{"duplicate addresses", []string{KindDuplicateIP}, d.duplicateIPs},
+		{"targets", []string{KindCustomerLeak, KindUnknownTarget}, d.targets},
+		{"sessions", []string{KindSessionDown, KindSessionFlap, KindCollectorDown}, d.sessions},
+		{"egress", []string{KindEgressShift, KindEgressDown, KindOutlier}, d.egresses},
 	} {
+		if !slices.ContainsFunc(c.kinds, func(k string) bool { return !p.off[k] }) {
+			continue
+		}
 		if err := c.run(ctx, p); err != nil {
 			errs = append(errs, fmt.Errorf("check %s: %w", c.name, err))
 		}
@@ -196,7 +229,10 @@ func (d *Detector) origins(ctx context.Context, p *pass) error {
 
 // originChange grades by RPKI: a ROA settles whether the new origin is allowed.
 func (d *Detector) originChange(p *pass, c *routestore.OriginChange, kind, title string) {
-	state, _ := d.rpki.Validate(c.Prefix(), c.Origin)
+	state := rpki.Unknown
+	if !p.off[KindRPKIInvalid] { // Whoever turns it off does not trust or use it.
+		state, _ = d.rpki.Validate(c.Prefix(), c.Origin)
+	}
 	severity := Warning
 	switch state {
 	case rpki.Invalid:

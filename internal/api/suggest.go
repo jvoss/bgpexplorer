@@ -13,7 +13,7 @@ import (
 // Suggestion completes one word of a search.
 type Suggestion struct {
 	Term string `json:"term" doc:"Replaces the word. Ends in a colon when a value has to follow"`
-	Kind string `json:"kind" enum:"key,table,family,vrf,location,router"`
+	Kind string `json:"kind" enum:"key,table,family,vrf,location,router,as"`
 	Name string `json:"name"`
 	Hint string `json:"hint"`
 }
@@ -115,6 +115,19 @@ func (s *Server) suggest(ctx context.Context, in *suggestIn) (*out[list[Suggesti
 		}
 		for _, r := range rs {
 			found = append(found, Suggestion{searchTerm("router", r.Name), "router", r.Name, r.Location})
+		}
+	}
+	if !chosen || key == "origin" || key == "as" {
+		as, err := s.meta.FindASNames(ctx, value, in.Limit)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		for i := range as {
+			term := fmt.Sprintf("AS%d", as[i].ASN)
+			if key == "origin" {
+				term = fmt.Sprintf("origin:%d", as[i].ASN)
+			}
+			found = append(found, Suggestion{term, "as", as[i].Name, fmt.Sprintf("AS%d", as[i].ASN)})
 		}
 	}
 	return items(found), nil

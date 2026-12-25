@@ -513,6 +513,98 @@ func TestPeering(t *testing.T) {
 	assert.Equal(t, 404, code)
 }
 
+func TestASNames(t *testing.T) {
+	e := setup(t)
+	op := func(method, path string, body any) (int, string) {
+		w := e.as(auth.Operator, method, path, body)
+		return w.Code, w.Body.String()
+	}
+	type own struct {
+		Items  []metastore.ASRange `json:"items"`
+		Public int                 `json:"public"`
+		Loaded *time.Time          `json:"public_loaded_at"`
+	}
+	assert.Nil(t, get[own](e, "/as-names/own").Loaded)
+	code, body := op("PUT", "/as-names/public", map[string]any{"list": "13335 CLOUDFLARENET, US\n174 COGENT-174, US\n65001 WRONG\n" + strings.Repeat("# padding\n", 300_000)})
+	require.Less(t, code, 300, body)
+	code, _ = op("PUT", "/as-names/public", map[string]any{"list": "<html>"})
+	assert.Equal(t, 422, code)
+	for _, in := range []map[string]any{{"first": 65000, "last": 65099, "name": "Customer sites"}, {"first": 65001, "name": "Berlin site", "description": "Fiber ring"}, {"first": 174, "name": "Cogent"}} {
+		code, body = op("POST", "/as-names/own", in)
+		require.Less(t, code, 300, body)
+	}
+	code, _ = op("POST", "/as-names/own", map[string]any{"first": 174, "name": "Again"})
+	assert.Equal(t, 409, code)
+	code, _ = op("POST", "/as-names/own", map[string]any{"first": 200, "last": 100, "name": "Backwards"})
+	assert.Equal(t, 422, code)
+	names := map[int64]string{}
+	for _, n := range get[struct {
+		Items []metastore.ASName `json:"items"`
+	}](e, "/as-names?asn=13335,174,65001,65002,64512,9999").Items {
+		names[n.ASN] = n.Source + " " + n.Name + " " + n.Public
+	}
+	assert.Equal(t, map[int64]string{13335: "public CLOUDFLARENET, US ", 174: "own Cogent COGENT-174, US", 65001: "own Berlin site WRONG", 65002: "own Customer sites ", 64512: "reserved Private use ", 9999: "none  "}, names)
+	terms := func(q string) []string {
+		var out []string
+		for _, s := range get[struct {
+			Items []api.Suggestion `json:"items"`
+		}](e, "/search/suggestions?q="+url.QueryEscape(q)).Items {
+			out = append(out, s.Term)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"AS13335"}, terms("cloudf"))
+	assert.Equal(t, []string{"origin:65001"}, terms("origin:fiber"))
+	assert.Equal(t, []string{"AS174"}, terms("cogent"), "an own name replaces the public one")
+
+	code, _ = op("PUT", "/as-names/public", map[string]any{"list": "13335 Cloudflare"})
+	assert.Less(t, code, 300)
+	o := get[own](e, "/as-names/own")
+	assert.Equal(t, 1, o.Public)
+	assert.NotNil(t, o.Loaded)
+	require.Len(t, o.Items, 3)
+	id := fmt.Sprintf("/as-names/own/%d", o.Items[0].ID)
+	code, _ = op("PUT", id, map[string]any{"first": 174, "name": "Cogent Communications"})
+	assert.Less(t, code, 300)
+	code, _ = op("POST", "/as-names/own/import", map[string]any{"names": []any{map[string]any{"first": 174, "name": "Replaced"}, map[string]any{"first": 5, "name": "New"}}})
+	assert.Less(t, code, 300)
+	assert.Len(t, get[own](e, "/as-names/own").Items, 4)
+	code, _ = op("DELETE", id, nil)
+	assert.Less(t, code, 300)
+	code, _ = op("PUT", id, map[string]any{"first": 174, "name": "Gone"})
+	assert.Equal(t, 404, code)
+	code, _ = op("DELETE", id, nil)
+	assert.Equal(t, 404, code)
+	assert.Equal(t, 403, e.as(auth.Viewer, "PUT", "/as-names/public", map[string]any{"list": "1 x"}).Code)
+}
+
+func TestAnomalyKinds(t *testing.T) {
+	e := setup(t)
+	_, err := e.meta.RecordAnomalies(t.Context(), []metastore.Anomaly{{Fingerprint: "x", Kind: "rpki-invalid", Severity: "warning", Title: "x", LastSeen: time.Now()}})
+	require.NoError(t, err)
+	kinds := func() map[string]api.KindInfo {
+		out := map[string]api.KindInfo{}
+		for _, k := range get[struct {
+			Items []api.KindInfo `json:"items"`
+		}](e, "/anomalies/kinds").Items {
+			out[k.Kind] = k
+		}
+		return out
+	}
+	assert.True(t, kinds()["rpki-invalid"].Enabled)
+	assert.Equal(t, 403, e.as(auth.Viewer, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": false}).Code)
+	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": false}).Code, 300)
+	assert.Equal(t, 404, e.as(auth.Operator, "PUT", "/anomalies/kinds/nonsense", map[string]any{"enabled": false}).Code)
+	k := kinds()["rpki-invalid"]
+	assert.False(t, k.Enabled)
+	assert.NotEmpty(t, k.UpdatedBy)
+	as, err := e.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 5})
+	require.NoError(t, err)
+	assert.Empty(t, as, "what was open is closed")
+	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": true}).Code, 300)
+	assert.True(t, kinds()["rpki-invalid"].Enabled)
+}
+
 func TestSuggestionsAndLocations(t *testing.T) {
 	e := setup(t)
 	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
@@ -582,6 +674,10 @@ func TestNetworkAndAnalytics(t *testing.T) {
 	assert.Len(t, get[page[routestore.Bucket]](e, "/analytics/distribution/neighbor_as?router=rr1").Items, 1)
 	assert.Empty(t, get[page[routestore.Bucket]](e, "/analytics/distribution/neighbor_as?router=rr9").Items)
 	assert.Len(t, get[page[routestore.Flapper]](e, "/analytics/flapping").Items, 1)
+	egress := get[page[perspective.EgressRow]](e, "/analytics/egress").Items
+	require.NotEmpty(t, egress)
+	assert.NotEmpty(t, egress[0].Uses)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/egress?family=ipx", nil).Code)
 	bad := url.Values{"from": {"2999-01-01T00:00:00Z"}}.Encode()
 	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/churn?"+bad, nil).Code)
 	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/sizes?"+bad, nil).Code)

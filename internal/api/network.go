@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -99,10 +102,25 @@ func (s *Server) registerAnalytics(api huma.API) {
 		return items(ps), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/analytics/distribution/{by}", "distribution", "Rank destinations by an attribute", tag, s.distribution)
+	add(api, auth.Viewer, http.MethodGet, "/analytics/egress", "egress", "Which routers carry each router's traffic out", tag, func(ctx context.Context, in *struct {
+		Family string `query:"family" default:"ipv4-unicast" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-evpn,l2vpn-vpls"`
+	}) (*out[list[perspective.EgressRow]], error) {
+		rows, err := remember(ctx, &s.cache, "egress "+in.Family, 4*statsTTL, func(ctx context.Context) ([]perspective.EgressRow, error) {
+			uses, err := s.routes.HopUses(ctx, in.Family)
+			if err != nil {
+				return nil, err
+			}
+			peers, err := s.meta.Peers(ctx)
+			return perspective.Egress(uses, peers), err
+		})
+		return items(rows), s.failure(ctx, err)
+	})
 	add(api, auth.Viewer, http.MethodGet, "/analytics/flapping", "flapping", "Destinations that change most", tag, s.flapping)
 
 	const at = "Anomalies"
 	add(api, auth.Viewer, http.MethodGet, "/anomalies", "anomalies", "List anomalies, newest first", at, s.anomalies)
+	add(api, auth.Viewer, http.MethodGet, "/anomalies/kinds", "anomaly-kinds", "What the detectors look for", at, s.anomalyKinds)
+	add(api, auth.Operator, http.MethodPut, "/anomalies/kinds/{kind}", "switch-anomaly-kind", "Turn a kind of anomaly on or off. Turning it off resolves the open ones", at, s.switchKind)
 	add(api, auth.Operator, http.MethodPatch, "/anomalies/{id}", "update-anomaly", "Acknowledge, resolve or reopen an anomaly", at, s.updateAnomaly)
 }
 
@@ -241,4 +259,45 @@ func (s *Server) updateAnomaly(ctx context.Context, in *struct {
 	}
 	s.audit(ctx, "anomaly."+in.Body.Status, a.Title, nil)
 	return &out[metastore.Anomaly]{a}, nil
+}
+
+// KindInfo is a kind of anomaly and whether it is looked for.
+type KindInfo struct {
+	metastore.AnomalyKind
+	Needs string `json:"needs,omitempty" enum:"rpki" doc:"What is missing. Until then, this kind finds nothing"`
+}
+
+func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo]], error) {
+	set, err := s.meta.AnomalyKinds(ctx)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	kinds := []KindInfo{}
+	for _, k := range detect.Kinds() {
+		info := KindInfo{AnomalyKind: metastore.AnomalyKind{Kind: k, Enabled: true}}
+		if i := slices.IndexFunc(set, func(x metastore.AnomalyKind) bool { return x.Kind == k }); i >= 0 {
+			info.AnomalyKind = set[i]
+		}
+		if n, _ := s.rpki.Status(); k == detect.KindRPKIInvalid && n == 0 {
+			info.Needs = "rpki"
+		}
+		kinds = append(kinds, info)
+	}
+	return items(kinds), nil
+}
+
+func (s *Server) switchKind(ctx context.Context, in *struct {
+	Kind string `path:"kind" maxLength:"50"`
+	Body struct {
+		Enabled bool `json:"enabled"`
+	}
+}) (*empty, error) {
+	if !slices.Contains(detect.Kinds(), in.Kind) {
+		return nil, huma.Error404NotFound("There is no such kind of anomaly.")
+	}
+	if err := s.meta.SetAnomalyKind(ctx, in.Kind, in.Body.Enabled, caller(ctx).Name); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "anomaly-kind.switch", in.Kind, map[string]any{"enabled": in.Body.Enabled})
+	return &empty{}, nil
 }

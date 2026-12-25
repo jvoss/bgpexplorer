@@ -41,6 +41,26 @@ func Peering() (neighbors, locations map[string]any) {
 	}}, map[string]any{"locations": places}
 }
 
+// PublicASNames is a short extract of the public list, in the format that
+// RIPE NCC publishes.
+const PublicASNames = `174 COGENT-174, US
+1299 TWELVE99 Arelion, fka Telia Carrier, SE
+2914 NTT-DATA-2914, US
+3356 LEVEL3, US
+13335 CLOUDFLARENET, US
+15169 GOOGLE, US
+`
+
+// ASNames are the names an operator would add.
+func ASNames() map[string]any {
+	return map[string]any{"names": []any{
+		map[string]any{"first": ASN, "name": "Lab backbone", "description": "Our own network"},
+		map[string]any{"first": 65000, "last": 65099, "name": "Customer sites", "description": "Private numbers for customer edge routers"},
+		map[string]any{"first": 65010, "name": "Acme headquarters"},
+		map[string]any{"first": 3356, "name": "Lumen", "description": "Transit in Frankfurt"},
+	}}
+}
+
 func siteName(router string) string {
 	code, _, _ := strings.Cut(router, "-")
 	return siteNames[code]

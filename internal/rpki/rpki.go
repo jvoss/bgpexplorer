@@ -9,14 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"net/netip"
-	"os"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
+
+	"github.com/jvoss/bgpexplorer/internal/fetch"
 )
 
 // State is the result of validating a route's origin.
@@ -30,8 +29,6 @@ const (
 	NotFound State = "not-found"
 	Unknown  State = "unknown"
 )
-
-const maxDownload = 512 << 20
 
 // ROA is one validated payload.
 type ROA struct {
@@ -126,48 +123,9 @@ func (v *Validator) Validate(p netip.Prefix, origin uint32) (State, []ROA) {
 // Refresh loads from a file path or HTTPS URL now and then periodically. Old
 // data stays in use when a refresh fails.
 func (v *Validator) Refresh(ctx context.Context, source string, every time.Duration, log *slog.Logger) {
-	for {
-		wait := every
-		if err := v.loadFrom(ctx, source); err != nil {
-			wait = min(every, time.Minute)
-			log.Warn("could not refresh RPKI data", "error", err)
-		} else {
-			n, _ := v.Status()
-			log.Info("loaded RPKI data", "roas", n)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-	}
-}
-
-func (v *Validator) loadFrom(ctx context.Context, source string) error {
-	if !strings.Contains(source, "://") {
-		f, err := os.Open(source) //nolint:gosec // operator-supplied path
-		if err != nil {
-			return fmt.Errorf("open ROA export: %w", err)
-		}
-		defer func() { _ = f.Close() }()
-		return v.Load(f)
-	}
-	if !strings.HasPrefix(source, "https://") {
-		return errors.New("RPKI source must be a file or an https URL")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, http.NoBody)
-	if err != nil {
-		return fmt.Errorf("request ROA export: %w", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("download ROA export: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download ROA export: status %d", resp.StatusCode)
-	}
-	return v.Load(io.LimitReader(resp.Body, maxDownload))
+	fetch.Repeat(ctx, "RPKI data", every, log, func(ctx context.Context) (int, error) {
+		err := fetch.Load(ctx, source, v.Load)
+		n, _ := v.Status()
+		return n, err //nolint:wrapcheck // says enough
+	})
 }

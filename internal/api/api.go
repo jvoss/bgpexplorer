@@ -37,6 +37,7 @@ type Config struct {
 
 const (
 	maxBody        = 2 << 20
+	maxListBody    = 24 << 20 // The public list of AS names has 5 MB.
 	requestTimeout = 60 * time.Second
 	readsPerSecond = 20
 	readBurst      = 100
@@ -126,6 +127,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerStream(api)
 	s.registerVRFs(api)
 	s.registerPeering(api)
+	s.registerASNames(api)
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
 	s.registerAlerts(api)
@@ -145,6 +147,9 @@ func add[I, O any](api huma.API, role auth.Role, method, path, id, summary, tag 
 		OperationID: id, Method: method, Path: "/api/v1" + path, Summary: summary, Tags: []string{tag},
 		Metadata: map[string]any{roleKey: role}, MaxBodyBytes: maxBody, BodyReadTimeout: 15 * time.Second,
 		Errors: []int{http.StatusTooManyRequests},
+	}
+	if id == "load-public-as-names" {
+		op.MaxBodyBytes, op.BodyReadTimeout = maxListBody, 2*time.Minute
 	}
 	if role != public {
 		op.Security = []map[string][]string{{"key": {}}, {"session": {}}}

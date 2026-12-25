@@ -154,6 +154,22 @@ func (s *Store) Distribution(ctx context.Context, d Distribution, family, router
 	return fetch[Bucket](ctx, s, sql, q)
 }
 
+// HopUse is how many destinations one router sends to one next hop.
+type HopUse struct {
+	Router       string `ch:"router"`
+	RouterName   string `ch:"router_name"`
+	NextHop      string `ch:"next_hop"`
+	Destinations uint64 `ch:"destinations"`
+}
+
+// HopUses counts, for every router, the destinations behind each next hop. It
+// looks at what routers chose: what they advertise over BGP, or their Loc-RIB.
+func (s *Store) HopUses(ctx context.Context, family string) ([]HopUse, error) {
+	q := newQuery()
+	return fetch[HopUse](ctx, s, `SELECT router, router_name, next_hop, uniq(rd, nlri) AS destinations FROM rib FINAL
+		WHERE family = `+q.str(family)+` AND (source = 'bgp' OR rib = 'loc-rib') GROUP BY router, router_name, next_hop`, q)
+}
+
 // Flapper is a destination that changes often.
 type Flapper struct {
 	Family    string    `ch:"family" json:"family"`

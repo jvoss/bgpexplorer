@@ -72,6 +72,7 @@ type View struct {
 	Candidates   []Candidate        `json:"candidates" doc:"Paths the router received, best first"`
 	AdvertisedTo []string           `json:"advertised_to" doc:"Neighbors it passes the route on to, when it reports Adj-RIB-Out"`
 	Trail        []Hop              `json:"trail" doc:"Routers from this one to the exit"`
+	LearnedVia   []string           `json:"learned_via" doc:"Route reflectors that passed the path on, nearest first, then the router that brought it into the AS"`
 	Exit         Exit               `json:"exit"`
 }
 
@@ -121,7 +122,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 		n := nodes[name]
 		if n == nil {
 			n = &node{View: View{Router: name, Addresses: []string{}, Collectors: []string{}, Selected: []routestore.Route{},
-				Candidates: []Candidate{}, AdvertisedTo: []string{}, Trail: []Hop{}}, owned: map[string]bool{}}
+				Candidates: []Candidate{}, AdvertisedTo: []string{}, LearnedVia: []string{}, Trail: []Hop{}}, owned: map[string]bool{}}
 			nodes[name] = n
 		}
 		n.Addresses, n.Collectors = include(n.Addresses, addr), include(n.Collectors, collector)
@@ -160,6 +161,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 	for _, k := range sortedKeys(nodes) {
 		n := nodes[k]
 		n.follow(owners)
+		n.learn(owners)
 		res.Routers = append(res.Routers, n.View)
 		i := slices.IndexFunc(res.Exits, func(g Group) bool { return g.Exit == n.Exit })
 		if i < 0 {
@@ -319,6 +321,24 @@ func (n *node) follow(owners map[string]*node) {
 			return
 		}
 		at = next
+	}
+}
+
+// learn reads how the chosen path spread inside the AS. Reflectors add
+// themselves in front, and the first one notes where the path came from.
+func (n *node) learn(owners map[string]*node) {
+	if len(n.Selected) == 0 || n.Selected[0].OriginatorID == "" {
+		return
+	}
+	r := &n.Selected[0]
+	for _, id := range append(slices.Clone(r.ClusterList), r.OriginatorID) {
+		name := id
+		if o := owners[plain(id)]; o != nil {
+			name = o.Router
+		}
+		if name != n.Router {
+			n.LearnedVia = include(n.LearnedVia, name)
+		}
 	}
 }
 
