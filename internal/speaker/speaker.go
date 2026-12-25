@@ -18,6 +18,7 @@ const (
 	bgpPort        = 179
 	connectTimeout = 15 * time.Second
 	connectRetry   = 20 * time.Second
+	firstRetry     = 2 * time.Second
 )
 
 // Speaker accepts and dials BGP sessions.
@@ -218,7 +219,11 @@ func (s *Speaker) dial(dctx, ctx context.Context, n Neighbor) {
 		})
 		return errors.Join(err, inner)
 	}}
+	// Retry quickly at first: a router that has just started often refuses the
+	// first attempt. Back off when it keeps failing.
+	wait := min(firstRetry, s.retry)
 	for {
+		began := time.Now()
 		conn, err := d.DialContext(dctx, "tcp", target)
 		if err != nil {
 			s.log.Debug("connect failed", "peer", target, "error", err)
@@ -227,11 +232,15 @@ func (s *Speaker) dial(dctx, ctx context.Context, n Neighbor) {
 				<-done
 			}
 		}
+		if time.Since(began) > time.Minute {
+			wait = min(firstRetry, s.retry)
+		}
 		select {
 		case <-dctx.Done():
 			return
-		case <-time.After(s.retry):
+		case <-time.After(wait):
 		}
+		wait = min(2*wait, s.retry)
 	}
 }
 

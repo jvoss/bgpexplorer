@@ -292,9 +292,30 @@ func (m *monitor) down(k ribKey, reason string) {
 	}
 }
 
+// relaxOpens prepares the two OPEN messages of a Peer Up body for parsing.
+func relaxOpens(body []byte) {
+	const addresses = 20 // Local address and both ports.
+	if len(body) < addresses {
+		return
+	}
+	body = body[addresses:]
+	for range 2 {
+		if len(body) < bgp.BGP_HEADER_LENGTH {
+			return
+		}
+		n := int(binary.BigEndian.Uint16(body[16:]))
+		if n < bgp.BGP_HEADER_LENGTH || n > len(body) {
+			return
+		}
+		bgpdecode.RelaxOpen(body[bgp.BGP_HEADER_LENGTH:n])
+		body = body[n:]
+	}
+}
+
 func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
 	msg := &gobmp.BMPMessage{PeerHeader: *ph}
 	up := &gobmp.BMPPeerUpNotification{}
+	relaxOpens(body)
 	if err := up.ParseBody(msg, body); err != nil {
 		return fmt.Errorf("decode Peer Up: %w", err)
 	}
@@ -306,6 +327,9 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	r := &rib{opt: bgp.MarshallingOption{AddPath: addPath(sent, recv, ph.IsAdjRIBOut())}}
 	r.peer = m.describe(key, ph)
 	r.peer.LocalAsn = openASN(sent)
+	if r.peer.GetLocalAsn() == 0 { // FRR leaves it out for the Loc-RIB.
+		r.peer.LocalAsn = ph.PeerAS
+	}
 	r.peer.Families = families(sent, recv)
 	// A Peer Up for a peer that is already up means its session restarted.
 	for k := range m.ribs {

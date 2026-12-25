@@ -401,6 +401,9 @@ func parseControl(h *bgp.BGPHeader, body []byte) (m *bgp.BGPMessage, err error) 
 			m, err = nil, fmt.Errorf("parser panic: %v", r)
 		}
 	}()
+	if h.Type == bgp.BGP_MSG_OPEN {
+		bgpdecode.RelaxOpen(body)
+	}
 	m, err = bgp.ParseBGPBody(h, body)
 	if err != nil {
 		return nil, fmt.Errorf("parse message: %w", err)
