@@ -114,8 +114,9 @@ function Rail({ onLeave }: { onLeave: () => void }) {
   const admin = useCan("admin");
   const signOut = async () => {
     await call(client.POST("/api/v1/auth/logout"));
-    queries.clear();
+    // First who this is, which takes the page away. Then nothing of it is left.
     await queries.resetQueries({ queryKey: ["me"] });
+    queries.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
   };
   return (
     <div className="rail">
