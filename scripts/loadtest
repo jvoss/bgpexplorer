@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Sends full tables from simulated routers through a collector and a server into
+# the databases of scripts/devdb, then times typical queries.
+# usage: scripts/loadtest [routes per router] [routers]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+routes=${1:-1000000} routers=${2:-4}
+dir=$(mktemp -d)
+pids=()
+finish() {
+  [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true
+  wait 2>/dev/null || true
+  ch "DROP DATABASE IF EXISTS loadtest"
+  pg "DROP DATABASE IF EXISTS loadtest WITH (FORCE)"
+  rm -rf "$dir"
+}
+ch() { docker exec bgpx-test-clickhouse clickhouse-client -u bgpx --password test -q "$1"; }
+pg() { docker exec bgpx-test-postgres psql -q -U bgpx -c "$1" 2>/dev/null; }
+trap finish EXIT
+go build -o "$dir/" ./cmd/...
+ch "DROP DATABASE IF EXISTS loadtest"; ch "CREATE DATABASE loadtest"
+pg "DROP DATABASE IF EXISTS loadtest WITH (FORCE)"; pg "CREATE DATABASE loadtest"
+"$dir/bgpx-server" pki init "$dir/pki"
+"$dir/bgpx-server" pki issue "$dir/pki" server 127.0.0.1
+"$dir/bgpx-server" pki issue "$dir/pki" load
+export BGPX_CLICKHOUSE_DSN=clickhouse://bgpx:test@127.0.0.1:19000/loadtest
+export BGPX_POSTGRES_DSN='postgres://bgpx:test@127.0.0.1:15433/loadtest?sslmode=disable'
+export BGPX_HTTP_LISTEN=127.0.0.1:28080 BGPX_ALLOW_PLAIN_HTTP=true BGPX_INGEST_LISTEN=127.0.0.1:27443 BGPX_METRICS_LISTEN=127.0.0.1:29101
+export BGPX_INGEST_CA=$dir/pki/ca.crt BGPX_INGEST_CERT=$dir/pki/server.crt BGPX_INGEST_KEY=$dir/pki/server.key
+password=$(head -c 18 /dev/urandom | base64)
+echo "$password" | "$dir/bgpx-server" user create load viewer
+{
+  echo "id: load"
+  echo "server: {address: '127.0.0.1:27443', ca: $dir/pki/ca.crt, cert: $dir/pki/load.crt, key: $dir/pki/load.key}"
+  echo "spool: {dir: $dir/spool}"
+  echo "metrics: {listen: '127.0.0.1:29102'}"
+  echo "bgp:"
+  echo "  asn: 64500"
+  echo "  router_id: 10.254.0.250"
+  echo "  listen: ['127.0.0.1:10279']"
+  echo "  neighbors:"
+  for i in $(seq "$routers"); do echo "    - {name: load$i, address: 127.0.2.$i, asn: 64500}"; done
+} >"$dir/collector.yaml"
+mkdir "$dir/spool"
+"$dir/bgpx-server" >"$dir/server.log" 2>&1 & pids+=($!)
+sleep 2
+"$dir/bgpx-collector" -config "$dir/collector.yaml" >"$dir/collector.log" 2>&1 & pids+=($!)
+sleep 2
+want=$((routes * routers)) start=$SECONDS got=0
+"$dir/bgpx-sim" -load "$routes" -routers "$routers" -bgp 127.0.0.1:10279 >"$dir/sim.log" 2>&1 & pids+=($!)
+while [ "$got" -lt "$want" ]; do
+  [ $((SECONDS - start)) -lt 900 ] || { tail "$dir"/*.log; exit 1; }
+  sleep 1
+  got=$(ch "SELECT count() FROM loadtest.rib")
+done
+echo "stored $got routes in $((SECONDS - start)) s"
+ps -o rss=,args= -p "$(IFS=,; echo "${pids[*]}")" | awk '{printf "%d MB %s\n", $1/1024, $2}' | sed "s#$dir/##"
+ch "SELECT table, formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE active AND database='loadtest' GROUP BY table ORDER BY sum(bytes_on_disk) DESC LIMIT 3"
+api=http://127.0.0.1:28080/api/v1
+curl -sf -c "$dir/jar" -H 'Content-Type: application/json' -d "{\"username\":\"load\",\"password\":\"$password\"}" $api/auth/login >/dev/null
+asn=$(ch "SELECT any(origin_as) FROM loadtest.rib")
+for p in "/overview" "/routes?q=20.1.2.3" "/routes/routers?address=20.1.2.3" "/routes?q=within:20.1.0.0/16" "/routes?q=as$asn" "/routes/count?q=as$asn" \
+  "/routes?q=path:%22${asn}$%22" "/routes?q=family:ipv4-unicast" "/events?q=20.1.2.0/24" "/analytics/distribution/origin_as?family=ipv4-unicast"; do
+  curl -sf -b "$dir/jar" -o /dev/null -w "%{time_total} s  %{size_download} bytes  $p\n" "$api$p"
+done
