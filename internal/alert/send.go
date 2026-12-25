@@ -16,7 +16,6 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -29,13 +28,27 @@ import (
 
 // Event is what a destination receives.
 type Event struct {
-	ID    string    `json:"id" doc:"Stable across retries"`
-	Type  string    `json:"type"`
-	Time  time.Time `json:"time"`
-	Title string    `json:"title"`
-	Rule  string    `json:"rule"`
-	Data  any       `json:"data"`
-	key   string    // Keeps events about one thing in order on Kafka.
+	ID       string    `json:"id" doc:"Stable across retries"`
+	Type     string    `json:"type"`
+	Time     time.Time `json:"time"`
+	Title    string    `json:"title"`
+	Rule     string    `json:"rule"`
+	Status   string    `json:"status" doc:"firing until resolved, or event for what just happens"`
+	Severity string    `json:"severity"`
+	About    string    `json:"about" doc:"Equal for all events about one thing"`
+	Data     any       `json:"data"`
+}
+
+// States of what an event is about.
+const (
+	StatusFiring   = "firing"
+	StatusResolved = "resolved"
+	StatusEvent    = "event"
+)
+
+func digest(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
 }
 
 // KafkaConfig says how to reach the brokers. It comes from the environment
@@ -165,38 +178,13 @@ func (s *Sender) produce(ctx context.Context, topic string, events []Event) erro
 		if err != nil {
 			return fmt.Errorf("encode event: %w", err)
 		}
-		records[i] = &kgo.Record{Topic: topic, Key: []byte(events[i].key), Value: b, Timestamp: events[i].Time,
+		records[i] = &kgo.Record{Topic: topic, Key: []byte(events[i].About), Value: b, Timestamp: events[i].Time,
 			Headers: []kgo.RecordHeader{{Key: "type", Value: []byte(events[i].Type)}, {Key: "content-type", Value: []byte("application/json")}}}
 	}
 	if err := s.kafka.ProduceSync(ctx, records...).FirstErr(); err != nil {
 		return fmt.Errorf("publish to Kafka: %w", err)
 	}
 	return nil
-}
-
-func body(format string, events []Event) ([]byte, error) {
-	var v any = map[string]any{"events": events}
-	if format == FormatSlack {
-		var b strings.Builder
-		for i := range events {
-			if i == 20 {
-				fmt.Fprintf(&b, "and %d more", len(events)-i)
-				break
-			}
-			b.WriteString(escapeSlack(events[i].Title) + "\n")
-		}
-		v = map[string]string{"text": b.String()}
-	}
-	out, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("encode events: %w", err)
-	}
-	return out, nil
-}
-
-// escapeSlack stops router names and the like from forming links or mentions.
-func escapeSlack(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 // Sign computes the signature header of a webhook: an HMAC over the time and
@@ -210,17 +198,26 @@ func Sign(secret string, at time.Time, payload []byte) string {
 }
 
 func (s *Sender) post(ctx context.Context, t *Target, events []Event) error {
-	b, err := body(t.Format, events)
+	calls, err := t.calls(events)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, bytes.NewReader(b))
+	for i := range calls {
+		if err := s.call(ctx, t, &calls[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Sender) call(ctx context.Context, t *Target, x *call) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, x.url, bytes.NewReader(x.body))
 	if err != nil {
 		return errors.New("the URL is not valid")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	x.header(req.Header)
 	req.Header.Set("User-Agent", "bgpexplorer/"+version.Version)
-	req.Header.Set("X-Bgpx-Signature", Sign(t.Secret, time.Now(), b))
+	req.Header.Set("X-Bgpx-Signature", Sign(t.Secret, time.Now(), x.body))
 	c := s.open
 	if req.URL.Scheme != "https" {
 		c = s.inner // Unencrypted alerts stay on networks the operator chose.

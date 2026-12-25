@@ -31,6 +31,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
+	"github.com/jvoss/bgpexplorer/internal/sources"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
 )
 
@@ -54,7 +55,7 @@ func setup(t *testing.T) *env {
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
 	require.NoError(t, err)
-	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), Outside: sources.NewSet([]sources.Source{fakeSource{}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {
@@ -858,4 +859,64 @@ func TestStream(t *testing.T) {
 	}
 	assert.Zero(t, seen.Routes%7)
 	assert.True(t, seen.Watched)
+}
+
+type fakeSource struct{}
+
+func (fakeSource) Info() sources.SourceInfo { return sources.SourceInfo{Name: "fake", Title: "Fake"} }
+
+func (fakeSource) LookupPrefix(_ context.Context, p netip.Prefix) (*sources.PublicPrefix, error) {
+	return &sources.PublicPrefix{Prefix: p, Routing: true, Origins: []sources.PublicOrigin{{ASN: 13335}}}, nil
+}
+
+func (fakeSource) LookupAS(context.Context, uint32) (*sources.PublicAS, error) {
+	return nil, sources.ErrUnknown
+}
+
+func TestMonitors(t *testing.T) {
+	e := setup(t)
+	now := time.Now()
+	e.feed.Announce(now, "ipv4-unicast", "", "1.1.1.0/24", testdb.Path("100 13335", 100, 13335))
+	limit := map[string]any{"name": "few routes", "enabled": true, "kind": "threshold", "severity": "critical",
+		"config": map[string]any{"metric": "routes", "per": "router", "below": 5}}
+	assert.Equal(t, 403, e.as(auth.Viewer, "POST", "/monitors", limit).Code)
+	w := e.as(auth.Operator, "POST", "/monitors", limit)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var m metastore.Monitor
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &m))
+	assert.Equal(t, 409, e.as(auth.Operator, "POST", "/monitors", limit).Code, "names are unique")
+	limit["config"] = map[string]any{"metric": "routes", "per": "router"}
+	w = e.as(auth.Operator, "PUT", fmt.Sprintf("/monitors/%d", m.ID), limit)
+	assert.Equal(t, 422, w.Code)
+	assert.Contains(t, w.Body.String(), "at least one limit")
+	limit["config"] = map[string]any{"metric": "updates", "per": "all", "above": 1000}
+	assert.Equal(t, 200, e.as(auth.Operator, "PUT", fmt.Sprintf("/monitors/%d", m.ID), limit).Code)
+	assert.Len(t, get[page[metastore.Monitor]](e, "/monitors").Items, 1)
+
+	w = e.as(auth.Operator, "POST", "/monitors/measure", map[string]any{"metric": "routes", "per": "router", "query": "origin:13335"})
+	assert.Contains(t, w.Body.String(), `"subject":"rr1","value":1`)
+	assert.Equal(t, 422, e.as(auth.Operator, "POST", "/monitors/measure", map[string]any{"metric": "routes", "per": "all", "query": "rd:"}).Code)
+	require.NoError(t, e.routes.SaveMeasured(t.Context(), m.ID, now.Add(-time.Minute), []routestore.Measured{{Subject: "rr1", Value: 7}}))
+	assert.Len(t, get[page[routestore.ValuePoint]](e, fmt.Sprintf("/monitors/%d/values", m.ID)).Items, 1)
+	assert.Empty(t, get[page[sources.PublicUpdate]](e, fmt.Sprintf("/monitors/%d/updates", m.ID)).Items)
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/monitors/99/updates", nil).Code)
+	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", fmt.Sprintf("/monitors/%d", m.ID), nil).Code)
+}
+
+func TestOutsideSources(t *testing.T) {
+	e := setup(t)
+	assert.Empty(t, get[page[sources.SourceAnswer]](e, "/lookup/prefix?resource=1.1.1.1").Items, "everything starts off")
+	on := map[string]any{"allow_private": false, "ranges": []string{}, "enabled": []string{"fake"}}
+	assert.Equal(t, 403, e.as(auth.Operator, "PUT", "/sources", on).Code, "only administrators decide what leaves")
+	require.Equal(t, 204, e.as(auth.Admin, "PUT", "/sources", on).Code)
+	assert.Equal(t, sources.Answered, get[page[sources.SourceAnswer]](e, "/lookup/prefix?resource=1.1.1.1").Items[0].State)
+	assert.Equal(t, sources.Refused, get[page[sources.SourceAnswer]](e, "/lookup/prefix?resource=10.1.0.0/16").Items[0].State)
+	assert.Equal(t, sources.Unknown, get[page[sources.SourceAnswer]](e, "/lookup/as/13335").Items[0].State)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/lookup/prefix?resource=x", nil).Code)
+	on["enabled"] = []string{"nope"}
+	assert.Equal(t, 422, e.as(auth.Admin, "PUT", "/sources", on).Code)
+	on["enabled"], on["ranges"] = []string{"fake"}, []string{"198.18.0.0/15", "8.8.8.8/16"}
+	require.Equal(t, 204, e.as(auth.Admin, "PUT", "/sources", on).Code)
+	assert.Equal(t, sources.Refused, get[page[sources.SourceAnswer]](e, "/lookup/prefix?resource=1.1.1.1").Items[0].State)
+	assert.Contains(t, e.as(auth.Viewer, "GET", "/sources", nil).Body.String(), "8.8.0.0/16")
 }

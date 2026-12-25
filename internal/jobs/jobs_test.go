@@ -17,6 +17,7 @@ import (
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/monitor"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
@@ -44,7 +45,7 @@ func TestRunner(t *testing.T) {
 	require.NoError(t, err)
 	sender, err := alert.NewSender(nil, alert.KafkaConfig{})
 	require.NoError(t, err)
-	r := &jobs.Runner{Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
+	r := &jobs.Runner{Monitors: monitor.New(routes, meta, nil, log), Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(runCtx) }()

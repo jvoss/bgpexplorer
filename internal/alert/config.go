@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 )
 
 // Destination kinds.
@@ -23,16 +24,11 @@ const (
 	Kafka   = "kafka"
 )
 
-// Webhook formats.
-const (
-	FormatJSON  = "json"
-	FormatSlack = "slack" // Also understood by Mattermost and others.
-)
-
 // Target says how to reach a destination.
 type Target struct {
 	URL    string `json:"url,omitempty"`
 	Secret string `json:"secret,omitempty"`
+	Token  string `json:"token,omitempty"` // Proves to the receiver who we are.
 	Format string `json:"format,omitempty"`
 	Topic  string `json:"topic,omitempty"`
 }
@@ -54,15 +50,29 @@ func (t *Target) Check(kind string) (string, error) {
 		}
 		return t.Topic, nil
 	}
+	if t.Format == "" {
+		t.Format = FormatJSON
+	}
+	if _, ok := formats[t.Format]; !ok {
+		return "", bad("%q is not a known format.", t.Format)
+	}
+	if t.Format == FormatPagerDuty {
+		if t.Token == "" {
+			return "", bad("PagerDuty needs the integration key of a service.")
+		}
+		if t.URL == "" {
+			t.URL = pagerDutyURL
+		}
+	}
+	if strings.ContainsAny(t.Token, "\r\n") {
+		return "", bad("The token must be a single line.")
+	}
 	u, err := url.Parse(t.URL)
 	if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
 		return "", bad("Enter a full URL that starts with https://.")
 	}
 	if u.User != nil {
 		return "", bad("The URL must not contain a username or password.")
-	}
-	if t.Format == "" {
-		t.Format = FormatJSON
 	}
 	return u.Host, nil
 }

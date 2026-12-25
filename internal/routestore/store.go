@@ -2,6 +2,7 @@
 package routestore
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -114,7 +115,7 @@ func (s *Store) Migrate(ctx context.Context, keep Retention) error {
 		days       int
 	}{
 		{"route_events", "intDiv(seq, 1000000000)", history}, {"route_snapshots", "taken", history}, {"keyframes", "ts", history},
-		{"churn_1m", "minute", keep.StatsDays}, {"rib_counts", "ts", keep.StatsDays}, {"prefix_origins", "last_seen", keep.StatsDays},
+		{"churn_1m", "minute", keep.StatsDays}, {"rib_counts", "ts", keep.StatsDays}, {"monitor_values", "ts", keep.StatsDays}, {"outside_updates", "ts", cmp.Or(keep.PublicDays, keep.Days, 90)}, {"prefix_origins", "last_seen", keep.StatsDays},
 	} {
 		if err := s.conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s MODIFY TTL toDateTime(%s) + INTERVAL %d DAY", t.table, t.col, t.days)); err != nil {
 			return fmt.Errorf("set retention on %s: %w", t.table, err)

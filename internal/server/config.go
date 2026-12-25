@@ -134,6 +134,7 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		Retention: routestore.Retention{
 			Days:           r.number("RETENTION_DAYS", 90, 1, 3650),
 			DailySnapshots: r.number("SNAPSHOT_DAILY_DAYS", 7, 1, 3650),
+			PublicDays:     r.number("PUBLIC_RETENTION_DAYS", 90, 1, 3650),
 			StatsDays:      r.number("STATS_RETENTION_DAYS", 730, 1, 3650),
 			MaxBytes:       uint64(r.number("HISTORY_MAX_GB", 0, 0, 1<<20)) << 30, //nolint:gosec // not negative
 		},

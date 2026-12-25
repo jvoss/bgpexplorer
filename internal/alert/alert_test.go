@@ -3,6 +3,7 @@ package alert_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -136,7 +137,7 @@ func (l *lab) destination(kind string, target *alert.Target) int64 {
 
 func (l *lab) rule(name, source string, dest int64, s metastore.Selector) metastore.AlertRule {
 	l.t.Helper()
-	r, err := l.meta.SaveAlertRule(l.t.Context(), &metastore.AlertRule{Name: name, Enabled: true, Source: source, Selector: s, DestinationID: dest, CreatedBy: "t"})
+	r, err := l.meta.SaveAlertRule(l.t.Context(), &metastore.AlertRule{Name: name, Enabled: true, Source: source, Selector: s, DestinationID: &dest, CreatedBy: "t"})
 	require.NoError(l.t, err)
 	return r
 }
@@ -306,4 +307,95 @@ func TestCheckRule(t *testing.T) {
 		assert.NotEmpty(t, e.Error())
 	}
 	assert.Error(t, alert.CheckRule(&metastore.AlertRule{Source: "route", Selector: metastore.Selector{Query: "vrf:X"}}, search.Lookup{VRF: vrf}))
+}
+
+func TestReceivers(t *testing.T) {
+	type got struct {
+		path, auth string
+		body       map[string]any
+	}
+	var all []got
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g := got{path: r.URL.Path, auth: r.Header.Get("Authorization")}
+		b, _ := io.ReadAll(r.Body)
+		if json.Unmarshal(b, &g.body) != nil { // Alertmanager takes a list.
+			var l []map[string]any
+			_ = json.Unmarshal(b, &l)
+			g.body = l[0]
+		}
+		all = append(all, g)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	s, err := alert.NewSender(loopback, alert.KafkaConfig{})
+	require.NoError(t, err)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	an := &metastore.Anomaly{Kind: "origin-change", NLRI: "11.0.0.0/8", Family: "ipv4-unicast", FirstSeen: at.Add(-time.Hour)}
+	open := alert.Event{Type: "anomaly.open", Time: at, Title: "[x](http://evil) moved", Rule: "r", Status: alert.StatusFiring, Severity: "critical", About: "f1", Data: an}
+	over := open
+	over.Status = alert.StatusResolved
+	send := func(format string) []got {
+		t.Helper()
+		all = nil
+		target := &alert.Target{URL: srv.URL + "/base/", Format: format, Token: "tok"}
+		_, err := target.Check(alert.Webhook)
+		require.NoError(t, err)
+		require.NoError(t, s.Send(t.Context(), alert.Webhook, target, []alert.Event{open, over}))
+		return all
+	}
+	am := send(alert.FormatAlertmanager)
+	require.Len(t, am, 1)
+	assert.Equal(t, "/base/api/v2/alerts", am[0].path)
+	assert.Equal(t, "Bearer tok", am[0].auth)
+	labels, _ := am[0].body["labels"].(map[string]any)
+	assert.Equal(t, "origin-change", labels["alertname"])
+	assert.Equal(t, "11.0.0.0/8", labels["prefix"])
+	assert.NotContains(t, labels, "rd", "empty labels are left out")
+	assert.Equal(t, "2026-01-02T02:04:05Z", am[0].body["startsAt"])
+	assert.Equal(t, "2026-02-01T03:04:05Z", am[0].body["endsAt"], "stays until it is resolved")
+
+	al := send(alert.FormatAlerta)
+	require.Len(t, al, 2)
+	assert.Equal(t, "/base/alert", al[0].path)
+	assert.Equal(t, "Key tok", al[0].auth)
+	assert.Equal(t, "critical", al[0].body["severity"])
+	assert.Equal(t, "normal", al[1].body["severity"])
+	assert.Equal(t, al[0].body["resource"], al[1].body["resource"])
+
+	pd := send(alert.FormatPagerDuty)
+	assert.Equal(t, "trigger", pd[0].body["event_action"])
+	assert.Equal(t, "resolve", pd[1].body["event_action"])
+	assert.Equal(t, pd[0].body["dedup_key"], pd[1].body["dedup_key"])
+	assert.Equal(t, "tok", pd[0].body["routing_key"])
+	assert.Empty(t, pd[0].auth)
+
+	assert.Contains(t, fmt.Sprint(send(alert.FormatTeams)[0].body), `\[x\]`)
+	assert.Contains(t, fmt.Sprint(send(alert.FormatDiscord)[0].body), "allowed_mentions:map[parse:[]]")
+	_, err = (&alert.Target{Format: alert.FormatPagerDuty}).Check(alert.Webhook)
+	require.Error(t, err)
+	_, err = (&alert.Target{URL: "https://x", Format: "fax"}).Check(alert.Webhook)
+	require.Error(t, err)
+	host, err := (&alert.Target{Format: alert.FormatPagerDuty, Token: "k"}).Check(alert.Webhook)
+	require.NoError(t, err)
+	assert.Equal(t, "events.pagerduty.com", host)
+}
+
+// A rule without a destination shows its alerts on the page only.
+func TestLog(t *testing.T) {
+	l := newLab(t)
+	_, err := l.meta.SaveAlertRule(t.Context(), &metastore.AlertRule{Name: "page", Enabled: true, Source: "anomaly", CreatedBy: "t"})
+	require.NoError(t, err)
+	_, err = l.meta.RecordAnomalies(t.Context(), []metastore.Anomaly{{Fingerprint: "monitor|7|x", Kind: "monitor", Severity: "critical", Title: "t", LastSeen: time.Now()}})
+	require.NoError(t, err)
+	var got []metastore.AlertLogEntry
+	require.Eventually(t, func() bool {
+		require.NoError(t, l.d.Run(t.Context(), time.Now()))
+		got, err = l.meta.AlertLog(t.Context(), 0, 10)
+		require.NoError(t, err)
+		return len(got) == 1
+	}, 10*time.Second, 100*time.Millisecond)
+	assert.Equal(t, "critical", got[0].Severity)
+	assert.Equal(t, alert.StatusFiring, got[0].Status)
+	assert.NotZero(t, got[0].AnomalyID)
+	assert.Empty(t, got[0].Destination)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -23,6 +24,7 @@ type Selector struct {
 	Events      []string `json:"events,omitempty" doc:"anomaly: open, acknowledged, resolved. session: up, down. route: announce, withdraw"`
 	Kinds       []string `json:"kinds,omitempty" doc:"Anomaly kinds"`
 	MinSeverity string   `json:"min_severity,omitempty" enum:"info,warning,critical" doc:"Anomalies of at least this severity"`
+	Monitors    []int64  `json:"monitors,omitempty" maxItems:"200" doc:"Anomalies that one of these monitors raised"`
 	Routers     []string `json:"routers,omitempty" doc:"Router names, for session events"`
 	Query       string   `json:"query,omitempty" maxLength:"1000" doc:"Search terms, for route events"`
 }
@@ -34,7 +36,7 @@ type AlertRule struct {
 	Enabled       bool       `db:"enabled" json:"enabled"`
 	Source        string     `db:"source" json:"source" enum:"anomaly,session,route"`
 	Selector      Selector   `db:"selector" json:"selector"`
-	DestinationID int64      `db:"destination_id" json:"destination_id"`
+	DestinationID *int64     `db:"destination_id" json:"destination_id,omitempty" doc:"Without one, alerts show in the web interface only"`
 	CreatedBy     string     `db:"created_by" json:"created_by"`
 	CursorAt      time.Time  `db:"cursor_at" json:"-"`
 	CursorID      uint64     `db:"cursor_id" json:"-"`
@@ -107,13 +109,47 @@ func (s *Store) DeleteAlertRule(ctx context.Context, id int64) error {
 	return s.exec(ctx, "DELETE FROM alert_rules WHERE id = $1", id)
 }
 
-// AdvanceAlertRule moves a rule past what was delivered. It does nothing if
-// the rule was edited meanwhile, because the edit may have moved the cursor.
-func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, at time.Time, id uint64, delivered int) error {
-	_, err := s.pool.Exec(ctx, `UPDATE alert_rules SET cursor_at = $4, cursor_id = $5, delivered = delivered + $6, failures = 0, last_error = '',
-		last_delivery = CASE WHEN $6 > 0 THEN now() ELSE last_delivery END
-		WHERE id = $1 AND cursor_at = $2 AND cursor_id = $3`, r.ID, r.CursorAt, r.CursorID, at, id, delivered)
-	return wrap("advance alert rule", err)
+// AlertLogEntry is an alert that a rule raised.
+type AlertLogEntry struct {
+	ID          int64     `db:"id" json:"id"`
+	RuleID      int64     `db:"rule_id" json:"rule_id"`
+	Rule        string    `db:"rule" json:"rule"`
+	Destination string    `db:"destination" json:"destination,omitempty"`
+	Type        string    `db:"type" json:"type"`
+	Status      string    `db:"status" json:"status" enum:"firing,resolved,event"`
+	Severity    string    `db:"severity" json:"severity" enum:"info,warning,critical"`
+	Title       string    `db:"title" json:"title"`
+	Time        time.Time `db:"ts" json:"time"`
+	About       string    `db:"about" json:"about"`
+	AnomalyID   int64     `db:"anomaly_id" json:"anomaly_id,omitempty"`
+}
+
+// AlertLog lists alerts, newest first.
+func (s *Store) AlertLog(ctx context.Context, before int64, limit int) ([]AlertLogEntry, error) {
+	return collect[AlertLogEntry](ctx, s, `SELECT id, rule_id, rule, destination, type, status, severity, title, ts, about, anomaly_id FROM alert_log
+		WHERE ($1 = 0 OR id < $1) ORDER BY id DESC LIMIT $2`, before, limit)
+}
+
+// AdvanceAlertRule moves a rule past what was delivered, and logs it. It does
+// nothing if the rule was edited meanwhile, because the edit may have moved the
+// cursor.
+func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, at time.Time, id uint64, delivered int, entries []AlertLogEntry) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE alert_rules SET cursor_at = $4, cursor_id = $5, delivered = delivered + $6, failures = 0, last_error = '',
+			last_delivery = CASE WHEN $6 > 0 THEN now() ELSE last_delivery END
+			WHERE id = $1 AND cursor_at = $2 AND cursor_id = $3`, r.ID, r.CursorAt, r.CursorID, at, id, delivered); err != nil {
+			return wrap("advance alert rule", err)
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+		_, err := tx.CopyFrom(ctx, pgx.Identifier{"alert_log"}, []string{"rule_id", "rule", "destination", "type", "status", "severity", "title", "ts", "about", "anomaly_id"},
+			pgx.CopyFromSlice(len(entries), func(i int) ([]any, error) {
+				e := &entries[i]
+				return []any{r.ID, r.Name, e.Destination, e.Type, e.Status, e.Severity, e.Title, e.Time, e.About, e.AnomalyID}, nil
+			}))
+		return wrap("log alerts", err)
+	})
 }
 
 // DelayAlertRule records a failed delivery.

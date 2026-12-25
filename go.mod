@@ -5,6 +5,7 @@ go 1.26.10
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/cespare/xxhash/v2 v2.3.0
+	github.com/coder/websocket v1.8.17
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/jackc/pgx/v5 v5.14.0
 	github.com/osrg/gobgp/v4 v4.12.0

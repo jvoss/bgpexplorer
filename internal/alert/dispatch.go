@@ -34,7 +34,9 @@ var sourceEvents = map[string][]string{
 const (
 	webhookBatch = 100
 	kafkaBatch   = 1000
-	maxPages     = 20 // Per rule and pass, so that one busy rule leaves room for others.
+	singleBatch  = 20  // Receivers that take one event for each request.
+	maxLogged    = 200 // Of one batch. A busy route rule must not fill the page.
+	maxPages     = 20  // Per rule and pass, so that one busy rule leaves room for others.
 	maxBacklog   = 24 * time.Hour
 	maxDelay     = 10 * time.Minute
 	settle       = 3 * time.Second // Inserts become visible slightly after their timestamp.
@@ -93,12 +95,16 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 		if !r.Enabled || r.NextAttempt.After(now) {
 			continue
 		}
-		at := slices.IndexFunc(dests, func(x metastore.AlertDestination) bool { return x.ID == r.DestinationID })
-		if at < 0 {
-			continue // Created since the first query.
+		var dest *metastore.AlertDestination // None means that alerts show on the page only.
+		if r.DestinationID != nil {
+			at := slices.IndexFunc(dests, func(x metastore.AlertDestination) bool { return x.ID == *r.DestinationID })
+			if at < 0 {
+				continue // Created since the first query.
+			}
+			dest = &dests[at]
 		}
 		g.Go(func() error {
-			if err := d.rule(ctx, r, &dests[at], now); err != nil && ctx.Err() == nil {
+			if err := d.rule(ctx, r, dest, now); err != nil && ctx.Err() == nil {
 				d.sent.WithLabelValues("failed").Inc()
 				delay := min(5*time.Second<<min(r.Failures, 10), maxDelay)
 				d.log.Warn("could not deliver alerts", "rule", r.Name, "error", err, "retry_in", delay)
@@ -111,13 +117,20 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 }
 
 func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *metastore.AlertDestination, now time.Time) error {
-	target, err := d.box.Open(dest.Name, dest.Config)
-	if err != nil {
-		return err
-	}
-	limit := webhookBatch
-	if dest.Kind == Kafka {
-		limit = kafkaBatch
+	var target *Target
+	limit, name := webhookBatch, ""
+	if dest != nil {
+		var err error
+		if target, err = d.box.Open(dest.Name, dest.Config); err != nil {
+			return err
+		}
+		name = dest.Name
+		switch {
+		case dest.Kind == Kafka:
+			limit = kafkaBatch
+		case formats[target.Format].single:
+			limit = singleBatch
+		}
 	}
 	for range maxPages {
 		events, at, id, more, err := d.next(ctx, r, now, limit)
@@ -125,12 +138,14 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 			return err
 		}
 		if len(events) > 0 {
-			if err := d.sender.Send(ctx, dest.Kind, target, events); err != nil {
-				return err
+			if dest != nil {
+				if err := d.sender.Send(ctx, dest.Kind, target, events); err != nil {
+					return err
+				}
 			}
 			d.sent.WithLabelValues("delivered").Add(float64(len(events)))
 		}
-		if err := d.meta.AdvanceAlertRule(ctx, r, at, id, len(events)); err != nil {
+		if err := d.meta.AdvanceAlertRule(ctx, r, at, id, len(events), logged(name, events)); err != nil {
 			return err
 		}
 		r.CursorAt, r.CursorID = at, id
@@ -139,6 +154,20 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 		}
 	}
 	return nil
+}
+
+// logged picks what the page shows.
+func logged(dest string, events []Event) []metastore.AlertLogEntry {
+	out := make([]metastore.AlertLogEntry, 0, min(len(events), maxLogged))
+	for i := range events[:min(len(events), maxLogged)] {
+		e := &events[i]
+		l := metastore.AlertLogEntry{Destination: dest, Type: e.Type, Status: e.Status, Severity: e.Severity, Title: e.Title, Time: e.Time, About: e.About}
+		if a, ok := e.Data.(*metastore.Anomaly); ok {
+			l.AnomalyID = a.ID
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // next returns the matching events after the rule's cursor and the new cursor.
@@ -151,8 +180,12 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 			a := &as[i]
 			id = uint64(a.EventID) //nolint:gosec // a serial number
 			if matchAnomaly(&r.Selector, a) {
+				status := StatusFiring
+				if a.EventStatus == "resolved" {
+					status = StatusResolved
+				}
 				events = append(events, Event{ID: "anomaly-" + strconv.FormatInt(a.EventID, 10), Type: "anomaly." + a.EventStatus, Time: a.LastSeen,
-					Title: anomalyTitle(a), Rule: r.Name, Data: &a.Anomaly, key: a.Fingerprint})
+					Title: anomalyTitle(a), Rule: r.Name, Status: status, Severity: a.Severity, Data: &a.Anomaly, About: a.Fingerprint})
 			}
 		}
 		return events, r.CursorAt, id, len(as) == limit, err
@@ -162,8 +195,10 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 		for i := range ps {
 			p := &ps[i]
 			id = uint64(p.ID) //nolint:gosec // a serial number
+			status, severity := StatusFiring, "warning"
 			state, title := "down", "Session with "+p.RouterName+" went down"
 			if p.Up {
+				status = StatusResolved
 				state, title = "up", "Session with "+p.RouterName+" came up"
 			}
 			if p.Reason != "" {
@@ -171,7 +206,7 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 			}
 			if matches(r.Selector.Events, state) && matches(r.Selector.Routers, p.RouterName) {
 				events = append(events, Event{ID: "session-" + strconv.FormatInt(p.ID, 10), Type: "session." + state, Time: p.Time,
-					Title: title, Rule: r.Name, Data: p, key: p.Collector + "/" + p.PeerID})
+					Title: title, Rule: r.Name, Status: status, Severity: severity, Data: p, About: p.Collector + "/" + p.PeerID})
 			}
 		}
 		return events, r.CursorAt, id, len(ps) == limit, err
@@ -201,7 +236,7 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 		x := &rs[i]
 		if matches(r.Selector.Events, x.Kind) {
 			events = append(events, Event{ID: fmt.Sprintf("route-%s-%s", x.Collector, x.ID), Type: "route." + x.Kind, Time: x.Time,
-				Title: routeTitle(x), Rule: r.Name, Data: x, key: x.Family + "|" + x.RD + "|" + x.NLRI})
+				Title: routeTitle(x), Rule: r.Name, Status: StatusEvent, Severity: "info", Data: x, About: x.Family + "|" + x.RD + "|" + x.NLRI})
 		}
 	}
 	return events, next.At, next.Seq, len(rs) == limit, nil
@@ -213,6 +248,9 @@ func matches(list []string, v string) bool { return len(list) == 0 || slices.Con
 var severities = []string{"info", "warning", "critical"}
 
 func matchAnomaly(s *metastore.Selector, a *metastore.AnomalyEvent) bool {
+	if len(s.Monitors) > 0 && !slices.ContainsFunc(s.Monitors, func(id int64) bool { return strings.HasPrefix(a.Fingerprint, metastore.MonitorFingerprint(id)) }) {
+		return false
+	}
 	return matches(s.Events, a.EventStatus) && matches(s.Kinds, a.Kind) &&
 		slices.Index(severities, a.Severity) >= slices.Index(severities, s.MinSeverity)
 }
@@ -250,6 +288,15 @@ func Test(ctx context.Context, b *Box, s *Sender, dest *metastore.AlertDestinati
 		return err
 	}
 	now := time.Now()
-	return s.Send(ctx, dest.Kind, t, []Event{{ID: fmt.Sprintf("test-%d", now.UnixNano()), Type: "test", Time: now,
-		Title: "Test alert from bgpexplorer", Data: map[string]any{}, key: "test"}})
+	sample := Event{ID: fmt.Sprintf("test-%d", now.UnixNano()), Type: "test", Time: now, Title: "Test alert from bgpexplorer", Status: StatusFiring,
+		Severity: "info", Data: map[string]any{}, About: "test"}
+	events := []Event{sample}
+	if formats[t.Format].tracks {
+		sample.Status, sample.Title = StatusResolved, "Test alert from bgpexplorer is over"
+		if err := s.Send(ctx, dest.Kind, t, events); err != nil {
+			return err
+		}
+		events = []Event{sample}
+	}
+	return s.Send(ctx, dest.Kind, t, events)
 }

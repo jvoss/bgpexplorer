@@ -20,9 +20,11 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/monitor"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/search"
+	"github.com/jvoss/bgpexplorer/internal/sources"
 	"github.com/jvoss/bgpexplorer/internal/version"
 )
 
@@ -46,6 +48,7 @@ const (
 
 // Server holds what handlers need.
 type Server struct {
+	out    *sources.Set
 	routes *routestore.Store
 	meta   *metastore.Store
 	auth   *auth.Service
@@ -76,6 +79,7 @@ type Deps struct {
 	Hub    *live.Hub
 	// Closing ends open streams, which would otherwise hold up a shutdown.
 	Closing <-chan struct{}
+	Outside *sources.Set
 	// Health may be nil, which means that everything works.
 	Health *Health
 }
@@ -83,7 +87,7 @@ type Deps struct {
 // New returns the API and web interface as one handler.
 func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health, out: d.Outside,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
@@ -131,6 +135,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
 	s.registerAlerts(api)
+	s.registerMonitors(api)
 	s.registerAdmin(api)
 	return api
 }
@@ -282,6 +287,7 @@ func (s *Server) observe(c huma.Context, next func(huma.Context)) {
 func (s *Server) failure(ctx context.Context, err error) error {
 	var q *search.Error
 	var a *alert.Error
+	var m *monitor.Error
 	switch {
 	case err == nil:
 		return nil
@@ -289,6 +295,8 @@ func (s *Server) failure(ctx context.Context, err error) error {
 		return huma.Error422UnprocessableEntity(q.Error())
 	case errors.As(err, &a):
 		return huma.Error422UnprocessableEntity(a.Error())
+	case errors.As(err, &m):
+		return huma.Error422UnprocessableEntity(m.Error())
 	case errors.Is(err, alert.ErrNoKey):
 		return huma.Error409Conflict("Alert destinations need BGPX_SECRET_KEY to be set on the server.")
 	case errors.Is(err, alert.ErrNoKafka):

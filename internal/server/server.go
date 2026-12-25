@@ -22,10 +22,12 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/jobs"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/monitor"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
+	"github.com/jvoss/bgpexplorer/internal/sources"
 )
 
 // Migrate brings both databases to the current schema.
@@ -104,6 +106,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	defer sender.Close()
 	reg := obs.Registry()
 	validator := &rpki.Validator{}
+	outside := sources.NewSet(sources.Builtin(), meta, reg)
 	g, ctx := errgroup.WithContext(ctx)
 	if c.RPKISource != "" {
 		g.Go(func() error {
@@ -132,7 +135,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 			obs.Keep(ctx, log, "health", func(ctx context.Context) { health.Run(ctx, hub, reg, log) })
 			return nil
 		})
-		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, Closing: ctx.Done()}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -165,6 +168,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	}
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
+			Monitors:  monitor.New(routes, meta, outside, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
 			Retention: c.Retention, Log: log, Stats: jobs.NewStats(reg)}
 		g.Go(func() error { return runner.Run(ctx) })

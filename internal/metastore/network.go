@@ -439,6 +439,7 @@ func (s *Store) UpdateAnomaly(ctx context.Context, id int64, status, note, by st
 func (s *Store) Prune(ctx context.Context, keep time.Duration) error {
 	for _, sql := range []string{
 		"DELETE FROM peer_events WHERE ts < now() - $1::interval",
+		"DELETE FROM alert_log WHERE ts < now() - $1::interval",
 		"DELETE FROM anomalies WHERE status = 'resolved' AND last_seen < now() - $1::interval",
 	} {
 		if _, err := s.pool.Exec(ctx, sql, keep); err != nil {

@@ -44,6 +44,13 @@ func (s *Server) registerAlerts(api huma.API) {
 		ds, err := s.meta.AlertDestinations(ctx)
 		return items(ds), s.failure(ctx, err)
 	})
+	add(api, auth.Viewer, http.MethodGet, "/alerts/log", "alert-log", "List alerts that rules raised, newest first", tag, func(ctx context.Context, in *struct {
+		Before int64 `query:"before" minimum:"0" doc:"Continue below this ID"`
+		Limit  int   `query:"limit" default:"100" minimum:"1" maximum:"500"`
+	}) (*out[list[metastore.AlertLogEntry]], error) {
+		es, err := s.meta.AlertLog(ctx, in.Before, in.Limit)
+		return items(es), s.failure(ctx, err)
+	})
 	// Destinations decide where data leaves the system, so only
 	// administrators add them.
 	add(api, auth.Admin, http.MethodPost, "/alerts/destinations", "create-alert-destination", "Add a webhook or Kafka topic", tag, s.createDestination)
@@ -67,7 +74,7 @@ type RuleInput struct {
 	Enabled       bool               `json:"enabled"`
 	Source        string             `json:"source" enum:"anomaly,session,route"`
 	Selector      metastore.Selector `json:"selector"`
-	DestinationID int64              `json:"destination_id" minimum:"1"`
+	DestinationID *int64             `json:"destination_id,omitempty" minimum:"1" doc:"Without one, alerts show in the web interface only"`
 }
 
 // RuleBody carries an alert rule.
@@ -98,12 +105,13 @@ func (s *Server) createDestination(ctx context.Context, in *struct {
 	Body struct {
 		Name   string `json:"name" minLength:"1" maxLength:"100"`
 		Kind   string `json:"kind" enum:"webhook,kafka"`
-		URL    string `json:"url,omitempty" maxLength:"2000" doc:"For webhooks"`
-		Format string `json:"format,omitempty" enum:"json,slack" doc:"For webhooks. slack sends plain text that Slack and Mattermost accept"`
+		URL    string `json:"url,omitempty" maxLength:"2000" doc:"For webhooks. pagerduty needs none"`
+		Format string `json:"format,omitempty" enum:"json,slack,teams,discord,alertmanager,alerta,pagerduty" doc:"For webhooks. slack also suits Mattermost. alertmanager and alerta take the address of the server or API"`
+		Token  string `json:"token,omitempty" maxLength:"500" doc:"For json and alertmanager a bearer token, for alerta an API key, for pagerduty the integration key. It cannot be read back"`
 		Topic  string `json:"topic,omitempty" maxLength:"249" doc:"For Kafka"`
 	}
 }) (*out[newDestination], error) {
-	t := &alert.Target{URL: in.Body.URL, Format: in.Body.Format}
+	t := &alert.Target{URL: in.Body.URL, Format: in.Body.Format, Token: in.Body.Token}
 	if in.Body.Kind == alert.Kafka {
 		if !s.sender.HasKafka() {
 			return nil, s.failure(ctx, alert.ErrNoKafka)
@@ -114,7 +122,7 @@ func (s *Server) createDestination(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	if in.Body.Kind == alert.Webhook {
+	if in.Body.Kind == alert.Webhook && t.Format == alert.FormatJSON {
 		t.Secret = alert.NewSecret()
 	}
 	sealed, err := s.box.Seal(in.Body.Name, t)

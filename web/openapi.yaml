@@ -141,6 +141,54 @@ components:
         - summary
         - created_at
       type: object
+    AlertLogEntry:
+      additionalProperties: false
+      properties:
+        about:
+          type: string
+        anomaly_id:
+          format: int64
+          type: integer
+        destination:
+          type: string
+        id:
+          format: int64
+          type: integer
+        rule:
+          type: string
+        rule_id:
+          format: int64
+          type: integer
+        severity:
+          enum:
+            - info
+            - warning
+            - critical
+          type: string
+        status:
+          enum:
+            - firing
+            - resolved
+            - event
+          type: string
+        time:
+          format: date-time
+          type: string
+        title:
+          type: string
+        type:
+          type: string
+      required:
+        - id
+        - rule_id
+        - rule
+        - type
+        - status
+        - severity
+        - title
+        - time
+        - about
+      type: object
     AlertRule:
       additionalProperties: false
       properties:
@@ -151,6 +199,7 @@ components:
           format: int64
           type: integer
         destination_id:
+          description: Without one, alerts show in the web interface only
           format: int64
           type: integer
         enabled:
@@ -183,7 +232,6 @@ components:
         - enabled
         - source
         - selector
-        - destination_id
         - created_by
         - delivered
         - failures
@@ -436,10 +484,15 @@ components:
       additionalProperties: false
       properties:
         format:
-          description: For webhooks. slack sends plain text that Slack and Mattermost accept
+          description: For webhooks. slack also suits Mattermost. alertmanager and alerta take the address of the server or API
           enum:
             - json
             - slack
+            - teams
+            - discord
+            - alertmanager
+            - alerta
+            - pagerduty
           type: string
         kind:
           enum:
@@ -450,12 +503,16 @@ components:
           maxLength: 100
           minLength: 1
           type: string
+        token:
+          description: For json and alertmanager a bearer token, for alerta an API key, for pagerduty the integration key. It cannot be read back
+          maxLength: 500
+          type: string
         topic:
           description: For Kafka
           maxLength: 249
           type: string
         url:
-          description: For webhooks
+          description: For webhooks. pagerduty needs none
           maxLength: 2000
           type: string
       required:
@@ -969,6 +1026,16 @@ components:
       required:
         - items
       type: object
+    ListAlertLogEntry:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AlertLogEntry"
+          type: array
+      required:
+        - items
+      type: object
     ListAlertRule:
       additionalProperties: false
       properties:
@@ -1089,6 +1156,26 @@ components:
       required:
         - items
       type: object
+    ListMeasured:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Measured"
+          type: array
+      required:
+        - items
+      type: object
+    ListMonitor:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Monitor"
+          type: array
+      required:
+        - items
+      type: object
     ListNeighbor:
       additionalProperties: false
       properties:
@@ -1149,6 +1236,16 @@ components:
       required:
         - items
       type: object
+    ListSourceAnswer:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SourceAnswer"
+          type: array
+      required:
+        - items
+      type: object
     ListSuggestion:
       additionalProperties: false
       properties:
@@ -1165,6 +1262,16 @@ components:
         items:
           items:
             $ref: "#/components/schemas/User"
+          type: array
+      required:
+        - items
+      type: object
+    ListValuePoint:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ValuePoint"
           type: array
       required:
         - items
@@ -1232,6 +1339,36 @@ components:
         - username
         - password
       type: object
+    LookupPolicy:
+      additionalProperties: false
+      properties:
+        allow_private:
+          description: Also ask about private and reserved addresses and AS numbers
+          type: boolean
+        enabled:
+          description: Sources that may be asked. All others are off
+          items:
+            type: string
+          maxItems: 50
+          type: array
+        ranges:
+          description: Ask only about addresses in these ranges. Empty means any
+          items:
+            type: string
+          maxItems: 500
+          type: array
+        updated_at:
+          format: date-time
+          readOnly: true
+          type: string
+        updated_by:
+          readOnly: true
+          type: string
+      required:
+        - allow_private
+        - ranges
+        - enabled
+      type: object
     Mark:
       additionalProperties: false
       properties:
@@ -1266,6 +1403,47 @@ components:
       required:
         - name
         - role
+      type: object
+    MeasureRequest:
+      additionalProperties: false
+      properties:
+        metric:
+          enum:
+            - routes
+            - destinations
+            - routers
+            - origins
+            - as_paths
+            - next_hops
+            - path_length
+            - updates
+          type: string
+        per:
+          enum:
+            - all
+            - router
+            - peer
+            - rd
+          type: string
+        query:
+          maxLength: 1000
+          type: string
+      required:
+        - metric
+        - per
+      type: object
+    Measured:
+      additionalProperties: false
+      properties:
+        subject:
+          description: Router, peer or route distinguisher. Empty for all together
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - subject
+        - value
       type: object
     Member:
       additionalProperties: false
@@ -1356,6 +1534,197 @@ components:
         - routers
         - router_names
         - changes
+      type: object
+    Monitor:
+      additionalProperties: false
+      properties:
+        config:
+          $ref: "#/components/schemas/MonitorConfig"
+        enabled:
+          type: boolean
+        id:
+          format: int64
+          type: integer
+        kind:
+          enum:
+            - threshold
+            - change
+            - expect
+            - public
+          type: string
+        last_error:
+          type: string
+        last_run:
+          format: date-time
+          type: string
+        name:
+          type: string
+        open:
+          description: Anomalies it has open now
+          format: int64
+          type: integer
+        severity:
+          enum:
+            - info
+            - warning
+            - critical
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        updated_by:
+          type: string
+      required:
+        - id
+        - name
+        - enabled
+        - kind
+        - severity
+        - config
+        - updated_by
+        - updated_at
+        - open
+      type: object
+    MonitorConfig:
+      additionalProperties: false
+      properties:
+        above:
+          description: "threshold: raise when higher than this"
+          format: double
+          type: number
+        attributes:
+          description: "change: as_path, origin_as, next_hop, local_pref, med, origin, communities, route_targets, labels, or presence for routes that come and go"
+          items:
+            type: string
+          maxItems: 12
+          type: array
+        below:
+          description: "threshold: raise when lower than this"
+          format: double
+          type: number
+        drops_percent:
+          description: "threshold: raise when lower by this much than at the start of the window"
+          format: double
+          maximum: 100
+          minimum: 0
+          type: number
+        for_minutes:
+          description: "threshold: how long it has to last"
+          format: int64
+          maximum: 1440
+          minimum: 0
+          type: integer
+        metric:
+          description: "threshold: what to measure. updates are per minute"
+          enum:
+            - routes
+            - destinations
+            - routers
+            - origins
+            - as_paths
+            - next_hops
+            - path_length
+            - updates
+          type: string
+        min_routers:
+          description: "change: stay quiet when fewer routers see it"
+          format: int64
+          maximum: 100000
+          minimum: 0
+          type: integer
+        min_vantage_points:
+          description: "public: stay quiet while fewer vantage points see something wrong"
+          format: int64
+          maximum: 1000
+          minimum: 0
+          type: integer
+        min_visibility:
+          description: "public: percentage of outside vantage points that have to see them"
+          format: double
+          maximum: 100
+          minimum: 0
+          type: number
+        must:
+          description: "expect: search terms that every route has to match"
+          maxLength: 1000
+          type: string
+        origins:
+          description: "public: AS numbers that may announce them"
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          maxItems: 20
+          type: array
+        per:
+          description: "threshold: measure all together, or each router, peer or route distinguisher on its own"
+          enum:
+            - all
+            - router
+            - peer
+            - rd
+          type: string
+        prefixes:
+          description: "public: prefixes to look up in outside sources"
+          items:
+            type: string
+          maxItems: 20
+          type: array
+        query:
+          description: Routes to look at, in search terms. Empty means all, for thresholds only
+          maxLength: 1000
+          type: string
+        rises_percent:
+          description: "threshold: raise when higher by this much than at the start of the window"
+          format: double
+          maximum: 100000
+          minimum: 0
+          type: number
+        upstreams:
+          description: "public: neighbors that may carry them to the internet. Empty means any"
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          maxItems: 100
+          type: array
+        window_minutes:
+          description: "threshold: how far to look back for drops and rises"
+          format: int64
+          maximum: 10080
+          minimum: 0
+          type: integer
+      type: object
+    MonitorInput:
+      additionalProperties: false
+      properties:
+        config:
+          $ref: "#/components/schemas/MonitorConfig"
+        enabled:
+          type: boolean
+        kind:
+          enum:
+            - threshold
+            - change
+            - expect
+            - public
+          type: string
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        severity:
+          enum:
+            - info
+            - warning
+            - critical
+          type: string
+      required:
+        - name
+        - enabled
+        - kind
+        - severity
+        - config
       type: object
     Neighbor:
       additionalProperties: false
@@ -1677,6 +2046,37 @@ components:
         - state
         - roas
       type: object
+    OutsideMark:
+      additionalProperties: false
+      properties:
+        announced:
+          format: int64
+          minimum: 0
+          type: integer
+        origins:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        time:
+          format: date-time
+          type: string
+        vantage_points:
+          format: int64
+          minimum: 0
+          type: integer
+        withdrawn:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - time
+        - announced
+        - withdrawn
+        - vantage_points
+        - origins
+      type: object
     OverviewOut:
       additionalProperties: false
       properties:
@@ -1943,6 +2343,138 @@ components:
         - routers
         - kind
       type: object
+    PublicAS:
+      additionalProperties: false
+      properties:
+        facts:
+          items:
+            $ref: "#/components/schemas/PublicFact"
+          type: array
+        name:
+          type: string
+      required:
+        - name
+        - facts
+      type: object
+    PublicFact:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        value:
+          type: string
+      required:
+        - name
+        - value
+      type: object
+    PublicOrigin:
+      additionalProperties: false
+      properties:
+        asn:
+          format: int32
+          minimum: 0
+          type: integer
+        prefix:
+          type: string
+      required:
+        - asn
+      type: object
+    PublicPath:
+      additionalProperties: false
+      properties:
+        as_path:
+          type: string
+        collector:
+          type: string
+        location:
+          type: string
+        peer:
+          type: string
+      required:
+        - collector
+        - peer
+        - as_path
+      type: object
+    PublicPrefix:
+      additionalProperties: false
+      properties:
+        facts:
+          items:
+            $ref: "#/components/schemas/PublicFact"
+          type: array
+        first_seen:
+          format: date-time
+          type: string
+        more_specific:
+          items:
+            $ref: "#/components/schemas/PublicOrigin"
+          type: array
+        origins:
+          items:
+            $ref: "#/components/schemas/PublicOrigin"
+          type: array
+        paths:
+          description: A sample, one for each different path
+          items:
+            $ref: "#/components/schemas/PublicPath"
+          type: array
+        prefix:
+          description: What was found, which can be less specific than what was asked
+          type: string
+        routing:
+          description: Whether the source watches routes, so that a lack of origins means something
+          type: boolean
+        seeing:
+          description: Vantage points that see it
+          format: int64
+          type: integer
+        total:
+          description: Vantage points that could see it
+          format: int64
+          type: integer
+      required:
+        - prefix
+        - routing
+        - origins
+        - seeing
+        - total
+        - more_specific
+        - paths
+        - facts
+      type: object
+    PublicUpdate:
+      additionalProperties: false
+      properties:
+        collector:
+          type: string
+        path:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        peer:
+          type: string
+        peer_as:
+          format: int32
+          minimum: 0
+          type: integer
+        prefix:
+          type: string
+        time:
+          format: date-time
+          type: string
+        withdrawn:
+          type: boolean
+      required:
+        - time
+        - prefix
+        - withdrawn
+        - collector
+        - peer
+        - peer_as
+        - path
+      type: object
     ROA:
       additionalProperties: false
       properties:
@@ -2185,6 +2717,7 @@ components:
       additionalProperties: false
       properties:
         destination_id:
+          description: Without one, alerts show in the web interface only
           format: int64
           minimum: 1
           type: integer
@@ -2207,7 +2740,6 @@ components:
         - enabled
         - source
         - selector
-        - destination_id
       type: object
     Selector:
       additionalProperties: false
@@ -2229,6 +2761,13 @@ components:
             - warning
             - critical
           type: string
+        monitors:
+          description: Anomalies that one of these monitors raised
+          items:
+            format: int64
+            type: integer
+          maxItems: 200
+          type: array
         query:
           description: Search terms, for route events
           maxLength: 1000
@@ -2238,6 +2777,26 @@ components:
           items:
             type: string
           type: array
+      type: object
+    Set-source-policyRequest:
+      additionalProperties: false
+      properties:
+        allow_private:
+          type: boolean
+        enabled:
+          items:
+            type: string
+          maxItems: 50
+          type: array
+        ranges:
+          items:
+            type: string
+          maxItems: 500
+          type: array
+      required:
+        - allow_private
+        - ranges
+        - enabled
       type: object
     SizePoint:
       additionalProperties: false
@@ -2255,6 +2814,64 @@ components:
         - time
         - family
         - routes
+      type: object
+    SourceAnswer:
+      additionalProperties: false
+      properties:
+        as:
+          $ref: "#/components/schemas/PublicAS"
+        prefix:
+          $ref: "#/components/schemas/PublicPrefix"
+        problem:
+          type: string
+        source:
+          type: string
+        state:
+          description: refused means that the policy kept the question inside
+          enum:
+            - answered
+            - unknown
+            - refused
+            - failed
+          type: string
+        title:
+          type: string
+      required:
+        - source
+        - title
+        - state
+      type: object
+    SourceInfo:
+      additionalProperties: false
+      properties:
+        about:
+          description: What it knows
+          type: string
+        host:
+          description: Where questions go
+          type: string
+        name:
+          type: string
+        title:
+          type: string
+      required:
+        - name
+        - title
+        - about
+        - host
+      type: object
+    SourcesOut:
+      additionalProperties: false
+      properties:
+        policy:
+          $ref: "#/components/schemas/LookupPolicy"
+        sources:
+          items:
+            $ref: "#/components/schemas/SourceInfo"
+          type: array
+      required:
+        - sources
+        - policy
       type: object
     Suggestion:
       additionalProperties: false
@@ -2498,6 +3115,22 @@ components:
         - role
         - disabled
       type: object
+    UpdatesOut:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PublicUpdate"
+          type: array
+        marks:
+          description: The course over time
+          items:
+            $ref: "#/components/schemas/OutsideMark"
+          type: array
+      required:
+        - items
+        - marks
+      type: object
     User:
       additionalProperties: false
       properties:
@@ -2607,6 +3240,22 @@ components:
       required:
         - id
         - name
+      type: object
+    ValuePoint:
+      additionalProperties: false
+      properties:
+        subject:
+          type: string
+        time:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      required:
+        - time
+        - subject
+        - value
       type: object
     Verdict:
       additionalProperties: false
@@ -2956,6 +3605,72 @@ paths:
         - key: []
         - session: []
       summary: Send a test alert
+      tags:
+        - Alerts
+  /api/v1/alerts/log:
+    get:
+      description: Requires the viewer role.
+      operationId: alert-log
+      parameters:
+        - description: Continue below this ID
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Continue below this ID
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAlertLogEntry"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List alerts that rules raised, newest first
       tags:
         - Alerts
   /api/v1/alerts/rules:
@@ -5120,6 +5835,520 @@ paths:
       summary: Change a location. Sessions stay up
       tags:
         - Peering
+  /api/v1/lookup/as/{asn}:
+    get:
+      description: Requires the viewer role.
+      operationId: lookup-as
+      parameters:
+        - in: path
+          name: asn
+          required: true
+          schema:
+            format: int32
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSourceAnswer"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Ask outside sources about an AS number
+      tags:
+        - Outside sources
+  /api/v1/lookup/prefix:
+    get:
+      description: Requires the viewer role.
+      operationId: lookup-prefix
+      parameters:
+        - description: Address or prefix
+          explode: false
+          in: query
+          name: resource
+          required: true
+          schema:
+            description: Address or prefix
+            maxLength: 50
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSourceAnswer"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Ask outside sources about an address or prefix
+      tags:
+        - Outside sources
+  /api/v1/monitors:
+    get:
+      description: Requires the viewer role.
+      operationId: monitors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListMonitor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List monitors with their state
+      tags:
+        - Monitors
+    post:
+      description: Requires the operator role.
+      operationId: create-monitor
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MonitorInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add a monitor
+      tags:
+        - Monitors
+  /api/v1/monitors/measure:
+    post:
+      description: Requires the operator role.
+      operationId: measure
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeasureRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListMeasured"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Try out what a threshold monitor would measure now
+      tags:
+        - Monitors
+  /api/v1/monitors/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-monitor
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete a monitor
+      tags:
+        - Monitors
+    put:
+      description: Requires the operator role.
+      operationId: update-monitor
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MonitorInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a monitor. What it found before is resolved
+      tags:
+        - Monitors
+  /api/v1/monitors/{id}/updates:
+    get:
+      description: Requires the viewer role.
+      operationId: monitor-updates
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+        - explode: false
+          in: query
+          name: hours
+          schema:
+            default: 24
+            format: int64
+            maximum: 2160
+            minimum: 1
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 200
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdatesOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What public vantage points reported about a monitor's prefixes
+      tags:
+        - Monitors
+  /api/v1/monitors/{id}/values:
+    get:
+      description: Requires the viewer role.
+      operationId: monitor-values
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+        - description: Leave empty for the eight largest
+          explode: false
+          in: query
+          name: subject
+          schema:
+            description: Leave empty for the eight largest
+            maxLength: 300
+            type: string
+        - explode: false
+          in: query
+          name: hours
+          schema:
+            default: 24
+            format: int64
+            maximum: 2160
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListValuePoint"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What a threshold monitor measured over time
+      tags:
+        - Monitors
   /api/v1/neighbors:
     get:
       description: Requires the viewer role.
@@ -6416,6 +7645,95 @@ paths:
       summary: Complete the word being typed into a search
       tags:
         - Routes
+  /api/v1/sources:
+    get:
+      description: Requires the viewer role.
+      operationId: sources
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourcesOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List outside sources and what may be asked of them
+      tags:
+        - Outside sources
+    put:
+      description: Requires the admin role.
+      operationId: set-source-policy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Set-source-policyRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Turn outside sources on or off, and limit what they may be asked
+      tags:
+        - Outside sources
   /api/v1/stream:
     get:
       description: Requires the viewer role. Each event says what kind of thing changed, so that clients fetch again only when there is something new. The server ends a stream after ten minutes; connect again to continue.

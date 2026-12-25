@@ -16,6 +16,8 @@ type Retention struct {
 	DailySnapshots int
 	// StatsDays applies to churn, table sizes and known origins, which are tiny.
 	StatsDays int
+	// PublicDays applies to changes that vantage points outside reported.
+	PublicDays int
 	// MaxBytes, when set, drops the oldest history early to stay below it.
 	MaxBytes uint64
 }

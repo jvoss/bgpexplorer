@@ -14,6 +14,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/monitor"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
@@ -32,6 +33,7 @@ type Runner struct {
 	Routes    *routestore.Store
 	Meta      *metastore.Store
 	Detector  *detect.Detector
+	Monitors  *monitor.Runner
 	Alerts    *alert.Dispatcher
 	Retention routestore.Retention
 	// Grace overrides how long to wait before recording a new speaker.
@@ -87,6 +89,8 @@ func (r *Runner) work(ctx context.Context) {
 	every("choose speakers", 5*time.Second, r.Speakers)
 	every("sweep stale routes", time.Minute, r.SweepStale)
 	every("detect anomalies", 30*time.Second, r.Detector.Run)
+	every("run monitors", time.Minute, r.Monitors.Run)
+	g.Go(func() error { obs.Keep(ctx, r.Log, "live feed", r.Monitors.Follow); return nil })
 	every("send alerts", 5*time.Second, r.Alerts.Run)
 	every("keyframe", 10*time.Minute, r.Keyframe)
 	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
