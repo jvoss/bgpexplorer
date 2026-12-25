@@ -1,0 +1,110 @@
+{{- $name := include "bgpx.fullname" . }}
+{{- range $role := list "web" "ingest" "jobs" }}
+{{- $v := index $.Values $role }}
+{{- $scaled := and (eq $role "web") $.Values.web.autoscaling.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-{{ $role }}
+  labels: {{- include "bgpx.labels" (list $ $role) | nindent 4 }}
+spec:
+  {{- if not $scaled }}
+  replicas: {{ $v.replicas }}
+  {{- end }}
+  selector: { matchLabels: {{- include "bgpx.selector" (list $ $role) | fromYaml | toJson | nindent 4 }} }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata:
+      labels: {{- include "bgpx.labels" (list $ $role) | nindent 8 }}
+      annotations:
+        checksum/settings: {{ include (print $.Template.BasePath "/settings.yaml") $ | sha256sum }}
+        {{- with $.Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "bgpx.pullSecrets" $ | nindent 6 }}
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: {{- include "bgpx.selector" (list $ $role) | fromYaml | toJson | nindent 12 }} }
+      containers:
+        - name: server
+          image: "{{ $.Values.image.registry }}/bgpx-server:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          env: [{ name: BGPX_ROLES, value: {{ eq $role "web" | ternary "api" $role }} }]
+          envFrom:
+            - configMapRef: { name: {{ $name }} }
+            - secretRef: { name: {{ include "bgpx.secret" $ }} }
+          ports:
+            {{- if eq $role "web" }}
+            - { name: http, containerPort: 8080 }
+            {{- else if eq $role "ingest" }}
+            - { name: ingest, containerPort: 7443 }
+            {{- end }}
+            - { name: metrics, containerPort: 9100 }
+          # It creates its tables when it starts, and waits for the databases.
+          startupProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 2, failureThreshold: 150 }
+          livenessProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 15, timeoutSeconds: 5 }
+          {{- /* The site stays without a database: it says so on every page, and answers what does not need it. */}}
+          readinessProbe: { httpGet: { path: {{ eq $role "web" | ternary "/healthz" "/readyz" }}, port: metrics }, periodSeconds: 5, timeoutSeconds: 5 }
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{ include "bgpx.containerSecurity" $ }}
+          {{- if eq $role "ingest" }}
+          volumeMounts: [{ name: tls, mountPath: /etc/bgpx, readOnly: true }]
+          {{- end }}
+      {{- if eq $role "ingest" }}
+      volumes:
+        - name: tls
+          secret: { secretName: {{ include "bgpx.ingestTLS" $ }} }
+      {{- end }}
+      {{- with $.Values.nodeSelector }}
+      nodeSelector: {{ toJson . }}
+      {{- end }}
+      {{- with $.Values.tolerations }}
+      tolerations: {{ toJson . }}
+      {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}-{{ $role }}
+  labels: {{- include "bgpx.labels" (list $ $role) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: {{- include "bgpx.selector" (list $ $role) | fromYaml | toJson | nindent 4 }} }
+{{- if ne $role "jobs" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-{{ $role }}
+  labels: {{- include "bgpx.labels" (list $ $role) | nindent 4 }}
+  {{- with $v.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $v.service.type }}
+  selector: {{- include "bgpx.selector" (list $ $role) | nindent 4 }}
+  {{- $port := eq $role "web" | ternary "http" "ingest" }}
+  ports: [{ name: {{ $port }}, port: {{ $v.service.port }}, targetPort: {{ $port }} }]
+{{- end }}
+{{- end }}
+{{- with .Values.web.autoscaling }}
+{{- if .enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "bgpx.labels" (list $ "web") | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $name }}-web }
+  minReplicas: {{ .minReplicas }}
+  maxReplicas: {{ .maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .targetCPU }} } }
+{{- end }}
+{{- end }}

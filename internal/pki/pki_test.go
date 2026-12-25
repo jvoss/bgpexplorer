@@ -88,3 +88,33 @@ func TestErrors(t *testing.T) {
 	_, err = pki.ClientTLS(filepath.Join(dir, "ca.crt"), "none", "none", "")
 	require.Error(t, err)
 }
+
+func TestRenewedCertificate(t *testing.T) {
+	dir := t.TempDir()
+	path := func(n string) string { return filepath.Join(dir, n) }
+	require.NoError(t, pki.InitCA(dir))
+	require.NoError(t, pki.Issue(dir, "server", []string{"localhost"}))
+	require.NoError(t, pki.Issue(dir, "col-1", nil))
+	// Times of files are coarse. A renewal comes much later than this test.
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(path("server.crt"), old, old))
+	require.NoError(t, os.Chtimes(path("server.key"), old, old))
+	srv, err := pki.ServerTLS(path("ca.crt"), path("server.crt"), path("server.key"))
+	require.NoError(t, err)
+	k, err := pki.NewKeyPair(path("server.crt"), path("server.key"))
+	require.NoError(t, err)
+	first := k.Current()
+	assert.Same(t, first, k.Current())
+
+	require.NoError(t, os.WriteFile(path("server.key"), []byte("half written"), 0o600))
+	assert.Same(t, first, k.Current(), "a broken file does not end the service")
+	require.NoError(t, os.Remove(path("server.key")))
+	require.NoError(t, os.Remove(path("server.crt")))
+	assert.Same(t, first, k.Current())
+	require.NoError(t, pki.Issue(dir, "server", []string{"localhost"}))
+	second := k.Current()
+	assert.NotEqual(t, first.Certificate, second.Certificate, "used without a restart")
+	got, err := srv.GetCertificate(nil)
+	require.NoError(t, err)
+	assert.Equal(t, second.Certificate, got.Certificate, "by a running server too")
+}

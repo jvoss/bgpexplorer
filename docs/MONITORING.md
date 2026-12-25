@@ -140,5 +140,5 @@ grow with the tables. The most useful ones:
 | `bgpx_collector_spool_bytes` | What a collector still has to deliver |
 | `bgpx_collector_routes_lost_total` | Changes dropped because the spool was full |
 
-[deploy/kubernetes/monitoring](../deploy/kubernetes/monitoring) has scrape
-settings and alerting rules.
+[rules.yaml](../deploy/helm/bgpexplorer/files/rules.yaml) has alerting rules. The
+Helm chart installs them and the scraping with `monitoring`.

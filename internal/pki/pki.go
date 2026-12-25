@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -120,18 +121,73 @@ func write(dir, name string, tmpl, parent *x509.Certificate, key, signer *ecdsa.
 	return nil
 }
 
-func load(ca, cert, key string) (*x509.CertPool, tls.Certificate, error) {
+// KeyPair is a certificate that is read again when its files change, so that a
+// renewed one is used without a restart.
+type KeyPair struct {
+	cert, key string
+	mu        sync.Mutex
+	pair      *tls.Certificate
+	seen      [2]time.Time
+}
+
+// NewKeyPair reads a certificate and its key.
+func NewKeyPair(cert, key string) (*KeyPair, error) {
+	k := &KeyPair{cert: cert, key: key}
+	if err := k.read(); err != nil {
+		return nil, err
+	}
+	return k, nil
+}
+
+func (k *KeyPair) read() error {
+	var now [2]time.Time
+	for i, f := range []string{k.cert, k.key} {
+		st, err := os.Stat(f)
+		if err != nil {
+			return fmt.Errorf("find key pair: %w", err)
+		}
+		now[i] = st.ModTime()
+	}
+	if k.pair != nil && now == k.seen {
+		return nil
+	}
+	pair, err := tls.LoadX509KeyPair(k.cert, k.key)
+	if err != nil {
+		return fmt.Errorf("load key pair: %w", err)
+	}
+	k.pair, k.seen = &pair, now
+	return nil
+}
+
+// Current returns the newest certificate that works. While files are being
+// replaced they may not match, and the one before stays in use.
+func (k *KeyPair) Current() *tls.Certificate {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	_ = k.read()
+	return k.pair
+}
+
+// ForServer and ForClient fit the fields of tls.Config.
+func (k *KeyPair) ForServer(*tls.ClientHelloInfo) (*tls.Certificate, error) { return k.Current(), nil }
+
+// ForClient is what a client shows to a server that asks.
+func (k *KeyPair) ForClient(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return k.Current(), nil
+}
+
+func load(ca, cert, key string) (*x509.CertPool, *KeyPair, error) {
 	pemData, err := os.ReadFile(ca) //nolint:gosec // operator-supplied path
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("read CA: %w", err)
+		return nil, nil, fmt.Errorf("read CA: %w", err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pemData) {
-		return nil, tls.Certificate{}, fmt.Errorf("no certificate found in %s", ca)
+		return nil, nil, fmt.Errorf("no certificate found in %s", ca)
 	}
-	pair, err := tls.LoadX509KeyPair(cert, key)
+	pair, err := NewKeyPair(cert, key)
 	if err != nil {
-		return nil, tls.Certificate{}, fmt.Errorf("load key pair: %w", err)
+		return nil, nil, err
 	}
 	return pool, pair, nil
 }
@@ -143,7 +199,7 @@ func ClientTLS(ca, cert, key, serverName string) (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS13, RootCAs: pool, Certificates: []tls.Certificate{pair}, ServerName: serverName,
+		MinVersion: tls.VersionTLS13, RootCAs: pool, GetClientCertificate: pair.ForClient, ServerName: serverName,
 	}, nil
 }
 
@@ -154,7 +210,7 @@ func ServerTLS(ca, cert, key string) (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS13, ClientCAs: pool, Certificates: []tls.Certificate{pair},
+		MinVersion: tls.VersionTLS13, ClientCAs: pool, GetCertificate: pair.ForServer,
 		ClientAuth: tls.RequireAndVerifyClientCert,
 	}, nil
 }

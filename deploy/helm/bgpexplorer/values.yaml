@@ -1,0 +1,120 @@
+# PostgreSQL and ClickHouse are not part of this chart: they hold your data, so
+# run them the way you run your other databases.
+
+image:
+  # The images are REGISTRY/bgpx-server and REGISTRY/bgpx-collector.
+  registry: ghcr.io/jvoss
+  # Empty means the version of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Address of the site as people type it.
+publicURL: https://bgp.example.net
+
+secrets:
+  # A Secret of yours with BGPX_POSTGRES_DSN, BGPX_CLICKHOUSE_DSN and
+  # BGPX_SECRET_KEY (openssl rand -base64 32), and any other secret setting.
+  existingSecret: ""
+  # Or let the chart make one from these. Do not commit them.
+  values: {}
+    # BGPX_POSTGRES_DSN: postgres://bgpx:PASSWORD@db.example.net/bgpx?sslmode=verify-full
+    # BGPX_CLICKHOUSE_DSN: clickhouse://bgpx:PASSWORD@ch.example.net:9440/bgpx?secure=true
+    # BGPX_SECRET_KEY: ""
+
+# Every other setting, by its name in docs/SETTINGS.md.
+settings:
+  BGPX_RETENTION_DAYS: 90
+  # Ranges of your ingress controller. Without them, limits count everybody
+  # behind it as one person.
+  # BGPX_TRUSTED_PROXIES: 10.0.0.0/8
+
+# Certificates between collectors and the server. Either make them with
+# "bgpx-server pki" and put them into Secrets with ca.crt, tls.crt and tls.key,
+# or let cert-manager do it with a CA issuer that only bgpexplorer uses.
+certManager:
+  enabled: false
+  issuerRef: { name: "", kind: Issuer }
+
+# Web interface and API.
+web:
+  replicas: 2
+  autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPU: 70 } # Needs metrics-server.
+  resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 1Gi } }
+  service: { type: ClusterIP, port: 80, annotations: {} }
+
+# Takes routes from collectors.
+ingest:
+  replicas: 2
+  resources: { requests: { cpu: 500m, memory: 512Mi }, limits: { memory: 2Gi } }
+  # Empty means RELEASE-bgpexplorer-ingest-tls.
+  tlsSecret: ""
+  # LoadBalancer, for collectors outside of the cluster.
+  service: { type: ClusterIP, port: 7443, annotations: {} }
+  # Names besides those inside the cluster, for certificates from cert-manager.
+  hosts: []
+
+# Detection, monitors, alerts and clean-up. One replica works, the others wait.
+jobs:
+  replicas: 2
+  resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 2Gi } }
+
+ingress:
+  enabled: false
+  className: ""
+  host: bgp.example.net
+  # A Secret with the certificate. Empty means no TLS section.
+  tlsSecret: bgpx-web-tls
+  # Live updates are one long answer, which a proxy must not buffer or cut.
+  # These are for ingress-nginx.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+
+# Collectors in this cluster. Those elsewhere run with deploy/collector.
+collectors: []
+  # - id: fra-1               # The name in its certificate.
+  #   location: Frankfurt
+  #   asn: 64500
+  #   routerID: 192.0.2.10
+  #   # All of these are optional and shown with their defaults from below.
+  #   tlsSecret: ""           # RELEASE-bgpexplorer-collector-fra-1-tls
+  #   service: { type: LoadBalancer, annotations: {} }
+  #   config: {}              # Anything else that its file can hold.
+
+# Defaults of every collector. Each can override them.
+collectorDefaults:
+  # The address that routers peer with. "Local" keeps the addresses of the
+  # routers, which the collector needs to tell them apart.
+  service: { type: LoadBalancer, externalTrafficPolicy: Local, annotations: {}, loadBalancerIP: "" }
+  # Peer with the address of the node instead. TTL security and MD5 passwords
+  # usually need it. Allow port 179 on the node:
+  # sysctl net.ipv4.ip_unprivileged_port_start=179
+  hostNetwork: false
+  bmp: true
+  # About 1 GiB for each million routes.
+  resources: { requests: { cpu: 500m, memory: 2Gi }, limits: { memory: 8Gi } }
+  # What it keeps while the server is away. maxBytes is a little less than size.
+  spool: { size: 10Gi, maxBytes: 9000000000, storageClass: "" }
+  nodeSelector: {}
+  tolerations: []
+
+networkPolicy:
+  enabled: true
+  # Where the ingress controller and Prometheus run. Empty means anywhere.
+  webFrom: []
+    # - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+  metricsFrom: []
+  # Collectors outside of the cluster.
+  collectorCIDRs: []
+  # Your routers. BMP has no authentication, so list them. Empty means anywhere.
+  routerCIDRs: []
+
+monitoring:
+  # Needs the Prometheus operator.
+  podMonitor: { enabled: false, interval: 30s, labels: {} }
+  rules: { enabled: false, labels: {} }
+
+nodeSelector: {}
+tolerations: []
+podAnnotations: {}

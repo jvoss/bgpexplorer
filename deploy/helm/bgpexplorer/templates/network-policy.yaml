@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $p := .Values.networkPolicy }}
+{{- $name := include "bgpx.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "bgpx.labels" (list . "web") | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{- include "bgpx.selector" (list . "web") | fromYaml | toJson | nindent 4 }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }]
+      {{- with $p.webFrom }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- include "bgpx.metricsRule" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingest
+  labels: {{- include "bgpx.labels" (list . "ingest") | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{- include "bgpx.selector" (list . "ingest") | fromYaml | toJson | nindent 4 }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: ingest }]
+      from:
+        - podSelector: { matchLabels: {{- include "bgpx.selector" (list . "collector") | fromYaml | toJson | nindent 12 }} }
+        {{- range $p.collectorCIDRs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+    {{- include "bgpx.metricsRule" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-jobs
+  labels: {{- include "bgpx.labels" (list . "jobs") | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{- include "bgpx.selector" (list . "jobs") | fromYaml | toJson | nindent 4 }} }
+  policyTypes: [Ingress]
+  ingress:
+    {{- include "bgpx.metricsRule" . }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-collector
+  labels: {{- include "bgpx.labels" (list . "collector") | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{- include "bgpx.selector" (list . "collector") | fromYaml | toJson | nindent 4 }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 179 }, { port: 11019 }]
+      {{- with $p.routerCIDRs }}
+      from:
+        {{- range . }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      {{- end }}
+    {{- include "bgpx.metricsRule" . }}
+{{- end }}

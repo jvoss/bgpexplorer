@@ -6,59 +6,118 @@ permissions: { contents: read }
 concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Go
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with: { version: v2.14.0 }
+      - name: go.mod is tidy
+        run: go mod tidy -diff
+      - name: Web
+        run: npm ci --ignore-scripts && npx tsc --noEmit && npm run lint
+        working-directory: web
+      - name: The API description and its client are up to date
+        run: |
+          go run ./cmd/bgpx-server openapi | diff web/openapi.yaml -
+          (cd web && npm run gen) && git diff --exit-code web/src/gen
+      - name: Shell scripts
+        run: grep -lE '^#!.*bash' scripts/* | xargs shellcheck
+      - name: Workflows
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
+      - name: Helm chart
+        run: |
+          chart=deploy/helm/bgpexplorer
+          helm lint --strict "$chart" -f "$chart/ci/full-values.yaml"
+          helm template x "$chart" -f "$chart/ci/full-values.yaml" |
+            docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -ignore-missing-schemas -
+
   go:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
-      - uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
-        with: { version: v2.14.0 }
-      - run: scripts/test
+      - name: Tests with real databases, at least 85% coverage
+        run: scripts/test
+        env: { COVERAGE_FILE: go-coverage.txt }
       - name: Sessions with FRRouting
         run: go test -tags interop -timeout 10m ./internal/interop
-      - name: Known vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
-      - name: The API description is up to date
-        run: go run ./cmd/bgpx-server openapi | diff web/openapi.yaml -
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: go-coverage, path: go-coverage.txt, if-no-files-found: ignore }
 
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults: { run: { working-directory: web } }
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci --ignore-scripts
-      - run: npm run gen && git diff --exit-code src/gen
-      - run: npm run lint
       - run: npm run build
-      - run: npm test
-      - run: npm audit --omit=dev --audit-level=high
+      - name: Tests, at least 85% coverage
+        run: npm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: web-coverage, path: web/coverage/coverage-summary.json, if-no-files-found: ignore }
 
-  images:
+  kubernetes:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy: { matrix: { target: [server, collector, sim] } }
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          target: ${{ matrix.target }}
-          push: false
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Install the chart in a cluster and look up a route
+        run: scripts/chart-test
 
-  deploy:
+  coverage:
+    needs: [go, web]
+    if: always() && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions: { contents: read, pull-requests: write }
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: kubectl kustomize deploy/kubernetes | docker run --rm -i ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary -
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: coverage, merge-multiple: true }
+      - name: Numbers of the main branch
+        id: base
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: base.json, key: "coverage-${{ github.sha }}", restore-keys: coverage- }
+      - run: |
+          mkdir -p coverage
+          scripts/coverage-report coverage/go-coverage.txt coverage/coverage-summary.json --base base.json --save now.json > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          mv now.json base.json
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && needs.go.result == 'success' && needs.web.result == 'success' && steps.base.outputs.cache-hit != 'true'
+        with: { path: base.json, key: "coverage-${{ github.sha }}" }
+      # A pull request from a fork may not write here. Its numbers are in the
+      # summary of the run.
+      - name: Comment on the pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.number }}/comments
+        run: |
+          old=$(gh api --paginate "$COMMENTS" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- coverage -->"))) | .id' | head -1)
+          if [ -n "$old" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@report.md --silent
+          else
+            gh api "$COMMENTS" -F body=@report.md --silent
+          fi

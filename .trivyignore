@@ -1,0 +1,3 @@
+# A collector can use the network of its node, if somebody turns that on. BGP
+# with TTL security or MD5 passwords usually needs it. It is off by default.
+KSV-0009

@@ -1,0 +1,33 @@
+{{- $name := include "bgpx.fullname" . -}}
+bgpexplorer is starting. Wait for it:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ $name }}-web
+
+Make the first administrator. The password is read from standard input:
+
+  printf '%s\n' "$PASSWORD" | kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ $name }}-web -- /bgpx-server user create admin admin
+{{ if .Values.ingress.enabled }}
+Then open {{ .Values.publicURL }}
+{{- else }}
+Then look at it without an ingress:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $name }}-web 8080:{{ .Values.web.service.port }}
+{{- end }}
+{{- if not .Values.certManager.enabled }}
+
+These Secrets must hold ca.crt, tls.crt and tls.key from "bgpx-server pki":
+
+  {{ include "bgpx.ingestTLS" . }}  (server name {{ $name }}-ingest.{{ .Release.Namespace }}.svc)
+{{- range .Values.collectors }}
+  {{ .tlsSecret | default (printf "%s-collector-%s-tls" $name .id) }}  (collector {{ .id }})
+{{- end }}
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.settings.BGPX_TRUSTED_PROXIES) }}
+
+Set settings.BGPX_TRUSTED_PROXIES to the ranges of your ingress controller.
+Until then, limits count everybody behind it as one person.
+{{- end }}
+{{- if and .Values.collectors .Values.networkPolicy.enabled (not .Values.networkPolicy.routerCIDRs) }}
+
+networkPolicy.routerCIDRs is empty, so any address may reach the collectors.
+{{- end }}

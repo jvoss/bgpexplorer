@@ -1,0 +1,32 @@
+{{- if .Values.certManager.enabled }}
+{{- $name := include "bgpx.fullname" . }}
+{{- $issuer := required "certManager.issuerRef.name is missing" .Values.certManager.issuerRef.name }}
+{{- $host := printf "%s-ingest.%s.svc" $name .Release.Namespace }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-ingest
+  labels: {{- include "bgpx.labels" (list . "ingest") | nindent 4 }}
+spec:
+  secretName: {{ include "bgpx.ingestTLS" . }}
+  commonName: {{ $name }}-ingest
+  dnsNames: {{ toJson (concat (list $host (printf "%s.cluster.local" $host)) .Values.ingest.hosts) }}
+  usages: [server auth, digital signature]
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  issuerRef: {{ toJson .Values.certManager.issuerRef }}
+{{- range .Values.collectors }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-collector-{{ .id }}
+  labels: {{- include "bgpx.labels" (list $ "collector") | nindent 4 }}
+spec:
+  secretName: {{ .tlsSecret | default (printf "%s-collector-%s-tls" $name .id) }}
+  commonName: {{ .id }} # The server takes data only under this name.
+  dnsNames: [{{ .id }}]
+  usages: [client auth, digital signature]
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  issuerRef: {{ toJson $.Values.certManager.issuerRef }}
+{{- end }}
+{{- end }}

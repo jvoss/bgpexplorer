@@ -1,8 +1,0 @@
-apiVersion: monitoring.coreos.com/v1
-kind: PodMonitor
-metadata: { name: bgpx }
-spec:
-  selector:
-    matchExpressions:
-      - { key: app.kubernetes.io/name, operator: In, values: [web, ingest, jobs, collector] }
-  podMetricsEndpoints: [{ port: metrics, interval: 30s }]

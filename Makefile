@@ -105,6 +105,10 @@ test-go: ## Run the Go tests against real databases
 test-web: ## Run the web tests
 	scripts/node npm test
 
+.PHONY: chart-test
+chart-test: ## Install the Helm chart in a throwaway cluster (kind) and look up a route
+	scripts/chart-test
+
 .PHONY: test-clean
 test-clean: ## Remove the databases that the Go tests use
 	scripts/devdb down

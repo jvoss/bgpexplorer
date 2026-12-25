@@ -1,0 +1,7 @@
+# One pull request a week for each kind, at most. Security fixes come at once.
+version: 2
+updates:
+  - { package-ecosystem: gomod, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { go: { patterns: ["*"] } } }
+  - { package-ecosystem: npm, directory: /web, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { web: { patterns: ["*"] } } }
+  - { package-ecosystem: docker, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { images: { patterns: ["*"] } } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { actions: { patterns: ["*"] } } }

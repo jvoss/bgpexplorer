@@ -14,6 +14,7 @@
 | `internal/api` | HTTP operations, and the MCP tools for agents, which call them |
 | `internal/sources`, `netbox`, `rpki` | Data from outside |
 | `internal/sim`, `deploy/dev` | The lab |
+| `deploy/helm` | The chart for Kubernetes. `make chart-test` tries it in a real cluster |
 | `web/` | The interface: React, TypeScript, Vite |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how they fit together.

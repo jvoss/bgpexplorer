@@ -1,0 +1,10 @@
+apiVersion: v2
+name: bgpexplorer
+description: Looking glass, route history, analytics and monitoring for whole networks
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/jvoss/bgpexplorer
+sources: [https://github.com/jvoss/bgpexplorer]
+keywords: [bgp, bmp, evpn, looking-glass, networking]

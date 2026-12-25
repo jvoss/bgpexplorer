@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Go tests against real databases and fails when any package, or the
 # whole, has less than 85% statement coverage. Extra arguments go to go test.
+# COVERAGE_FILE=path keeps the numbers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 minimum=85
@@ -31,4 +32,4 @@ awk -v min="$minimum" '
     printf "%6.1f%%  total\n", 100 * sum / all
     if (100 * sum / all < min) bad = 1
     exit bad
-  }' "$profile"
+  }' "$profile" | tee "${COVERAGE_FILE:-/dev/null}"

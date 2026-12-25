@@ -55,7 +55,7 @@ advisory locks.
 
 ```yaml
 id: fra-1                 # the name in its certificate
-location: Frankfurt       # for routers without a location of their own
+location: Frankfurt       # where the collector itself stands
 server:
   address: ingest.example.net:7443
   ca: /etc/bgpx/ca.crt
@@ -92,22 +92,55 @@ the other one's data stays, and no alarm says that routes were lost.
 
 ## 4. Kubernetes
 
-[deploy/kubernetes](../deploy/kubernetes) is a Kustomize base:
+The Helm chart is in [deploy/helm/bgpexplorer](../deploy/helm/bgpexplorer).
+[values.yaml](../deploy/helm/bgpexplorer/values.yaml) explains every value.
 
-- `web` answers people and tools, `ingest` takes data from collectors, and
-  `jobs` runs detection, monitors and alerts. Web and ingest can have any number
-  of replicas. One replica of `jobs` works and the others wait.
-- One StatefulSet for each collector, with a volume for its spool.
-- Network policies, disruption budgets, and rules for the Prometheus operator
-  in `monitoring/`.
+- `web` answers people and tools, `ingest` takes data from collectors, and `jobs`
+  runs detection, monitors and alerts. Web and ingest can have any number of
+  replicas. One replica of `jobs` works and the others wait.
+- Each entry in `collectors` becomes a StatefulSet with a volume for its spool, a
+  configuration and an address for your routers.
+- Network policies, disruption budgets, an ingress, autoscaling, and scraping and
+  rules for the Prometheus operator.
 
-Bring your own PostgreSQL and ClickHouse. Fill in the secrets that
-`secrets.example.yaml` lists, then `kubectl apply -k deploy/kubernetes`.
+Bring your own PostgreSQL and ClickHouse, and build and push the two images. A
+small `values.yaml`:
+
+```yaml
+image: { registry: registry.example.net, tag: "0.1.0" }
+publicURL: https://bgp.example.net
+secrets: { existingSecret: bgpx-secrets } # BGPX_POSTGRES_DSN, BGPX_CLICKHOUSE_DSN, BGPX_SECRET_KEY
+ingress: { enabled: true, className: nginx, host: bgp.example.net }
+settings: { BGPX_TRUSTED_PROXIES: 10.0.0.0/8 } # Where the ingress controller runs.
+collectors:
+  - { id: fra-1, location: Frankfurt, asn: 64500, routerID: 192.0.2.10 }
+networkPolicy: { routerCIDRs: [192.0.2.0/24] }
+```
+
+Make the certificates and install:
+
+```sh
+kubectl create namespace bgpx
+bgpx-server pki init pki
+bgpx-server pki issue pki server bgpexplorer-ingest.bgpx.svc
+bgpx-server pki issue pki fra-1
+kubectl -n bgpx create secret generic bgpexplorer-ingest-tls \
+  --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/server.crt --from-file=tls.key=pki/server.key
+kubectl -n bgpx create secret generic bgpexplorer-collector-fra-1-tls \
+  --from-file=ca.crt=pki/ca.crt --from-file=tls.crt=pki/fra-1.crt --from-file=tls.key=pki/fra-1.key
+helm install bgpexplorer deploy/helm/bgpexplorer -n bgpx -f values.yaml
+```
+
+Or let cert-manager make them: set `certManager.enabled` and name an issuer that
+signs only for bgpexplorer, because whoever it signs for can send routes. Renewed
+certificates are used without a restart. A new authority needs one.
 
 Routers must see the collector under a stable address, and the collector must
 see the routers' own addresses. Either use a LoadBalancer with
-`externalTrafficPolicy: Local`, as in the example, or `hostNetwork: true` on
+`externalTrafficPolicy: Local`, which is the default, or `hostNetwork: true` on
 dedicated nodes. TTL security and MD5 passwords usually need `hostNetwork`.
+
+`make chart-test` installs the chart in a throwaway cluster and looks up a route.
 
 ## Upgrades
 

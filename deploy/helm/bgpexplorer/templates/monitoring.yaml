@@ -1,0 +1,26 @@
+{{- with .Values.monitoring.podMonitor }}
+{{- if .enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "bgpx.fullname" $ }}
+  labels: {{- include "bgpx.labels" (list $ "monitoring") | nindent 4 }}
+    {{- with .labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector: { matchLabels: { app.kubernetes.io/instance: {{ $.Release.Name }}, app.kubernetes.io/name: {{ $.Chart.Name }} } }
+  podMetricsEndpoints: [{ port: metrics, interval: {{ .interval }} }]
+{{- end }}
+{{- end }}
+{{- with .Values.monitoring.rules }}
+{{- if .enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "bgpx.fullname" $ }}
+  labels: {{- include "bgpx.labels" (list $ "monitoring") | nindent 4 }}
+    {{- with .labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  {{- $.Files.Get "files/rules.yaml" | nindent 2 }}
+{{- end }}
+{{- end }}

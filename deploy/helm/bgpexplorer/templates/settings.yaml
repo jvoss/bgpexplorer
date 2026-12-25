@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "bgpx.fullname" . }}
+  labels: {{- include "bgpx.labels" (list . "server") | nindent 4 }}
+data:
+  BGPX_PUBLIC_URL: {{ .Values.publicURL | quote }}
+  # TLS ends at the ingress.
+  BGPX_ALLOW_PLAIN_HTTP: "true"
+  BGPX_INGEST_CA: /etc/bgpx/ca.crt
+  BGPX_INGEST_CERT: /etc/bgpx/tls.crt
+  BGPX_INGEST_KEY: /etc/bgpx/tls.key
+  {{- range $k, $v := .Values.settings }}
+  {{- if kindIs "float64" $v }}
+  {{ $k }}: {{ $v | int64 | quote }}
+  {{- else }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+  {{- end }}
+{{- if not .Values.secrets.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "bgpx.secret" . }}
+  labels: {{- include "bgpx.labels" (list . "server") | nindent 4 }}
+stringData: {{- toYaml .Values.secrets.values | nindent 2 }}
+{{- end }}

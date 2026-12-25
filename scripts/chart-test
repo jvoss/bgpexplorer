@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Installs the Helm chart into a throwaway Kubernetes cluster (kind), with
+# databases and an FRRouting router beside it, and checks that a route of that
+# router can be looked up. Needs docker, kubectl, helm and go. KEEP=1 leaves the
+# cluster running.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cluster=bgpx-chart-test
+version=${VERSION:-dev}
+tmp=$(mktemp -d)
+export KUBECONFIG=$tmp/kubeconfig
+kind() { go run sigs.k8s.io/kind@v0.33.0 "$@"; }
+k() { kubectl -n bgpx "$@"; }
+# shellcheck disable=SC2329 # The trap calls it.
+finish() {
+  code=$?
+  [ -n "${forward:-}" ] && kill "$forward" 2>/dev/null
+  if [ "$code" -ne 0 ]; then
+    k get pods -o wide || true
+    k get events --sort-by=.lastTimestamp | tail -30 || true
+    for c in web ingest jobs collector; do k logs -l "app.kubernetes.io/component=$c" --tail=20 --prefix || true; done
+  fi
+  [ -n "${KEEP:-}" ] && echo "KUBECONFIG=$KUBECONFIG" && exit "$code"
+  kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
+  docker rmi "chart-test.local/bgpx-server:$version" "chart-test.local/bgpx-collector:$version" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+  exit "$code"
+}
+trap finish EXIT
+
+for t in server collector; do
+  docker image inspect "bgpx-$t:$version" >/dev/null 2>&1 || docker build -q --target $t -t "bgpx-$t:$version" .
+  docker tag "bgpx-$t:$version" "chart-test.local/bgpx-$t:$version"
+done
+kind create cluster --name "$cluster" --wait 3m
+kind load docker-image --name "$cluster" "chart-test.local/bgpx-server:$version" "chart-test.local/bgpx-collector:$version"
+
+kubectl create namespace bgpx
+# The strictest rules that Kubernetes has, but for the sysctl of the collector,
+# which "restricted" allows as well.
+kubectl label namespace bgpx pod-security.kubernetes.io/enforce=restricted
+kubectl create namespace outside
+kubectl -n outside apply -f - <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: { name: databases, labels: { app: databases } }
+spec:
+  containers:
+    - name: postgres
+      image: postgres:17-alpine
+      env: [{ name: POSTGRES_USER, value: bgpx }, { name: POSTGRES_PASSWORD, value: test }, { name: POSTGRES_DB, value: bgpx }]
+    - name: clickhouse
+      image: clickhouse/clickhouse-server:25.8-alpine
+      env: [{ name: CLICKHOUSE_USER, value: bgpx }, { name: CLICKHOUSE_PASSWORD, value: test }, { name: CLICKHOUSE_DB, value: bgpx }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: databases }
+spec: { selector: { app: databases }, ports: [{ name: pg, port: 5432 }, { name: ch, port: 9000 }] }
+YAML
+
+pki=$tmp/pki
+go run ./cmd/bgpx-server pki init "$pki"
+go run ./cmd/bgpx-server pki issue "$pki" server t-bgpexplorer-ingest.bgpx.svc
+go run ./cmd/bgpx-server pki issue "$pki" kind-1
+for s in ingest:server collector-kind-1:kind-1; do
+  k create secret generic "t-bgpexplorer-${s%%:*}-tls" --from-file=ca.crt="$pki/ca.crt" \
+    --from-file=tls.crt="$pki/${s##*:}.crt" --from-file=tls.key="$pki/${s##*:}.key"
+done
+cat >"$tmp/values.yaml" <<YAML
+image: { registry: chart-test.local, tag: "$version", pullPolicy: Never }
+secrets:
+  values:
+    BGPX_POSTGRES_DSN: postgres://bgpx:test@databases.outside.svc/bgpx?sslmode=disable
+    BGPX_CLICKHOUSE_DSN: clickhouse://bgpx:test@databases.outside.svc:9000/bgpx
+    BGPX_SECRET_KEY: $(head -c 32 /dev/urandom | base64)
+web: { replicas: 1, resources: { requests: { cpu: 10m } } }
+ingest: { resources: { requests: { cpu: 10m } } }
+jobs: { resources: { requests: { cpu: 10m } } }
+collectors:
+  - id: kind-1
+    location: Test cluster
+    asn: 64500
+    routerID: 192.0.2.10
+    service: { type: ClusterIP }
+    resources: { requests: { cpu: 10m, memory: 64Mi } }
+    spool: { size: 1Gi, maxBytes: 900000000 }
+    config: { bgp: { neighbors: [{ name: frr1, address: 10.244.0.0/16, asn: 64500, location: Test cluster, families: [ipv4-unicast] }] } }
+YAML
+helm upgrade --install t deploy/helm/bgpexplorer -n bgpx -f "$tmp/values.yaml" --wait --timeout 5m
+echo test-password | k exec -i deploy/t-bgpexplorer-web -- /bgpx-server user create admin admin
+
+collector=$(k get svc t-bgpexplorer-collector-kind-1 -o jsonpath='{.spec.clusterIP}')
+kubectl -n outside create configmap frr --from-literal=daemons=$'bgpd=yes\nbgpd_options="-A 127.0.0.1"\nzebra_options="-A 127.0.0.1"' \
+  --from-literal=vtysh.conf='' --from-literal=frr.conf="router bgp 64500
+ bgp router-id 10.0.0.1
+ no bgp network import-check
+ neighbor $collector remote-as 64500
+ address-family ipv4 unicast
+  network 203.0.113.0/24
+ exit-address-family"
+kubectl -n outside apply -f - <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: { name: frr }
+spec:
+  containers:
+    - name: frr
+      image: quay.io/frrouting/frr:10.4.1
+      command: [sh, -c, "cp /conf/* /etc/frr/ && chown -R frr:frr /etc/frr && exec /usr/lib/frr/docker-start"]
+      securityContext: { capabilities: { add: [NET_ADMIN, NET_RAW, SYS_ADMIN] } }
+      volumeMounts: [{ name: conf, mountPath: /conf }]
+  volumes: [{ name: conf, configMap: { name: frr } }]
+YAML
+
+k port-forward svc/t-bgpexplorer-web 18080:80 >/dev/null 2>&1 &
+forward=$!
+api=http://127.0.0.1:18080/api/v1
+for _ in $(seq 90); do
+  sleep 2
+  curl -fsS -c "$tmp/jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"test-password"}' "$api/auth/login" >/dev/null 2>&1 || continue
+  curl -fsS -b "$tmp/jar" -o "$tmp/answer" "$api/routes/routers?address=203.0.113.9" 2>/dev/null || continue
+  if grep -q '"prefix":"203.0.113.0/24"' "$tmp/answer"; then
+    grep -q '"location":"Test cluster"' "$tmp/answer"
+    helm upgrade t deploy/helm/bgpexplorer -n bgpx -f "$tmp/values.yaml" --set settings.BGPX_RETENTION_DAYS=30 --wait --timeout 5m >/dev/null
+    echo "The chart works: the route of the router was found, and an upgrade went through."
+    exit 0
+  fi
+done
+echo "The route of the router did not arrive." >&2
+exit 1

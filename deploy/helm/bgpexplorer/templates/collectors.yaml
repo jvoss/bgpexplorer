@@ -1,0 +1,117 @@
+{{- $name := include "bgpx.fullname" . }}
+{{- range $own := .Values.collectors }}
+{{- $c := mergeOverwrite (deepCopy $.Values.collectorDefaults) (deepCopy $own) }}
+{{- $full := printf "%s-collector-%s" $name $c.id }}
+{{- $labels := printf "%s\nbgpexplorer/collector: %s" (include "bgpx.labels" (list $ "collector")) $c.id }}
+{{- $selector := dict "app.kubernetes.io/instance" $.Release.Name "bgpexplorer/collector" $c.id }}
+{{- $bgp := dict "asn" (int64 $c.asn) "router_id" $c.routerID }}
+{{- $config := dict "id" $c.id "location" ($c.location | default "") "bgp" $bgp
+      "server" (dict "address" (printf "%s-ingest.%s.svc:%v" $name $.Release.Namespace $.Values.ingest.service.port) "ca" "/etc/bgpx-tls/ca.crt" "cert" "/etc/bgpx-tls/tls.crt" "key" "/etc/bgpx-tls/tls.key")
+      "spool" (dict "dir" "/var/lib/bgpx" "max_bytes" (int64 $c.spool.maxBytes)) "metrics" (dict "listen" "0.0.0.0:9101") }}
+{{- if $c.bmp }}{{ $_ := set $config "bmp" (dict "listen" "0.0.0.0:11019") }}{{ end }}
+{{- $file := toYaml (mergeOverwrite $config ($c.config | default dict)) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+data:
+  collector.yaml: |
+    {{- $file | nindent 4 }}
+---
+# Never more than one replica: an ID belongs to one process.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $full }}
+  selector: { matchLabels: {{ toJson $selector }} }
+  template:
+    metadata:
+      labels: {{- $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ $file | sha256sum }}
+        {{- with $.Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      {{- include "bgpx.pullSecrets" $ | nindent 6 }}
+      {{- if $c.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+        {{- if not $c.hostNetwork }}
+        sysctls: [{ name: net.ipv4.ip_unprivileged_port_start, value: "179" }] # Port 179 without root.
+        {{- end }}
+      containers:
+        - name: collector
+          image: "{{ $.Values.image.registry }}/bgpx-collector:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [-config, /etc/bgpx/collector.yaml]
+          ports:
+            - { name: bgp, containerPort: 179 }
+            {{- if $c.bmp }}
+            - { name: bmp, containerPort: 11019 }
+            {{- end }}
+            - { name: metrics, containerPort: 9101 }
+          livenessProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 15, timeoutSeconds: 5, failureThreshold: 4 }
+          readinessProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 5 }
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{ include "bgpx.containerSecurity" $ }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/bgpx, readOnly: true }
+            - { name: tls, mountPath: /etc/bgpx-tls, readOnly: true }
+            - { name: spool, mountPath: /var/lib/bgpx }
+      volumes:
+        - name: config
+          configMap: { name: {{ $full }} }
+        - name: tls
+          secret: { secretName: {{ $c.tlsSecret | default (printf "%s-tls" $full) }} }
+      {{- with $c.nodeSelector }}
+      nodeSelector: {{ toJson . }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations: {{ toJson . }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata: { name: spool }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $c.spool.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: { requests: { storage: {{ $c.spool.size }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels: {{- $labels | nindent 4 }}
+  {{- with $c.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $c.service.type }}
+  {{- if ne $c.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ $c.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with $c.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  selector: {{ toJson $selector }}
+  ports:
+    - { name: bgp, port: 179, targetPort: bgp }
+    {{- if $c.bmp }}
+    - { name: bmp, port: 11019, targetPort: bmp }
+    {{- end }}
+{{- end }}

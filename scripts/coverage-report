@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Turns the coverage of the Go and web tests into Markdown, for a pull request.
+
+scripts/coverage-report GO_FILE WEB_SUMMARY [--save FILE] [--base FILE]
+"""
+import argparse, json, os
+
+p = argparse.ArgumentParser()
+p.add_argument("go")
+p.add_argument("web")
+p.add_argument("--save", help="write the numbers here, for later comparisons")
+p.add_argument("--base", help="numbers of the main branch, if there are any")
+a = p.parse_args()
+LIMIT = 85
+
+now = {"go": {}, "web": {}}
+if os.path.exists(a.go):
+    for line in open(a.go):
+        pct, name = line.split()[:2]
+        now["go"][name] = float(pct.rstrip("%"))
+if os.path.exists(a.web):
+    total = json.load(open(a.web))["total"]
+    now["web"] = {k: round(total[k]["pct"], 1) for k in ("statements", "branches", "functions", "lines")}
+if a.save:
+    json.dump(now, open(a.save, "w"))
+base = json.load(open(a.base)) if a.base and os.path.exists(a.base) else {"go": {}, "web": {}}
+
+
+def row(part, name, label=None):
+    pct, was = now[part][name], base[part].get(name)
+    diff = "" if was is None else f"{pct - was:+.1f}" if abs(pct - was) >= 0.05 else "0"
+    return f"| {label or name} | {pct:.1f}% | {diff} | {'pass' if pct >= LIMIT else '**too low**'} |"
+
+
+head = "|  | Coverage | Change | |\n| --- | ---: | ---: | --- |"
+print("<!-- coverage -->\n## Coverage\n")
+print(f"At least {LIMIT}% is needed, for each Go package too.\n")
+print(head)
+if "total" in now["go"]:
+    print(row("go", "total", "Go"))
+for k in now["web"]:
+    print(row("web", k, f"Web {k}"))
+if not now["go"] or not now["web"]:
+    print("\nSome tests did not finish, so numbers are missing. The log says why.")
+packages = [n for n in now["go"] if n != "total"]
+changed = [n for n in packages if now["go"][n] < LIMIT or n not in base["go"] and base["go"] or n in base["go"] and abs(now["go"][n] - base["go"][n]) >= 0.05]
+if changed:
+    print("\n**Packages that changed or are too low**\n\n" + head)
+    print("\n".join(row("go", n, f"`{n}`") for n in changed))
+if packages:
+    print(f"\n<details><summary>All {len(packages)} packages</summary>\n\n" + head)
+    print("\n".join(row("go", n, f"`{n}`") for n in packages))
+    print("\n</details>")

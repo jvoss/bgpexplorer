@@ -15,6 +15,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/jvoss/bgpexplorer/internal/pki"
 )
 
 // Logger returns a JSON logger. LOG_LEVEL selects the level.
@@ -78,8 +80,13 @@ func ServeTLS(ctx context.Context, addr string, h http.Handler, cert, key string
 	defer stop()
 	serve := func() error { return srv.Serve(l) }
 	if cert != "" {
-		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-		serve = func() error { return srv.ServeTLS(l, cert, key) }
+		pair, err := pki.NewKeyPair(cert, key)
+		if err != nil {
+			_ = l.Close()
+			return fmt.Errorf("serve HTTP: %w", err)
+		}
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: pair.ForServer}
+		serve = func() error { return srv.ServeTLS(l, "", "") }
 	}
 	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve HTTP: %w", err)
