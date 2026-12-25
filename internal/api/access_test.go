@@ -108,14 +108,16 @@ func TestPublicView(t *testing.T) {
 		Paths map[string]map[string]struct{ OperationID string }
 	}
 	require.NoError(t, json.Unmarshal([]byte(doc), &spec))
-	open := []string{}
+	open, host := []string{}, 0
 	for path, ops := range spec.Paths {
 		for method, op := range ops {
+			host++ // Of its own, or the limit on requests would answer.
 			if op.OperationID == "stream" {
 				continue // It would not end.
 			}
 			p := strings.ReplaceAll(strings.ReplaceAll(path, "{id}", "1"), "{by}", "vni")
-			if w := e.do(&req{method: strings.ToUpper(method), path: p, from: "192.0.2.77"}); w.Code != 401 {
+			if w := e.do(&req{method: strings.ToUpper(method), path: p, from: fmt.Sprintf("192.0.2.%d", host)}); w.Code != 401 {
+				require.NotEqual(t, 429, w.Code, "it says nothing about access")
 				open = append(open, op.OperationID)
 			}
 		}

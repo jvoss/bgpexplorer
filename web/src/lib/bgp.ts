@@ -105,13 +105,32 @@ export const KINDS: Record<string, { name: string; help: string }> = {
     name: "Unusual exit location",
     help: "A router sends most traffic out at another location than the others next to it. For networks that want one exit for each location",
   },
+  "own-prefix-invalid": { name: "Your prefix is RPKI invalid", help: "Others may drop a prefix that you announce" },
+  "own-prefix-uncovered": { name: "Your prefix lost its ROA", help: "A ROA protected this prefix and is gone" },
+  "aspa-invalid": {
+    name: "AS path not authorized",
+    help: "A network passed on a route although the network before it does not name it as a provider (ASPA)",
+  },
+  "unassigned-space": { name: "Unassigned addresses", help: "A route to addresses that no registry has given out" },
   "session-down": { name: "Session down", help: "A monitored session ended" },
   "session-flapping": { name: "Session flapping", help: "A session keeps resetting" },
   "collector-offline": { name: "Collector offline", help: "A collector stopped reporting" },
 };
 /** How the kinds are sorted for people who choose what to watch. */
 export const KIND_GROUPS: [title: string, kinds: string[]][] = [
-  ["Internet routing", ["origin-change", "sub-prefix-origin", "rpki-invalid", "route-leak", "filter-hygiene"]],
+  [
+    "Internet routing",
+    [
+      "origin-change",
+      "sub-prefix-origin",
+      "rpki-invalid",
+      "route-leak",
+      "aspa-invalid",
+      "unassigned-space",
+      "filter-hygiene",
+    ],
+  ],
+  ["Your own prefixes", ["own-prefix-invalid", "own-prefix-uncovered"]],
   [
     "Inside the network",
     ["egress-shift", "egress-down", "location-outlier", "default-route-lost", "mass-withdrawal", "table-growth"],
@@ -119,6 +138,12 @@ export const KIND_GROUPS: [title: string, kinds: string[]][] = [
   ["Stability", ["route-flapping", "update-storm", "session-down", "session-flapping", "collector-offline"]],
   ["VPN and EVPN", ["customer-leak", "unknown-route-target", "duplicate-ip", "mac-flapping"]],
 ];
+/** Why a kind stays quiet. */
+export const NEEDS: Record<string, string> = {
+  rpki: "Quiet, because no RPKI data is loaded",
+  aspa: "Quiet, because the RPKI data holds no ASPA records",
+  unassigned: "Quiet, because no list of unassigned addresses is loaded",
+};
 export const kindName = (k: string): string => KINDS[k]?.name ?? k;
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/\d{1,2})?$/;

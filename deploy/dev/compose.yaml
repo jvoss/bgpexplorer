@@ -53,6 +53,7 @@ services:
       BGPX_INGEST_KEY: /var/lib/bgpx/pki/server.key
       BGPX_RPKI_SOURCE: /var/lib/bgpx/roas.json
       BGPX_RPKI_REFRESH_MINUTES: "5"
+      BGPX_UNASSIGNED_SPACE_SOURCES: /var/lib/bgpx/unassigned.txt
       BGPX_SECRET_KEY: a key for the lab that is not a secret
       BGPX_RETENTION_DAYS: "${RETENTION:-7}"
     volumes: ["lab:/var/lib/bgpx:ro"]
@@ -84,7 +85,7 @@ services:
     image: bgpx-sim:dev
     depends_on: [collector-1, collector-2, server]
     network_mode: service:network
-    environment: { SIM_USER: admin, SIM_PASSWORD: "${PASSWORD:-explorethelab}" }
+    environment: { SIM_USER: simulator, SIM_PASSWORD: "${PASSWORD:-explorethelab}" }
     command:
       - -bgp=127.0.0.1:179
       - -bgp2=127.0.0.1:1179

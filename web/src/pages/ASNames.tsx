@@ -13,10 +13,11 @@ function NameForm({ of, onClose }: { of: ASRange | undefined; onClose: () => voi
   const [last, setLast] = useState(of === undefined || of.last === of.first ? "" : String(of.last));
   const [name, setName] = useState(of?.name ?? "");
   const [description, setDescription] = useState(of?.description ?? "");
+  const [ours, setOurs] = useState(of?.ours ?? false);
   const queries = useQueryClient();
   const save = useMutation({
     mutationFn: () => {
-      const body = { first: Number(first), name, description, ...(last !== "" && { last: Number(last) }) };
+      const body = { first: Number(first), name, description, ours, ...(last !== "" && { last: Number(last) }) };
       return of === undefined
         ? call(client.POST("/api/v1/as-names/own", { body }))
         : call(client.PUT("/api/v1/as-names/own/{id}", { params: { path: { id: of.id } }, body }));
@@ -44,6 +45,13 @@ function NameForm({ of, onClose }: { of: ASRange | undefined; onClose: () => voi
         />
         <TextField label="Name" value={name} onChange={setName} required />
         <TextField label="Description" value={description} onChange={setDescription} />
+        <label className="check">
+          <input type="checkbox" checked={ours} onChange={(e) => setOurs(e.target.checked)} />
+          <span>
+            One of our own networks
+            <span className="hint">Its prefixes are watched under Insights</span>
+          </span>
+        </label>
         <div className="actions">
           <button type="button" onClick={onClose}>
             Cancel
@@ -163,6 +171,7 @@ export function ASNames() {
                       cell: (r) => (r.first === r.last ? <Find q={`AS${r.first}`}>{numbers(r)}</Find> : numbers(r)),
                     },
                     { head: "Name", sort: (r) => r.name, cell: (r) => r.name },
+                    { head: "Whose", sort: (r) => (r.ours ? 0 : 1), cell: (r) => (r.ours ? "Ours" : "") },
                     { head: "Description", wide: true, cell: (r) => r.description },
                     ...(operator
                       ? [

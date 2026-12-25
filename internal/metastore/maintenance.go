@@ -1,0 +1,70 @@
+package metastore
+
+import (
+	"context"
+	"time"
+)
+
+// Maintenance is planned work, during which alerts wait.
+type Maintenance struct {
+	ID        int64     `db:"id" json:"id"`
+	Name      string    `db:"name" json:"name"`
+	StartsAt  time.Time `db:"starts_at" json:"starts_at"`
+	EndsAt    time.Time `db:"ends_at" json:"ends_at"`
+	Routers   []string  `db:"routers" json:"routers"`
+	Locations []string  `db:"locations" json:"locations"`
+	CreatedBy string    `db:"created_by" json:"created_by"`
+}
+
+const maintenanceColumns = "id, name, starts_at, ends_at, routers, locations, created_by"
+
+// Maintenance lists planned work that has not been over for longer than the
+// given time, the next first.
+func (s *Store) Maintenance(ctx context.Context, past time.Duration) ([]Maintenance, error) {
+	return collect[Maintenance](ctx, s, "SELECT "+maintenanceColumns+" FROM maintenance WHERE ends_at > now() - $1::interval ORDER BY starts_at, id", past)
+}
+
+// SaveMaintenance adds planned work, or replaces the one with its ID.
+func (s *Store) SaveMaintenance(ctx context.Context, m *Maintenance) (Maintenance, error) {
+	if m.ID == 0 {
+		return one[Maintenance](ctx, s, "INSERT INTO maintenance (name, starts_at, ends_at, routers, locations, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING "+maintenanceColumns,
+			m.Name, m.StartsAt, m.EndsAt, m.Routers, m.Locations, m.CreatedBy)
+	}
+	return one[Maintenance](ctx, s, "UPDATE maintenance SET name = $1, starts_at = $2, ends_at = $3, routers = $4, locations = $5 WHERE id = $6 RETURNING "+maintenanceColumns,
+		m.Name, m.StartsAt, m.EndsAt, m.Routers, m.Locations, m.ID)
+}
+
+// DeleteMaintenance removes planned work. What waited for its end is sent soon.
+func (s *Store) DeleteMaintenance(ctx context.Context, id int64) error {
+	return s.exec(ctx, "DELETE FROM maintenance WHERE id = $1", id)
+}
+
+// HoldAlerts remembers anomalies that a rule keeps to itself for now.
+func (s *Store) HoldAlerts(ctx context.Context, rule int64, anomalies []int64) error {
+	if len(anomalies) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, "INSERT INTO held_alerts SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING", rule, anomalies)
+	return wrap("hold alerts", err)
+}
+
+// ReleaseAlerts forgets held anomalies, and says which of them were held.
+func (s *Store) ReleaseAlerts(ctx context.Context, rule int64, anomalies []int64) ([]int64, error) {
+	if len(anomalies) == 0 {
+		return nil, nil
+	}
+	type row struct {
+		ID int64 `db:"anomaly_id"`
+	}
+	rows, err := collect[row](ctx, s, "DELETE FROM held_alerts WHERE rule_id = $1 AND anomaly_id = ANY($2) RETURNING anomaly_id", rule, anomalies)
+	out := make([]int64, len(rows))
+	for i, r := range rows {
+		out[i] = r.ID
+	}
+	return out, err
+}
+
+// HeldAlerts returns the anomalies that a rule holds and that are still open.
+func (s *Store) HeldAlerts(ctx context.Context, rule int64, limit int) ([]Anomaly, error) {
+	return collect[Anomaly](ctx, s, "SELECT "+anomalyColumns+" FROM anomalies WHERE status = 'open' AND id IN (SELECT anomaly_id FROM held_alerts WHERE rule_id = $1) ORDER BY id LIMIT $2", rule, limit)
+}

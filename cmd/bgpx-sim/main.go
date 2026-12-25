@@ -150,6 +150,13 @@ func seed(ctx context.Context, api string, vpns int) error {
 	if err := post("/api/v1/as-names/own/import", sim.ASNames()); err != nil {
 		return err
 	}
+	own, public := sim.Communities()
+	if err := post("/api/v1/communities/own/import", own); err != nil {
+		return err
+	}
+	if err := send(http.MethodPut, "/api/v1/communities/public", map[string]any{"list": public}); err != nil {
+		return err
+	}
 	neighbors, locations := sim.Peering()
 	if err := post("/api/v1/locations/import", locations); err != nil {
 		return err

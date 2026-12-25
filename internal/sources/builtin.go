@@ -311,3 +311,116 @@ func (r *PeeringDB) LookupAS(ctx context.Context, asn uint32) (*PublicAS, error)
 	}
 	return out, nil
 }
+
+// IRRExplorer compares routing registries with the routing table.
+type IRRExplorer struct {
+	*Client
+	Base string
+}
+
+// Info describes the source.
+func (*IRRExplorer) Info() SourceInfo {
+	return SourceInfo{"irrexplorer", "IRR Explorer", "Whether route objects in the routing registries match what is announced, from NLNOG", "irrexplorer.nlnog.net"}
+}
+
+// LookupPrefix asks for the route objects of a prefix.
+func (r *IRRExplorer) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicPrefix, error) {
+	var a []struct {
+		Prefix  netip.Prefix `json:"prefix"`
+		Origins []uint32     `json:"bgpOrigins"`
+		Routes  map[string][]struct {
+			ASN uint32 `json:"asn"`
+		} `json:"irrRoutes"`
+		Messages []struct {
+			Text string `json:"text"`
+		} `json:"messages"`
+	}
+	if err := r.get(ctx, r.Base+"/api/prefixes/prefix/"+p.String(), &a); err != nil {
+		return nil, err
+	}
+	for _, x := range a {
+		if x.Prefix != p {
+			continue
+		}
+		out := &PublicPrefix{Prefix: p, Origins: []PublicOrigin{}, MoreSpecific: []PublicOrigin{}, Paths: []PublicPath{}, Facts: []PublicFact{}}
+		for _, db := range slices.Sorted(maps.Keys(x.Routes)) {
+			var as []string
+			for _, o := range x.Routes[db] {
+				if n := "AS" + strconv.FormatUint(uint64(o.ASN), 10); !slices.Contains(as, n) {
+					as = append(as, n)
+				}
+			}
+			out.Facts = append(out.Facts, PublicFact{"Route object in " + db, strings.Join(as, ", ")})
+		}
+		if len(x.Routes) == 0 {
+			out.Facts = append(out.Facts, PublicFact{"Route objects", "none"})
+		}
+		for _, m := range x.Messages {
+			out.Facts = append(out.Facts, PublicFact{"Verdict", m.Text})
+		}
+		return out, nil
+	}
+	return nil, ErrUnknown
+}
+
+type port struct {
+	IX   int64  `json:"ix_id"`
+	LAN  int64  `json:"ixlan_id"`
+	Name string `json:"name"`
+	ASN  uint32 `json:"asn"`
+}
+
+// Meet returns the exchanges of a network, and which other networks are at them.
+func (r *PeeringDB) Meet(ctx context.Context, asn uint32) (exchanges map[int64]string, members map[uint32][]int64, err error) {
+	var own, all struct {
+		Data []port `json:"data"`
+	}
+	if err := r.get(ctx, r.Base+"/api/netixlan?asn="+strconv.FormatUint(uint64(asn), 10), &own); err != nil {
+		return nil, nil, err
+	}
+	exchanges, members = map[int64]string{}, map[uint32][]int64{}
+	lans := map[string]bool{}
+	for _, p := range own.Data {
+		exchanges[p.IX] = p.Name
+		lans[strconv.FormatInt(p.LAN, 10)] = true
+	}
+	if len(lans) == 0 {
+		return nil, nil, ErrUnknown
+	}
+	for some := range slices.Chunk(slices.Sorted(maps.Keys(lans)), 50) {
+		all.Data = nil
+		if err := r.get(ctx, r.Base+"/api/netixlan?fields=asn,ix_id&ixlan_id__in="+strings.Join(some, ","), &all); err != nil {
+			return nil, nil, err
+		}
+		for _, p := range all.Data {
+			if p.ASN != asn && !slices.Contains(members[p.ASN], p.IX) {
+				members[p.ASN] = append(members[p.ASN], p.IX)
+			}
+		}
+	}
+	return exchanges, members, nil
+}
+
+// Policies returns the peering policies of networks.
+func (r *PeeringDB) Policies(ctx context.Context, asns []uint32) (map[uint32]string, error) {
+	out := map[uint32]string{}
+	for some := range slices.Chunk(asns, 100) {
+		var a struct {
+			Data []struct {
+				ASN    uint32 `json:"asn"`
+				Policy string `json:"policy_general"`
+			} `json:"data"`
+		}
+		names := make([]string, len(some))
+		for i, n := range some {
+			names[i] = strconv.FormatUint(uint64(n), 10)
+		}
+		if err := r.get(ctx, r.Base+"/api/net?fields=asn,policy_general&asn__in="+strings.Join(names, ","), &a); err != nil {
+			return nil, err
+		}
+		for _, n := range a.Data {
+			out[n.ASN] = n.Policy
+		}
+	}
+	return out, nil
+}

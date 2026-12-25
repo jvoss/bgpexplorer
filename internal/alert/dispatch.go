@@ -88,6 +88,10 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	quiet, err := d.quiet(ctx, now)
+	if err != nil {
+		return err
+	}
 	var g errgroup.Group
 	g.SetLimit(4)
 	for i := range rules {
@@ -104,7 +108,7 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 			dest = &dests[at]
 		}
 		g.Go(func() error {
-			if err := d.rule(ctx, r, dest, now); err != nil && ctx.Err() == nil {
+			if err := d.rule(ctx, r, dest, now, quiet); err != nil && ctx.Err() == nil {
 				d.sent.WithLabelValues("failed").Inc()
 				delay := min(5*time.Second<<min(r.Failures, 10), maxDelay)
 				d.log.Warn("could not deliver alerts", "rule", r.Name, "error", err, "retry_in", delay)
@@ -116,7 +120,7 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 	return g.Wait() //nolint:wrapcheck // wrapped by the store
 }
 
-func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *metastore.AlertDestination, now time.Time) error {
+func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *metastore.AlertDestination, now time.Time, quiet *planned) error {
 	var target *Target
 	limit, name := webhookBatch, ""
 	if dest != nil {
@@ -132,9 +136,17 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 			limit = singleBatch
 		}
 	}
+	if r.Source == SourceAnomaly {
+		if err := d.release(ctx, r, dest, target, name, limit, quiet); err != nil {
+			return err
+		}
+	}
 	for range maxPages {
 		events, at, id, more, err := d.next(ctx, r, now, limit)
 		if err != nil {
+			return err
+		}
+		if events, err = d.hold(ctx, r, events, quiet); err != nil {
 			return err
 		}
 		if len(events) > 0 {

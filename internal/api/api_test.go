@@ -25,6 +25,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/bogons"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -45,6 +46,7 @@ type env struct {
 	routes *routestore.Store
 	meta   *metastore.Store
 	rpki   *rpki.Validator
+	bogons *bogons.Set
 	feed   *testdb.Feed
 	keys   map[auth.Role]string
 }
@@ -52,13 +54,13 @@ type env struct {
 func setup(t *testing.T) *env {
 	soon := time.Now().Add(time.Hour)
 	t.Helper()
-	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, keys: map[auth.Role]string{}}
+	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, bogons: &bogons.Set{}, keys: map[auth.Role]string{}}
 	cfg := api.Config{PersonalKeys: true, KeysPauseAfter: 90 * 24 * time.Hour, Proxy: &sso.Proxy{UserHeader: "X-Remote-User", GroupsHeader: "X-Remote-Groups", From: []netip.Prefix{netip.MustParsePrefix("10.8.0.1/32")}}, Roles: sso.Roles{Viewers: []string{"noc"}, Admins: []string{"net-admins"}}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
 	box, err := alert.NewBox(strings.Repeat("k", 32))
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
 	require.NoError(t, err)
-	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), NetBox: netbox.New(e.meta, box, prometheus.NewRegistry()), Outside: sources.NewSet([]sources.Source{fakeSource{}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Bogons: e.bogons, Box: box, Sender: sender, Hub: e.hub(), NetBox: netbox.New(e.meta, box, prometheus.NewRegistry()), Outside: sources.NewSet([]sources.Source{fakeSource{}, &sources.PeeringDB{Client: &sources.Client{HTTP: http.DefaultClient}, Base: exchanges(t)}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {

@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ApiError } from "./lib/api";
-import { meQuery, signInReason } from "./lib/session";
+import { meQuery, useSignIn } from "./lib/session";
 import { Login } from "./pages/Login";
 import { makeRouter } from "./router";
 import { Load } from "./ui/base";
@@ -25,8 +25,9 @@ export function makeClient(): QueryClient {
 
 function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
   const me = useQuery(meQuery);
+  const signIn = useSignIn();
   if (me.error instanceof ApiError && me.error.status === 401) return <Login />;
-  if (me.data?.role === "guest" && signInReason() !== null) return <Login />;
+  if (me.data?.role === "guest" && signIn !== null) return <Login />;
   return <Load of={me}>{() => <RouterProvider router={router} />}</Load>;
 }
 

@@ -50,6 +50,8 @@ type Candidate struct {
 	Route    routestore.Route `json:"route"`
 	Verdict  bestpath.Verdict `json:"verdict"`
 	Selected bool             `json:"selected"`
+	ASPA     string           `json:"aspa,omitempty" enum:"valid,invalid,not-found,unknown" doc:"Whether the AS path agrees with what networks publish about their providers. not-found means that too few of them did"`
+	Leaker   uint32           `json:"leaker,omitempty" doc:"The AS that should not have passed the route on, for an invalid path"`
 }
 
 // Hop is one router on the way.
@@ -269,7 +271,7 @@ func (n *node) choose() {
 		received = chosen
 	}
 	for i := range received {
-		n.Candidates = append(n.Candidates, Candidate{received[i], verdicts[i], slices.ContainsFunc(n.Selected, func(s routestore.Route) bool {
+		n.Candidates = append(n.Candidates, Candidate{Route: received[i], Verdict: verdicts[i], Selected: slices.ContainsFunc(n.Selected, func(s routestore.Route) bool {
 			return same(&s, &received[i])
 		})})
 	}

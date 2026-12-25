@@ -6,8 +6,10 @@ import { Analytics } from "./pages/Analytics";
 import { Anomalies } from "./pages/Anomalies";
 import { ASNames } from "./pages/ASNames";
 import { Changes } from "./pages/Changes";
+import { Communities } from "./pages/Communities";
 import { Egress } from "./pages/Egress";
 import { Home } from "./pages/Home";
+import { Insights } from "./pages/Insights";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { Monitors } from "./pages/Monitors";
 import { Network } from "./pages/Network";
@@ -80,6 +82,13 @@ const network = createRoute({ ...at, path: "/network", component: Network });
 const peering = createRoute({ ...at, path: "/peering", component: Peering });
 const egress = createRoute({ ...at, path: "/egress", component: Egress });
 const asNames = createRoute({ ...at, path: "/as-names", component: ASNames });
+const communities = createRoute({ ...at, path: "/communities", component: Communities });
+const insights = createRoute({
+  ...at,
+  path: "/insights/$part",
+  component: Insights,
+  validateSearch: (r: Raw) => texts(r, "router", "asn"),
+});
 const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
 const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
 const monitors = createRoute({ ...at, path: "/monitors", component: Monitors });
@@ -106,6 +115,8 @@ export const routeTree = root.addChildren([
   peering,
   egress,
   asNames,
+  communities,
+  insights,
   analytics,
   anomalies,
   monitors,

@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ASName, call, client, type Peer, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
-import { communityHelp, evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
+import { evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
+import { useCommunity } from "../lib/communities";
 import { stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
@@ -47,6 +48,16 @@ export function AS({ n, q = `AS${n}` }: { n: number; q?: string }) {
       <Find q={q}>AS{n}</Find>
       {brief(name) !== "" && <span className="hint">{brief(name)}</span>}
     </span>
+  );
+}
+
+/** A community that leads to its routes, with its meaning beside it. */
+export function Community({ of }: { of: string }) {
+  const text = useCommunity(of);
+  return (
+    <>
+      <Find q={`community:${of}`}>{of}</Find> {text !== "" && <span className="hint">{text}</span>}
+    </>
   );
 }
 
@@ -220,7 +231,7 @@ export function Anatomy({ route: r }: { route: Route }) {
               <ul>
                 {r.communities.map((c) => (
                   <li key={c}>
-                    <Find q={`community:${c}`}>{c}</Find> <span className="hint">{communityHelp(c)}</span>
+                    <Community of={c} />
                   </li>
                 ))}
               </ul>
@@ -231,7 +242,7 @@ export function Anatomy({ route: r }: { route: Route }) {
               <ul>
                 {r.large_communities.map((c) => (
                   <li key={c}>
-                    <Find q={`community:${c}`}>{c}</Find>
+                    <Community of={c} />
                   </li>
                 ))}
               </ul>

@@ -6,7 +6,7 @@ import { fromInput, plural, short, stamp, toInput } from "../lib/format";
 import { LiveProvider, useLive } from "../lib/live";
 import { overviewQuery } from "../lib/queries";
 import { asSearch } from "../lib/scope";
-import { type Access, meQuery, SIGN_IN, useAccess, useCan } from "../lib/session";
+import { type Access, askToSignIn, meQuery, useAccess, useCan } from "../lib/session";
 import { Empty, Notice, Status } from "./base";
 import { Icon, type IconName } from "./Icon";
 import { Mascot } from "./Mascot";
@@ -19,12 +19,14 @@ const SECTIONS: [to: string, name: string, icon: IconName][][] = [
     ["/vrfs", "VRFs", "vrf"],
     ["/route-targets", "Route targets", "target"],
     ["/as-names", "AS names", "tag"],
+    ["/communities", "Communities", "label"],
   ],
   [
     ["/network", "Network", "network"],
     ["/peering", "Peering", "plug"],
     ["/egress", "Egress", "egress"],
     ["/analytics", "Analytics", "chart"],
+    ["/insights/prefixes", "Insights", "bulb"],
     ["/anomalies", "Anomalies", "warning"],
     ["/monitors", "Monitors", "gauge"],
     ["/alerts", "Alerts", "bell"],
@@ -170,10 +172,10 @@ function Rail({ onLeave }: { onLeave: () => void }) {
         <Pulse />
         <div className="account">
           {access.guest ? (
-            <a href={SIGN_IN}>
+            <button type="button" className="link" onClick={() => askToSignIn()}>
               <Icon name="person" />
               Sign in
-            </a>
+            </button>
           ) : (
             <Link to="/settings" activeProps={{ "aria-current": "page" }} onClick={onLeave}>
               <Icon name="person" />
@@ -241,7 +243,9 @@ export function Shell() {
             ) : (
               <Empty title="Your access does not include this page">
                 {access.guest ? (
-                  <a href={SIGN_IN}>Sign in to see more</a>
+                  <button type="button" onClick={() => askToSignIn()}>
+                    Sign in to see more
+                  </button>
                 ) : (
                   <p>Ask an administrator to open it for you.</p>
                 )}

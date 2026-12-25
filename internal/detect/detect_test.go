@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/bogons"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -26,10 +27,11 @@ var (
 
 type lab struct {
 	*testdb.Feed
-	t    *testing.T
-	meta *metastore.Store
-	rpki *rpki.Validator
-	cfg  detect.Config
+	t     *testing.T
+	meta  *metastore.Store
+	rpki  *rpki.Validator
+	space bogons.Set
+	cfg   detect.Config
 }
 
 func newLab(t *testing.T) *lab {
@@ -42,7 +44,7 @@ func newLab(t *testing.T) *lab {
 
 func (l *lab) run() map[string][]metastore.Anomaly {
 	l.t.Helper()
-	require.NoError(l.t, detect.New(l.Store, l.meta, l.rpki, l.cfg, quiet).Run(l.t.Context(), time.Now()))
+	require.NoError(l.t, detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet).Run(l.t.Context(), time.Now()))
 	as, err := l.meta.Anomalies(l.t.Context(), metastore.AnomalyFilter{Limit: 100})
 	require.NoError(l.t, err)
 	out := map[string][]metastore.Anomaly{}
@@ -214,7 +216,7 @@ func TestInternalRouting(t *testing.T) {
 	l := newLab(t)
 	l.cfg.MinRoutes = 3
 	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindOutlier, true, "admin"))
-	d := detect.New(l.Store, l.meta, l.rpki, l.cfg, quiet)
+	d := detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
 	const edge1, edge2 = "10.255.1.1", "10.255.1.2"
 	l.router("edge1", 1, "Frankfurt", edge1, 4, true)
 	l.router("edge2", 2, "Amsterdam", edge2, 4, true)
@@ -253,4 +255,39 @@ func TestInternalRouting(t *testing.T) {
 
 	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindEgressDown, false, "me"))
 	assert.Empty(t, kinds(now.Add(12 * time.Minute))[detect.KindEgressDown], "turned off, it stays quiet")
+}
+
+func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {
+	l := newLab(t)
+	require.NoError(t, l.meta.SaveASRanges(t.Context(), []metastore.ASRange{{First: 65000, Last: 65010, Name: "Us", Ours: true}}, false))
+	now := time.Now()
+	inside := testdb.Path("")
+	l.Announce(now.Add(-time.Minute), v4, "", "20.1.0.0/16", inside)
+	l.Announce(now.Add(-time.Minute), v4, "", "20.2.0.0/16", inside)
+	l.Announce(now.Add(-time.Minute), v4, "", "20.3.0.0/16", testdb.Path("2 30 1 10", 2, 30, 1, 10))
+	l.Announce(now.Add(-time.Minute), v4, "", "5.5.5.0/24", testdb.Path("2 666", 2, 666))
+	require.NoError(t, l.space.Load(strings.NewReader("5.5.0.0/16")))
+	roas := func(list string) {
+		require.NoError(t, l.rpki.Load(strings.NewReader(`{"roas":[`+list+`],"aspas":[{"customer":10,"providers":[1]},{"customer":30,"providers":[1,2]},{"customer":1,"providers":[0]},{"customer":2,"providers":[0]}]}`)))
+	}
+	roas(`{"asn":65000,"prefix":"20.1.0.0/16"},{"asn":1,"prefix":"20.2.0.0/16"}`)
+	d := detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	titles := func(at time.Time) map[string]string {
+		require.NoError(t, d.Run(t.Context(), at))
+		as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 100})
+		require.NoError(t, err)
+		out := map[string]string{}
+		for _, a := range as {
+			out[a.Kind] = a.Title
+		}
+		return out
+	}
+	got := titles(now)
+	assert.Equal(t, "Your prefix 20.2.0.0/16 from AS65000 is RPKI invalid, so others may drop it", got[detect.KindOwnInvalid])
+	assert.NotContains(t, got, detect.KindOwnUncovered)
+	assert.Contains(t, got[detect.KindPathInvalid], "AS30 passes on routes")
+	assert.Equal(t, "AS666 announces a prefix in address space that nobody was given", got[detect.KindUnassigned])
+	roas(`{"asn":1,"prefix":"20.2.0.0/16"}`)
+	got = titles(now.Add(6 * time.Minute))
+	assert.Equal(t, "Your prefix 20.1.0.0/16 has lost its ROA", got[detect.KindOwnUncovered])
 }

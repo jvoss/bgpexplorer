@@ -77,3 +77,34 @@ func TestRefresh(t *testing.T) {
 		assert.Equal(t, want, n, source)
 	}
 }
+
+func TestPath(t *testing.T) {
+	var v rpki.Validator
+	st, _ := v.Path([]uint32{1, 2})
+	assert.Equal(t, rpki.Unknown, st)
+	// 10 and 20 buy from 1 and 2. 1 and 2 have no providers. 30 buys from both.
+	require.NoError(t, v.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"10.0.0.0/8","maxLength":8}], "aspas":[
+		{"customer_asid":10,"providers":[1]},{"customer_asid":20,"providers":[2]},{"customer_asid":30,"providers":[1,2]},
+		{"customer":"AS1","providers":["AS0"]},{"customer":"AS2","providers":["AS0"]}]}`)))
+	assert.Equal(t, 5, v.ASPAs())
+	for _, c := range []struct {
+		path   []uint32
+		want   rpki.State
+		leaker uint32
+	}{
+		{nil, rpki.Valid, 0},
+		{[]uint32{10}, rpki.Valid, 0},
+		{[]uint32{1, 10}, rpki.Valid, 0},
+		{[]uint32{20, 2, 1, 10}, rpki.Valid, 0},         // Up, across, down.
+		{[]uint32{20, 20, 2, 1, 1, 10}, rpki.Valid, 0},  // Prepending says nothing.
+		{[]uint32{2, 30, 1, 10}, rpki.Invalid, 30},      // A customer between two providers.
+		{[]uint32{2, 99, 98, 97, 10}, rpki.Invalid, 97}, // 10 says that 97 is no provider of it.
+		{[]uint32{98, 97, 99}, rpki.NotFound, 0},
+	} {
+		st, leaker := v.Path(c.path)
+		assert.Equal(t, c.want, st, "%v", c.path)
+		assert.Equal(t, c.leaker, leaker, "%v", c.path)
+	}
+	require.Error(t, v.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"10.0.0.0/8"}],"aspas":[{"customer":"x"}]}`)))
+	require.Error(t, v.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"10.0.0.0/8"}],"aspas":[{"customer":1,"providers":["x"]}]}`)))
+}

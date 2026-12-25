@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
 import { ApiError, call, client } from "../lib/api";
-import { signInReason } from "../lib/session";
+import { askToSignIn, useSignIn } from "../lib/session";
 import { Mascot } from "../ui/Mascot";
 import { errorText, Notice, TextField } from "../ui/base";
 
@@ -18,6 +18,7 @@ export function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const queries = useQueryClient();
+  const why = useSignIn();
   const options = useQuery({
     queryKey: ["auth-options"],
     queryFn: () => call(client.GET("/api/v1/auth/options")),
@@ -26,7 +27,7 @@ export function Login() {
   const login = useMutation({
     mutationFn: () => call(client.POST("/api/v1/auth/login", { body: { username, password } })),
     onSuccess: (me) => {
-      if (signInReason() !== null) window.history.replaceState(null, "", "/");
+      askToSignIn(null);
       queries.setQueryData(["me"], me);
     },
   });
@@ -35,7 +36,7 @@ export function Login() {
     login.mutate();
   };
   const refused = login.error instanceof ApiError && login.error.status === 401;
-  const reason = REASONS[signInReason() ?? ""];
+  const reason = REASONS[why ?? ""];
   const sso = options.data?.sso;
   return (
     <main className="login">
@@ -72,7 +73,11 @@ export function Login() {
             </button>
           </>
         )}
-        {options.data?.public === true && <a href="/">Continue without signing in</a>}
+        {options.data?.public === true && (
+          <button type="button" className="link" onClick={() => askToSignIn(null)}>
+            Continue without signing in
+          </button>
+        )}
       </form>
     </main>
   );

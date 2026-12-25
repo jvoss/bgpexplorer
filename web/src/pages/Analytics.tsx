@@ -6,7 +6,7 @@ import { evpnType, FAMILIES, familyName } from "../lib/bgp";
 import { ago, count } from "../lib/format";
 import { Bars, Lines } from "../ui/Chart";
 import { Choice, Empty, Load, SelectField, Table } from "../ui/base";
-import { AS, Find, RouteLink } from "../ui/route";
+import { AS, Community, Find, RouteLink } from "../ui/route";
 
 const RANGES = [
   ["1", "1 h"],
@@ -38,7 +38,7 @@ const GROUPS: { by: By; title: string; label: (k: string) => React.ReactNode }[]
   { by: "transit_as", title: "Transit AS", label: as },
   { by: "neighbor_as", title: "Neighbor AS", label: as },
   { by: "next_hop", title: "Next hop", label: (k) => <Find q={`nh:${k}`}>{k}</Find> },
-  { by: "community", title: "Community", label: (k) => <Find q={`community:${k}`}>{k}</Find> },
+  { by: "community", title: "Community", label: (k) => <Community of={k} /> },
   { by: "route_target", title: "Route target", label: (k) => <Find q={`rt:${k}`}>{k}</Find> },
   { by: "prefix_length", title: "Prefix length", label: (k) => `/${k}` },
   { by: "as_path_length", title: "AS path length", label: (k) => (k === "0" ? "Local" : `${k} AS`) },

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/asnames"
+	"github.com/jvoss/bgpexplorer/internal/bogons"
+	"github.com/jvoss/bgpexplorer/internal/communities"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/fetch"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
@@ -108,6 +111,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	defer sender.Close()
 	reg := obs.Registry()
 	validator := &rpki.Validator{}
+	space := &bogons.Set{}
 	outside := sources.NewSet(sources.Builtin(), meta, reg)
 	g, ctx := errgroup.WithContext(ctx)
 	if c.RPKISource != "" {
@@ -137,12 +141,15 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 			obs.Keep(ctx, log, "health", func(ctx context.Context) { health.Run(ctx, hub, reg, log) })
 			return nil
 		})
+		if c.NoPasswords && len(c.SSORoles.Admins) == 0 {
+			log.Warn("passwords are off and BGPX_SSO_ADMINS is empty: only an access rule can make somebody an administrator")
+		}
 		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys,
 			KeysPauseAfter: time.Duration(c.KeyPauseDays) * 24 * time.Hour, Settings: c.Settings}
 		if c.SSO != nil {
 			ac.SSO = sso.New(c.SSO)
 		}
-		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, NetBox: netbox.New(meta, box, reg), Closing: ctx.Done()}, ac, reg, log)
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Bogons: space, Box: box, Sender: sender, Hub: hub, Outside: outside, NetBox: netbox.New(meta, box, reg), Closing: ctx.Done()}, ac, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -155,26 +162,47 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		in.Manage(hub, box)
 		g.Go(func() error { return serveIngest(ctx, c, in, log) })
 	}
-	if c.has(RoleJobs) && c.ASNamesSource != "" {
+	if len(c.UnassignedSources) > 0 {
 		g.Go(func() error {
-			obs.Keep(ctx, log, "AS names refresh", func(ctx context.Context) {
-				fetch.Repeat(ctx, "AS names", 24*time.Hour, log, func(ctx context.Context) (n int, err error) {
-					err = fetch.Load(ctx, c.ASNamesSource, func(r io.Reader) error {
-						names, err := asnames.Parse(r)
-						if err != nil {
-							return err
-						}
-						n = len(names)
-						return meta.LoadPublicASNames(ctx, names)
-					})
-					return n, err
+			obs.Keep(ctx, log, "unassigned space refresh", func(ctx context.Context) {
+				fetch.Repeat(ctx, "unassigned address space", 6*time.Hour, log, func(ctx context.Context) (int, error) {
+					err := loadAll(ctx, c.UnassignedSources, space.Load)
+					return space.Len(), err
 				})
 			})
 			return nil
 		})
 	}
 	if c.has(RoleJobs) {
-		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
+		daily := func(what, source string, load func(context.Context, io.Reader) (int, error)) {
+			if source == "" {
+				return
+			}
+			g.Go(func() error {
+				obs.Keep(ctx, log, what+" refresh", func(ctx context.Context) {
+					fetch.Repeat(ctx, what, 24*time.Hour, log, func(ctx context.Context) (n int, err error) {
+						err = fetch.Load(ctx, source, func(r io.Reader) (err error) { n, err = load(ctx, r); return err })
+						return n, err
+					})
+				})
+				return nil
+			})
+		}
+		daily("AS names", c.ASNamesSource, func(ctx context.Context, r io.Reader) (int, error) {
+			names, err := asnames.Parse(r)
+			if err != nil {
+				return 0, err
+			}
+			return len(names), meta.LoadPublicASNames(ctx, names)
+		})
+		daily("communities", c.CommunitiesSource, func(ctx context.Context, r io.Reader) (int, error) {
+			es, err := communities.Parse(r)
+			if err != nil {
+				return 0, err
+			}
+			return len(es), meta.LoadPublicCommunities(ctx, es)
+		})
+		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, space, c.Detect, log),
 			Monitors:  monitor.New(routes, meta, outside, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
 			Retention: c.Retention, AuditDays: c.AuditDays, UnusedDays: c.UnusedDays, Log: log, Stats: jobs.NewStats(reg)}
@@ -207,4 +235,23 @@ func serveIngest(ctx context.Context, c *Config, s *ingest.Server, log *slog.Log
 		return fmt.Errorf("serve collectors: %w", err)
 	}
 	return nil
+}
+
+// loadAll reads several sources before it hands them over, so that a failure
+// of one does not leave half of the data.
+func loadAll(ctx context.Context, from []string, load func(...io.Reader) error) error {
+	rs := make([]io.Reader, len(from))
+	for i, source := range from {
+		if err := fetch.Load(ctx, source, func(r io.Reader) error {
+			b, err := io.ReadAll(r)
+			if err != nil {
+				return fmt.Errorf("read list: %w", err)
+			}
+			rs[i] = bytes.NewReader(b)
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return load(rs...)
 }

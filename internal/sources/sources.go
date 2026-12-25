@@ -113,6 +113,7 @@ func Builtin() []Source {
 	return []Source{
 		&RIPEstat{Client: c, Base: "https://stat.ripe.net"}, &RouteViews{Client: c, Base: "https://api.routeviews.org"},
 		&RISLive{URL: "wss://ris-live.ripe.net/v1/ws/"}, &RDAP{Client: c, Base: "https://rdap.org"}, &PeeringDB{Client: c, Base: "https://www.peeringdb.com"},
+		&IRRExplorer{Client: c, Base: "https://irrexplorer.nlnog.net"},
 	}
 }
 
@@ -173,6 +174,9 @@ type Policies interface {
 
 // Set asks all sources that are on.
 type Set struct {
+	meetMu   sync.Mutex
+	meetings map[uint32]meeting
+
 	all    []Source
 	policy Policies
 	slots  map[string]chan struct{}
@@ -190,7 +194,7 @@ type entry struct {
 
 // NewSet returns a set of sources.
 func NewSet(all []Source, p Policies, reg prometheus.Registerer) *Set {
-	s := &Set{all: all, policy: p, slots: map[string]chan struct{}{}, cache: map[string]*entry{},
+	s := &Set{all: all, policy: p, slots: map[string]chan struct{}{}, cache: map[string]*entry{}, meetings: map[uint32]meeting{},
 		asked: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_outside_lookups_total", Help: "Questions to sources outside, by source and result."}, []string{"source", "result"})}
 	for _, x := range all {
 		s.slots[x.Info().Name] = make(chan struct{}, atOnce)

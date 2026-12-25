@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jvoss/bgpexplorer/internal/bogons"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
@@ -49,6 +50,10 @@ const (
 	KindEgressShift    = "egress-shift"
 	KindEgressDown     = "egress-down"
 	KindOutlier        = "location-outlier"
+	KindOwnInvalid     = "own-prefix-invalid"
+	KindOwnUncovered   = "own-prefix-uncovered"
+	KindPathInvalid    = "aspa-invalid"
+	KindUnassigned     = "unassigned-space"
 )
 
 // Kinds lists every kind.
@@ -56,8 +61,8 @@ func Kinds() []string { return append(slices.Clone(ongoing), events...) }
 
 // Conditions that hold until they stop are recorded on every pass and resolve
 // soon after. One-time events stay open for a day so that someone sees them.
-var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown, KindEgressDown, KindOutlier}
-var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost, KindEgressShift}
+var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown, KindEgressDown, KindOutlier, KindOwnInvalid, KindOwnUncovered}
+var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost, KindEgressShift, KindPathInvalid, KindUnassigned}
 
 // manyTargets is how many unknown route targets are reported one by one.
 const manyTargets = 25
@@ -100,15 +105,17 @@ type Detector struct {
 	routes *routestore.Store
 	meta   *metastore.Store
 	rpki   *rpki.Validator
+	bogons *bogons.Set
 	cfg    Config
 	log    *slog.Logger
 	last   time.Time
 	egress egressMemory
+	own    ownMemory
 }
 
 // New returns a detector.
-func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, cfg Config, log *slog.Logger) *Detector {
-	return &Detector{routes: r, meta: m, rpki: v, cfg: cfg, log: log}
+func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, b *bogons.Set, cfg Config, log *slog.Logger) *Detector {
+	return &Detector{routes: r, meta: m, rpki: v, bogons: b, cfg: cfg, log: log}
 }
 
 type check struct {
@@ -188,6 +195,9 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 		{"targets", []string{KindCustomerLeak, KindUnknownTarget}, d.targets},
 		{"sessions", []string{KindSessionDown, KindSessionFlap, KindCollectorDown}, d.sessions},
 		{"egress", []string{KindEgressShift, KindEgressDown, KindOutlier}, d.egresses},
+		{"own prefixes", []string{KindOwnInvalid, KindOwnUncovered}, d.ownPrefixes},
+		{"paths", []string{KindPathInvalid}, d.paths},
+		{"unassigned space", []string{KindUnassigned}, d.unassigned},
 	} {
 		if !slices.ContainsFunc(c.kinds, func(k string) bool { return !p.off[k] }) {
 			continue

@@ -423,3 +423,65 @@ func TestLog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rest, 2, "the next page goes on where the first ended")
 }
+
+// During maintenance nobody is bothered. What is still wrong afterwards counts.
+func TestMaintenanceHoldsAlerts(t *testing.T) {
+	l := newLab(t)
+	ctx := t.Context()
+	h := newHook(t)
+	dest := l.destination(alert.Webhook, &alert.Target{URL: h.URL, Secret: "s3cret", Format: alert.FormatJSON})
+	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	for i, at := range []string{"Berlin", "Paris"} {
+		id := []string{"ber1", "par1"}[i]
+		require.NoError(t, l.meta.PeerUp(ctx, &metastore.Peer{Collector: "c1", ID: id, RouterName: id, Location: at, Families: []string{}, Since: time.Now(), SessionID: 1}))
+	}
+	now := time.Now()
+	work := metastore.Maintenance{Name: "Berlin", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Routers: []string{}, Locations: []string{"Berlin"}, CreatedBy: "t"}
+	work, err := l.meta.SaveMaintenance(ctx, &work)
+	require.NoError(t, err)
+	l.rule("all", "anomaly", dest, metastore.Selector{})
+	l.rule("sessions", "session", dest, metastore.Selector{Events: []string{"down"}})
+	_, err = l.meta.RecordAnomalies(ctx, []metastore.Anomaly{
+		{Fingerprint: "1", Kind: "x", Severity: "warning", Title: "Berlin, short", LastSeen: now, Collector: "c1", PeerID: "ber1"},
+		{Fingerprint: "2", Kind: "x", Severity: "warning", Title: "Berlin, lasting", LastSeen: now, Details: []byte(`{"routers":["ber1"]}`)},
+		{Fingerprint: "3", Kind: "x", Severity: "warning", Title: "Paris", LastSeen: now, Collector: "c1", PeerID: "par1"},
+	})
+	require.NoError(t, err)
+	for _, id := range []string{"ber1", "par1"} {
+		require.NoError(t, l.meta.PeerDown(ctx, &metastore.Peer{Collector: "c1", ID: id, SessionID: 1}, now, "gone"))
+	}
+	sent := func(want int) []string {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			require.NoError(t, l.d.Run(ctx, time.Now()))
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return len(h.titles) >= want
+		}, 15*time.Second, 200*time.Millisecond)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.titles
+	}
+	assert.ElementsMatch(t, []string{"Paris", "Session with par1 went down: gone"}, sent(2))
+	as, err := l.meta.Anomalies(ctx, metastore.AnomalyFilter{Limit: 9})
+	require.NoError(t, err)
+	for _, a := range as {
+		if a.Title == "Berlin, short" {
+			_, err = l.meta.UpdateAnomaly(ctx, a.ID, "resolved", "", "t")
+			require.NoError(t, err)
+		}
+	}
+	require.Eventually(t, func() bool { // Its end has been seen, and was not news.
+		require.NoError(t, l.d.Run(ctx, time.Now()))
+		rs, err := l.meta.AlertRules(ctx)
+		require.NoError(t, err)
+		held, err := l.meta.HeldAlerts(ctx, rs[0].ID, 9)
+		require.NoError(t, err)
+		return rs[0].CursorID >= 4 && len(held) == 1
+	}, 15*time.Second, 200*time.Millisecond)
+	assert.Len(t, sent(2), 2)
+	require.NoError(t, l.meta.DeleteMaintenance(ctx, work.ID))
+	assert.Equal(t, "Berlin, lasting", sent(3)[2])
+	require.NoError(t, l.d.Run(ctx, time.Now()))
+	assert.Len(t, sent(3), 3, "once")
+}

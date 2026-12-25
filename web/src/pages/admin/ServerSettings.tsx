@@ -34,7 +34,7 @@ export function ServerSettings() {
                     ) : (
                       "Not set"
                     )
-                  ) : s.value === "" ? (
+                  ) : s.value === undefined || s.value === "" ? (
                     "Not set"
                   ) : (
                     <span className="raw">{s.value}</span>

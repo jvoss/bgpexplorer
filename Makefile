@@ -34,7 +34,7 @@ help: ## Show this help
 dev: ## Build and start the lab, or apply changes to a running one
 	@$(MAKE) --no-print-directory images
 	$(COMPOSE) up -d --wait server
-	@for u in admin viewer; do printf '%s\n' "$$PASSWORD" | $(COMPOSE) exec -T server /bgpx-server user create $$u $$u || exit 1; done
+	@for u in "admin admin" "viewer viewer" "simulator operator"; do printf '%s\n' "$$PASSWORD" | $(COMPOSE) exec -T server /bgpx-server user create $$u || exit 1; done
 	$(COMPOSE) up -d
 	@printf '\nOpen %s and sign in as admin or viewer with the password "%s".\n' "$(API)" "$$PASSWORD"
 	@printf 'Routers need about a minute to send their tables. "make check-lab" shows the progress.\n'

@@ -1,4 +1,5 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 import { ApiError, call, client, type Me } from "./api";
 
 export const meQuery = queryOptions({
@@ -37,7 +38,33 @@ export function useAccess(): Access {
   return { full: false, guest, ...limits };
 }
 
-/** Leads to sign-in from pages that are open to guests. */
-export const SIGN_IN = "/?signin=now";
+// Single sign-on that fails comes back with the reason in the address. It is
+// taken out at once: an address that somebody reloads, bookmarks or completes
+// has to open the site, not the sign-in page.
+function returned(): string | null {
+  const url = new URL(window.location.href);
+  const reason = url.searchParams.get("signin");
+  if (reason === null) return null;
+  url.searchParams.delete("signin");
+  window.history.replaceState(null, "", url);
+  return reason === "now" ? null : reason;
+}
 
-export const signInReason = (): string | null => new URLSearchParams(window.location.search).get("signin");
+let asked = returned();
+const watchers = new Set<() => void>();
+
+/** Opens sign-in on pages that guests can see, or with null goes back to them. */
+export function askToSignIn(reason: string | null = "now"): void {
+  asked = reason;
+  for (const w of watchers) w();
+}
+
+/** Why sign-in shows, or null when nobody asked for it. */
+export const useSignIn = (): string | null =>
+  useSyncExternalStore(
+    (w) => {
+      watchers.add(w);
+      return () => watchers.delete(w);
+    },
+    () => asked,
+  );

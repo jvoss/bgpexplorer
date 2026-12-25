@@ -7,6 +7,7 @@ import { monitorsQuery } from "../lib/queries";
 import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
 import { Confirm, Dialog, Empty, errorText, Load, Notice, SelectField, Status, Table, TextField } from "../ui/base";
+import { MaintenanceWindows } from "../ui/Maintenance";
 import { SEVERITY, tone } from "./Anomalies";
 
 const SOURCES = [
@@ -621,6 +622,7 @@ export function Alerts() {
           }
         </Load>
       </section>
+      <MaintenanceWindows />
       <section>
         <div className="head">
           <h2>Destinations</h2>

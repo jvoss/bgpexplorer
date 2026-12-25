@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Anomaly, call, client, query } from "../lib/api";
-import { KIND_GROUPS, KINDS, kindName, type Tone } from "../lib/bgp";
+import { KIND_GROUPS, KINDS, kindName, NEEDS, type Tone } from "../lib/bgp";
 import { ago, plural, stamp } from "../lib/format";
 import { kindsQuery } from "../lib/queries";
 import { useCan } from "../lib/session";
@@ -123,9 +123,7 @@ function Watched() {
                       />
                       <span>
                         {kindName(k)}
-                        <span className="hint">
-                          {info.needs === "rpki" ? "Quiet, because no RPKI data is loaded" : KINDS[k]?.help}
-                        </span>
+                        <span className="hint">{NEEDS[info.needs ?? ""] ?? KINDS[k]?.help}</span>
                       </span>
                     </label>
                   );

@@ -45,11 +45,13 @@ type Config struct {
 	IngestKey      string
 	IngestInsecure bool
 
-	MetricsListen string
-	RPKISource    string
-	RPKIRefresh   time.Duration
-	ASNamesSource string
-	Detect        detect.Config
+	MetricsListen     string
+	RPKISource        string
+	RPKIRefresh       time.Duration
+	ASNamesSource     string
+	CommunitiesSource string   // What communities of other networks mean.
+	UnassignedSources []string // Lists of address space that nobody was given.
+	Detect            detect.Config
 
 	SSO          *sso.Config // Nil without a provider.
 	ProxyAuth    *sso.Proxy
@@ -207,11 +209,13 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		IngestKey:      r.str("INGEST_KEY", ""),
 		IngestInsecure: r.flag("INGEST_ALLOW_INSECURE"),
 
-		MetricsListen: r.str("METRICS_LISTEN", defaultMetrics),
-		RPKISource:    r.str("RPKI_SOURCE", ""),
-		ASNamesSource: r.str("AS_NAMES_SOURCE", ""),
-		RPKIRefresh:   time.Duration(r.number("RPKI_REFRESH_MINUTES", 20, 5, 1440)) * time.Minute,
-		Detect:        detect.DefaultConfig(),
+		MetricsListen:     r.str("METRICS_LISTEN", defaultMetrics),
+		RPKISource:        r.str("RPKI_SOURCE", ""),
+		ASNamesSource:     r.str("AS_NAMES_SOURCE", ""),
+		CommunitiesSource: r.str("COMMUNITIES_SOURCE", ""),
+		UnassignedSources: r.list("UNASSIGNED_SPACE_SOURCES", ""),
+		RPKIRefresh:       time.Duration(r.number("RPKI_REFRESH_MINUTES", 20, 5, 1440)) * time.Minute,
+		Detect:            detect.DefaultConfig(),
 	}
 	for _, role := range c.Roles {
 		if !slices.Contains([]string{RoleAPI, RoleIngest, RoleJobs}, role) {

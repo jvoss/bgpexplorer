@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
+	"github.com/jvoss/bgpexplorer/internal/bogons"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
@@ -45,7 +46,7 @@ func TestRunner(t *testing.T) {
 	require.NoError(t, err)
 	sender, err := alert.NewSender(nil, alert.KafkaConfig{})
 	require.NoError(t, err)
-	r := &jobs.Runner{Monitors: monitor.New(routes, meta, nil, log), Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
+	r := &jobs.Runner{Monitors: monitor.New(routes, meta, nil, log), Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, &bogons.Set{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(runCtx) }()
@@ -203,7 +204,7 @@ func TestStatsStayCoarse(t *testing.T) {
 	}
 	reg := prometheus.NewRegistry()
 	r := &jobs.Runner{Routes: routes, Meta: meta, Retention: keep, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Stats: jobs.NewStats(reg),
-		Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))}
+		Detector: detect.New(routes, meta, &rpki.Validator{}, &bogons.Set{}, detect.DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))}
 	r.Alerts = idleAlerts(t, routes, meta)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()

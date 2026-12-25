@@ -111,6 +111,7 @@ CREATE TABLE as_names (
     last        bigint NOT NULL,
     name        text NOT NULL,
     description text NOT NULL,
+    ours        boolean NOT NULL DEFAULT false, -- One of the operator's own networks.
     updated_at  timestamptz NOT NULL DEFAULT now(),
     CHECK (first <= last),
     UNIQUE (first, last)
@@ -122,6 +123,23 @@ CREATE TABLE public_as_names (
     name text NOT NULL
 );
 CREATE TABLE public_as_names_load (
+    one       boolean PRIMARY KEY DEFAULT true CHECK (one),
+    loaded_at timestamptz NOT NULL
+);
+
+-- What communities mean. Those of the operator go before the public list, which
+-- is replaced as a whole.
+CREATE TABLE communities (
+    id         bigserial PRIMARY KEY,
+    pattern    text NOT NULL UNIQUE,
+    text       text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE public_communities (
+    pattern text NOT NULL,
+    text    text NOT NULL
+);
+CREATE TABLE public_communities_load (
     one       boolean PRIMARY KEY DEFAULT true CHECK (one),
     loaded_at timestamptz NOT NULL
 );
@@ -326,6 +344,25 @@ CREATE TABLE alert_rules (
     last_error     text NOT NULL DEFAULT ''
 );
 
+-- Planned work. Alerts about the routers and locations wait until it is over,
+-- and are sent then if the problem is still there. Without either, all wait.
+CREATE TABLE maintenance (
+    id         bigserial PRIMARY KEY,
+    name       text NOT NULL,
+    starts_at  timestamptz NOT NULL,
+    ends_at    timestamptz NOT NULL,
+    routers    text[] NOT NULL DEFAULT '{}',
+    locations  text[] NOT NULL DEFAULT '{}',
+    created_by text NOT NULL,
+    CHECK (starts_at < ends_at)
+);
+CREATE INDEX maintenance_end ON maintenance (ends_at);
+CREATE TABLE held_alerts (
+    rule_id    bigint NOT NULL REFERENCES alert_rules ON DELETE CASCADE,
+    anomaly_id bigint NOT NULL REFERENCES anomalies ON DELETE CASCADE,
+    PRIMARY KEY (rule_id, anomaly_id)
+);
+
 -- What rules raised, for the page that shows it live.
 CREATE TABLE alert_log (
     id          bigserial PRIMARY KEY,
@@ -372,6 +409,9 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMEN
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON as_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON communities FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_communities_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON maintenance FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');
 CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_as_names_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrfs FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrf_targets FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');

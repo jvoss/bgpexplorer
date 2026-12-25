@@ -734,6 +734,114 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/communities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Look up what communities mean
+     * @description Requires the viewer role.
+     */
+    get: operations["communities"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/communities/own": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the communities explained here
+     * @description Requires the viewer role.
+     */
+    get: operations["own-communities"];
+    put?: never;
+    /**
+     * Explain a community or a pattern of them
+     * @description Requires the operator role.
+     */
+    post: operations["create-community"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/communities/own/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add or replace many explanations by pattern, all or nothing
+     * @description Requires the operator role.
+     */
+    post: operations["import-communities"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/communities/own/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change an explanation
+     * @description Requires the operator role.
+     */
+    put: operations["update-community"];
+    post?: never;
+    /**
+     * Delete an explanation. The public one shows again
+     * @description Requires the operator role.
+     */
+    delete: operations["delete-community"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/communities/public": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the public list, one "174:21000,Learned in North America" per line. Servers can also fetch it themselves
+     * @description Requires the operator role.
+     */
+    put: operations["load-public-communities"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/diff": {
     parameters: {
       query?: never;
@@ -786,6 +894,86 @@ export interface paths {
      * @description Requires the admin role.
      */
     get: operations["groups"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/insights/neighbors": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What each neighboring network brings, and what only it can reach
+     * @description Requires the viewer role.
+     */
+    get: operations["neighbor-networks"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/insights/own-prefixes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The prefixes that your networks announce, and whether RPKI protects them
+     * @description Requires the viewer role.
+     */
+    get: operations["own-prefixes"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/insights/peering-candidates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Networks behind your transit that share an exchange with you, from PeeringDB
+     * @description Requires the viewer role.
+     */
+    get: operations["peering-candidates"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/insights/what-if": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What would happen if a router or a network went away
+     * @description Requires the viewer role.
+     */
+    get: operations["what-if"];
     put?: never;
     post?: never;
     delete?: never;
@@ -897,6 +1085,54 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Planned work, during which alerts wait
+     * @description Requires the viewer role.
+     */
+    get: operations["maintenance"];
+    put?: never;
+    /**
+     * Plan work. Alerts about it are sent at the end if the problem is still there
+     * @description Requires the operator role.
+     */
+    post: operations["create-maintenance"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/maintenance/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change planned work
+     * @description Requires the operator role.
+     */
+    put: operations["update-maintenance"];
+    post?: never;
+    /**
+     * End or cancel planned work
+     * @description Requires the operator role.
+     */
+    delete: operations["delete-maintenance"];
     options?: never;
     head?: never;
     patch?: never;
@@ -1711,6 +1947,8 @@ export interface components {
       /** Format: int64 */
       last: number;
       name: string;
+      /** @description One of your own networks */
+      ours: boolean;
       /** Format: date-time */
       updated_at: string;
     };
@@ -1727,6 +1965,8 @@ export interface components {
        */
       last?: number;
       name: string;
+      /** @description One of your own networks */
+      ours?: boolean;
     };
     AccessRule: {
       enabled: boolean;
@@ -1840,6 +2080,13 @@ export interface components {
       /** @enum {string} */
       source: "anomaly" | "session" | "route";
     };
+    Alternative: {
+      /** Format: int64 */
+      destinations: number;
+      family: string;
+      /** @description A next hop, or the neighboring AS */
+      to: string;
+    };
     Anomaly: {
       collector?: string;
       details: unknown;
@@ -1886,9 +2133,37 @@ export interface components {
       key: string;
     };
     Candidate: {
+      /**
+       * @description Whether the AS path agrees with what networks publish about their providers. not-found means that too few of them did
+       * @enum {string}
+       */
+      aspa?: "valid" | "invalid" | "not-found" | "unknown";
+      /**
+       * Format: int32
+       * @description The AS that should not have passed the route on, for an invalid path
+       */
+      leaker?: number;
       route: components["schemas"]["Route"];
       selected: boolean;
       verdict: components["schemas"]["Verdict"];
+    };
+    CandidatesOut: {
+      /**
+       * Format: int32
+       * @description The AS number that was looked up
+       */
+      asn: number;
+      /**
+       * Format: int64
+       * @description Exchanges where this AS is present
+       */
+      exchanges: number;
+      items: components["schemas"]["PeeringCandidate"][];
+      /**
+       * @description off: PeeringDB is not turned on. private: the AS number is not public. unknown: it has no exchange in PeeringDB
+       * @enum {string}
+       */
+      state: "ok" | "off" | "private" | "unknown" | "failed";
     };
     Change: {
       /** @enum {string} */
@@ -1930,6 +2205,25 @@ export interface components {
       location: string;
       remote_address: string;
       version: string;
+    };
+    CommunityInput: {
+      /** @description 65500:100, 65500:1:200, a range as in 65500:0-100, x for one digit, or nnn for any number */
+      pattern: string;
+      /** @description What it means. $0, $1 and so on stand for what the wildcards match */
+      text: string;
+    };
+    CommunityMeaning: {
+      community: string;
+      /** @description Empty when nobody explained it */
+      text: string;
+    };
+    CommunityName: {
+      /** Format: int64 */
+      id: number;
+      pattern: string;
+      text: string;
+      /** Format: date-time */
+      updated_at: string;
     };
     CountedGroup: {
       items: components["schemas"]["Group"][];
@@ -2175,6 +2469,9 @@ export interface components {
     "Import-as-namesRequest": {
       names: components["schemas"]["ASRangeInput"][];
     };
+    "Import-communitiesRequest": {
+      communities: components["schemas"]["CommunityInput"][];
+    };
     "Import-locationsRequest": {
       locations: components["schemas"]["LocationInput"][];
     };
@@ -2200,7 +2497,7 @@ export interface components {
        * @description What is missing. Until then, this kind finds nothing
        * @enum {string}
        */
-      needs?: "rpki";
+      needs?: "rpki" | "aspa" | "unassigned";
       /** Format: date-time */
       updated_at?: string;
       updated_by?: string;
@@ -2244,6 +2541,9 @@ export interface components {
     ListCollector: {
       items: components["schemas"]["Collector"][];
     };
+    ListCommunityMeaning: {
+      items: components["schemas"]["CommunityMeaning"][];
+    };
     ListDestination: {
       items: components["schemas"]["Destination"][];
     };
@@ -2259,6 +2559,9 @@ export interface components {
     ListLocation: {
       items: components["schemas"]["Location"][];
     };
+    ListMaintenance: {
+      items: components["schemas"]["Maintenance"][];
+    };
     ListMeasured: {
       items: components["schemas"]["Measured"][];
     };
@@ -2270,6 +2573,9 @@ export interface components {
     };
     ListNeighborInfo: {
       items: components["schemas"]["NeighborInfo"][];
+    };
+    ListNeighborUse: {
+      items: components["schemas"]["NeighborUse"][];
     };
     ListNetBoxAddress: {
       items: components["schemas"]["NetBoxAddress"][];
@@ -2305,6 +2611,9 @@ export interface components {
       /** @description Such as the asn.txt that RIPE NCC publishes */
       list: string;
     };
+    "Load-public-communitiesRequest": {
+      list: string;
+    };
     Location: {
       /** Format: int64 */
       id: number;
@@ -2332,6 +2641,28 @@ export interface components {
       /** Format: date-time */
       readonly updated_at?: string;
       readonly updated_by?: string;
+    };
+    Maintenance: {
+      created_by: string;
+      /** Format: date-time */
+      ends_at: string;
+      /** Format: int64 */
+      id: number;
+      locations: string[];
+      name: string;
+      routers: string[];
+      /** Format: date-time */
+      starts_at: string;
+    };
+    MaintenanceInput: {
+      /** Format: date-time */
+      ends_at: string;
+      locations: string[];
+      name: string;
+      /** @description Names of routers. With neither routers nor locations, the whole network is meant */
+      routers: string[];
+      /** Format: date-time */
+      starts_at: string;
     };
     Mark: {
       /** Format: int64 */
@@ -2657,6 +2988,37 @@ export interface components {
        */
       ttl_security?: number;
     };
+    NeighborUse: {
+      /** Format: int32 */
+      asn: number;
+      /**
+       * Format: int64
+       * @description Destinations with a path through it
+       */
+      destinations: number;
+      /**
+       * Format: int64
+       * @description Destinations for which no path through another neighbor is known
+       */
+      only: number;
+      /**
+       * Format: int64
+       * @description Destinations that it announces itself, rather than passing them on
+       */
+      originated: number;
+      /**
+       * Format: double
+       * @description Average length of the AS paths
+       */
+      path_length: number;
+      /** Format: int64 */
+      paths: number;
+      /**
+       * Format: int64
+       * @description Routers that use it
+       */
+      routers: number;
+    };
     NetBoxAddress: {
       /** Format: ip */
       address: string;
@@ -2766,6 +3128,31 @@ export interface components {
       /** @description Version of NetBox */
       version: string;
     };
+    Outcome: {
+      /**
+       * Format: int64
+       * @description Destinations with a path that goes away
+       */
+      affected: number;
+      /** @description Some without another path */
+      examples: string[];
+      family: string;
+      /**
+       * Format: int64
+       * @description Of these, how many have no other path that is known
+       */
+      lost: number;
+      /**
+       * Format: int64
+       * @description Of these, how many continue on another path
+       */
+      move: number;
+      /**
+       * Format: int64
+       * @description Of these, how many have another path that is as good or better, so that only some routers change
+       */
+      stay: number;
+    };
     OutsideMark: {
       /** Format: int64 */
       announced: number;
@@ -2798,6 +3185,16 @@ export interface components {
       /** Format: int64 */
       vrfs: number;
     };
+    OwnCommunities: {
+      items: components["schemas"]["CommunityName"][];
+      /**
+       * Format: int64
+       * @description How many entries the public list holds
+       */
+      public: number;
+      /** Format: date-time */
+      public_loaded_at?: string;
+    };
     OwnKeys: {
       /** @description Whether you can make keys */
       allowed: boolean;
@@ -2820,11 +3217,58 @@ export interface components {
       /** Format: date-time */
       public_loaded_at?: string;
     };
+    OwnPrefix: {
+      family: string;
+      /** @description The ROA that also allows more specific prefixes, which somebody could announce in your name (RFC 9319) */
+      loose?: string;
+      origins: number[];
+      prefix: string;
+      roas: components["schemas"]["ROA"][];
+      /**
+       * Format: int64
+       * @description Routers that announce it
+       */
+      routers: number;
+      /** Format: date-time */
+      since: string;
+      /**
+       * @description The worst state of its origins
+       * @enum {string}
+       */
+      state: "valid" | "invalid" | "not-found" | "unknown";
+    };
+    OwnPrefixes: {
+      /** Format: int64 */
+      invalid: number;
+      items: components["schemas"]["OwnPrefix"][];
+      /** Format: int64 */
+      loose: number;
+      /** @description What counts as yours: AS numbers marked as your own, or else those that the peered routers use */
+      networks: components["schemas"]["ASRange"][];
+      /** Format: int64 */
+      not_found: number;
+      /** Format: int64 */
+      total: number;
+      /** Format: int64 */
+      unknown: number;
+      /** Format: int64 */
+      valid: number;
+    };
     PasswordInBody: {
       current_password: string;
       new_password: string;
     };
     Path: {
+      /**
+       * @description Whether the AS path agrees with what networks publish about their providers. not-found means that too few of them did
+       * @enum {string}
+       */
+      aspa: "valid" | "invalid" | "not-found" | "unknown";
+      /**
+       * Format: int32
+       * @description The AS that should not have passed the route on, for an invalid path
+       */
+      leaker?: number;
       route: components["schemas"]["Route"];
       verdict: components["schemas"]["Verdict"];
     };
@@ -2890,6 +3334,24 @@ export interface components {
       synced: boolean;
       up: boolean;
       vrf_rd?: string;
+    };
+    PeeringCandidate: {
+      /** Format: int32 */
+      asn: number;
+      /**
+       * Format: int64
+       * @description Destinations on paths through it, its own included. A peer usually sends its own and those of its customers
+       */
+      destinations: number;
+      /** @description Exchanges where you both are */
+      exchanges: string[];
+      /**
+       * Format: int64
+       * @description Destinations that it announces itself
+       */
+      originated: number;
+      /** @description What it says about peering */
+      policy?: string;
     };
     Person: {
       /**
@@ -3377,6 +3839,14 @@ export interface components {
        * @description Matches in all
        */
       total: number;
+    };
+    WhatIfOut: {
+      /** @description Where traffic would go instead, most used first */
+      alternatives: components["schemas"]["Alternative"][];
+      /** @description Some routers send only their best path, so there can be alternatives that nobody can see from here */
+      hidden: boolean;
+      /** @description For each table */
+      outcomes: components["schemas"]["Outcome"][];
     };
   };
   responses: never;
@@ -6282,6 +6752,465 @@ export interface operations {
       };
     };
   };
+  communities: {
+    parameters: {
+      query: {
+        /** @description Separated by commas */
+        community: string[];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListCommunityMeaning"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "own-communities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OwnCommunities"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-community": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommunityInput"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "import-communities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Import-communitiesRequest"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "update-community": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommunityInput"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-community": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "load-public-communities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Load-public-communitiesRequest"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
   diff: {
     parameters: {
       query: {
@@ -6462,6 +7391,292 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["CountedGroup"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "neighbor-networks": {
+    parameters: {
+      query?: {
+        family?: "ipv4-unicast" | "ipv6-unicast";
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListNeighborUse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "own-prefixes": {
+    parameters: {
+      query?: {
+        /** @description A prefix, whose more specific ones are included, or an AS number */
+        q?: string;
+        show?: "valid" | "invalid" | "not-found" | "unknown" | "loose";
+        skip?: number;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OwnPrefixes"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "peering-candidates": {
+    parameters: {
+      query?: {
+        /** @description Your AS number at the exchanges. Left out, the first one of your own is used */
+        asn?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CandidatesOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "what-if": {
+    parameters: {
+      query?: {
+        /** @description The name of a router that goes away */
+        router?: string;
+        /** @description A network that goes away, anywhere on the path */
+        asn?: number;
+        family?: (
+          | "ipv4-unicast"
+          | "ipv6-unicast"
+          | "ipv4-labeled"
+          | "ipv6-labeled"
+          | "vpnv4"
+          | "vpnv6"
+          | "l2vpn-evpn"
+          | "l2vpn-vpls"
+        )[];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WhatIfOut"];
         };
       };
       /** @description Unauthorized */
@@ -6922,6 +8137,267 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ListSourceAnswer"];
         };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListMaintenance"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "update-maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Unauthorized */
       401: {

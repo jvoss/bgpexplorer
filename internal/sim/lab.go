@@ -51,10 +51,27 @@ const PublicASNames = `174 COGENT-174, US
 15169 GOOGLE, US
 `
 
+// Communities explain what the simulated routing policy sets, and some of the
+// largest networks publish.
+func Communities() (own map[string]any, public string) {
+	return map[string]any{"communities": []any{
+			map[string]any{"pattern": fmt.Sprintf("%d:100", ASN), "text": "Learned from transit"},
+			map[string]any{"pattern": fmt.Sprintf("%d:200", ASN), "text": "Learned from a peer"},
+			map[string]any{"pattern": fmt.Sprintf("%d:100x", ASN), "text": "Came in at edge router $0"},
+			map[string]any{"pattern": fmt.Sprintf("%d:1:nnn", ASN), "text": "Came in at location $0"},
+		}}, `174:21000,Learned in North America from a peer
+174:21001,Learned in North America from a customer
+174:22013,Learned in Europe from a customer
+1299:20000,Learned in Europe
+2914:420,Peer route
+3356:3,North America
+`
+}
+
 // ASNames are the names an operator would add.
 func ASNames() map[string]any {
 	return map[string]any{"names": []any{
-		map[string]any{"first": ASN, "name": "Lab backbone", "description": "Our own network"},
+		map[string]any{"first": ASN, "name": "Lab backbone", "description": "Our own network", "ours": true},
 		map[string]any{"first": 65000, "last": 65099, "name": "Customer sites", "description": "Private numbers for customer edge routers"},
 		map[string]any{"first": 65010, "name": "Acme headquarters"},
 		map[string]any{"first": 3356, "name": "Lumen", "description": "Transit in Frankfurt"},
@@ -70,6 +87,9 @@ func siteName(router string) string {
 // first takes every router, the second only the redundant sessions. An
 // existing certificate authority is kept, so that Write can run again.
 func (l Lab) Write() error {
+	if err := os.WriteFile(filepath.Join(l.Dir, "unassigned.txt"), []byte(Unassigned), 0o600); err != nil {
+		return fmt.Errorf("write unassigned space: %w", err)
+	}
 	keys := filepath.Join(l.Dir, "pki")
 	if _, err := os.Stat(filepath.Join(keys, "ca.crt")); err != nil {
 		if err := pki.InitCA(keys); err != nil {

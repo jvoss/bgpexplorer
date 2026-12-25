@@ -73,6 +73,9 @@ function Decision({ view }: { view: View }) {
                   </span>
                 </div>
                 <ASPath route={c.route} />
+                {c.aspa === "invalid" && (
+                  <Status tone="critical">AS{c.leaker} was not authorized to pass this on (ASPA)</Status>
+                )}
                 {!(c.selected && c.verdict.best) && <p className="hint">{c.verdict.reason}</p>}
               </li>
             ))}

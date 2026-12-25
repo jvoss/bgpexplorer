@@ -18,6 +18,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/bogons"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/monitor"
@@ -70,6 +71,7 @@ type Server struct {
 	meta   *metastore.Store
 	auth   *auth.Service
 	rpki   *rpki.Validator
+	bogons *bogons.Set
 	box    *alert.Box
 	sender *alert.Sender
 	log    *slog.Logger
@@ -91,6 +93,7 @@ type Deps struct {
 	Routes *routestore.Store
 	Meta   *metastore.Store
 	RPKI   *rpki.Validator
+	Bogons *bogons.Set
 	Box    *alert.Box
 	Sender *alert.Sender
 	Hub    *live.Hub
@@ -105,7 +108,7 @@ type Deps struct {
 // New returns the API and web interface as one handler.
 func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health, out: d.Outside, netbox: d.NetBox,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, bogons: d.Bogons, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health, out: d.Outside, netbox: d.NetBox,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
@@ -153,6 +156,9 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerVRFs(api)
 	s.registerPeering(api)
 	s.registerASNames(api)
+	s.registerInsights(api)
+	s.registerCommunities(api)
+	s.registerMaintenance(api)
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
 	s.registerAlerts(api)
@@ -174,7 +180,7 @@ func add[I, O any](api huma.API, role auth.Role, method, path, id, summary, tag 
 		Metadata: map[string]any{roleKey: role}, MaxBodyBytes: maxBody, BodyReadTimeout: 15 * time.Second,
 		Errors: []int{http.StatusTooManyRequests},
 	}
-	if id == "load-public-as-names" {
+	if id == "load-public-as-names" || id == "load-public-communities" {
 		op.MaxBodyBytes, op.BodyReadTimeout = maxListBody, 2*time.Minute
 	}
 	if role != public {

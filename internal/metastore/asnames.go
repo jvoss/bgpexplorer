@@ -14,6 +14,7 @@ type ASRange struct {
 	Last        int64     `db:"last" json:"last"`
 	Name        string    `db:"name" json:"name"`
 	Description string    `db:"description" json:"description"`
+	Ours        bool      `db:"ours" json:"ours" doc:"One of your own networks"`
 	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
 }
 
@@ -27,7 +28,7 @@ type ASName struct {
 }
 
 const (
-	rangeColumns = "id, first, last, name, description, updated_at"
+	rangeColumns = "id, first, last, name, description, ours, updated_at"
 	ownName      = "LEFT JOIN LATERAL (SELECT name, description FROM as_names WHERE a.asn BETWEEN first AND last ORDER BY last - first LIMIT 1) o ON true"
 )
 
@@ -61,12 +62,12 @@ func (s *Store) SaveASRanges(ctx context.Context, rs []ASRange, replace bool) er
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		for i := range rs {
 			r := &rs[i]
-			sql, args := "INSERT INTO as_names (first, last, name, description) VALUES ($1, $2, $3, $4)", []any{r.First, r.Last, r.Name, r.Description}
+			sql, args := "INSERT INTO as_names (first, last, name, description, ours) VALUES ($1, $2, $3, $4, $5)", []any{r.First, r.Last, r.Name, r.Description, r.Ours}
 			switch {
 			case r.ID != 0:
-				sql, args = "UPDATE as_names SET first = $1, last = $2, name = $3, description = $4, updated_at = now() WHERE id = $5", append(args, r.ID)
+				sql, args = "UPDATE as_names SET first = $1, last = $2, name = $3, description = $4, ours = $5, updated_at = now() WHERE id = $6", append(args, r.ID)
 			case replace:
-				sql += " ON CONFLICT (first, last) DO UPDATE SET name = excluded.name, description = excluded.description, updated_at = now()"
+				sql += " ON CONFLICT (first, last) DO UPDATE SET name = excluded.name, description = excluded.description, ours = excluded.ours, updated_at = now()"
 			}
 			tag, err := tx.Exec(ctx, sql, args...)
 			if err != nil {
@@ -120,4 +121,13 @@ func (s *Store) LoadPublicASNames(ctx context.Context, names map[uint32]string) 
 func (s *Store) PublicASNames(ctx context.Context) (count int, loaded *time.Time, err error) {
 	err = s.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM public_as_names), (SELECT loaded_at FROM public_as_names_load)").Scan(&count, &loaded)
 	return count, loaded, wrap("count AS names", err)
+}
+
+// OwnNetworks returns the AS numbers of the operator: those marked as such, or
+// else those that the peered routers use.
+func (s *Store) OwnNetworks(ctx context.Context) ([]ASRange, error) {
+	return collect[ASRange](ctx, s, `WITH marked AS (SELECT `+rangeColumns+` FROM as_names WHERE ours)
+		SELECT * FROM marked
+		UNION ALL SELECT DISTINCT 0::bigint, local_asn, local_asn, '', '', true, now() FROM peers
+		WHERE local_asn != 0 AND NOT EXISTS (SELECT 1 FROM marked) ORDER BY 2`)
 }

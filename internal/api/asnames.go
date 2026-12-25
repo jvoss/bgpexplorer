@@ -21,6 +21,7 @@ type ASRangeInput struct {
 	Last        uint32 `json:"last,omitempty" doc:"The last one of a range. Left out, the name is for one AS"`
 	Name        string `json:"name" minLength:"1" maxLength:"100"`
 	Description string `json:"description,omitempty" maxLength:"500"`
+	Ours        bool   `json:"ours,omitempty" doc:"One of your own networks"`
 }
 
 type rangeBody struct {
@@ -108,7 +109,7 @@ func (s *Server) asNames(ctx context.Context, in *struct {
 func (s *Server) saveASRanges(ctx context.Context, id int64, ins []ASRangeInput, replace bool) (*empty, error) {
 	rs := make([]metastore.ASRange, len(ins))
 	for i, in := range ins {
-		r := metastore.ASRange{ID: id, First: int64(in.First), Last: int64(in.Last), Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description)}
+		r := metastore.ASRange{ID: id, First: int64(in.First), Last: int64(in.Last), Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description), Ours: in.Ours}
 		if r.Last == 0 {
 			r.Last = r.First
 		}

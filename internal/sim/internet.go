@@ -86,11 +86,33 @@ var famous = []destination{
 	{prefix: netip.MustParsePrefix("2606:4700::/32"), origin: 13335}, {prefix: netip.MustParsePrefix("2001:4860::/32"), origin: 15169},
 }
 
+// ours is what the network announces itself, with the AS and the longest prefix
+// of its authorization. One of them is wrong, one is missing, one is too loose.
+var ours = []struct {
+	prefix string
+	roa    uint32
+	max    int
+}{
+	{"5.44.0.0/20", ASN, 20}, {"5.44.16.0/20", ASN, 20}, {"5.44.32.0/21", ASN, 21}, {"5.44.40.0/22", ASN, 24}, {"5.44.44.0/23", 0, 0},
+	{"5.44.46.0/24", 64501, 24}, {"5.44.47.0/24", ASN, 24}, {"2a05:4400::/32", ASN, 32}, {"2a05:4401::/36", 0, 0},
+}
+
+// staged is how many destinations come before the ordinary ones. The last of
+// them is squatted: it lies in Unassigned, and shows only during its incident.
+var staged = 1 + len(famous) + len(ours) + 1
+
+// Unassigned is address space that nobody was given, for the server to load.
+const Unassigned = "5.45.0.0/16\n"
+
 // NewInternet builds a table of n destinations, a tenth of them IPv6.
 func NewInternet(n int) *Internet {
 	w := &Internet{down: map[uint32]bool{}, cache: map[attrKey]*Attrs{}, marked: map[*Attrs]*Attrs{}}
 	w.dests = append(w.dests, destination{prefix: netip.MustParsePrefix("0.0.0.0/0")})
 	w.dests = append(w.dests, famous...)
+	for _, o := range ours {
+		w.dests = append(w.dests, destination{prefix: netip.MustParsePrefix(o.prefix), origin: ASN})
+	}
+	w.dests = append(w.dests, destination{prefix: netip.MustParsePrefix("5.45.8.0/22"), forced: []uint32{badActor}, gone: true})
 	lengths := []int{24, 24, 24, 24, 24, 23, 22, 22, 21, 20, 19, 18, 17, 16}
 	// Walking the space in /16 steps keeps prefixes from overlapping.
 	for i := 0; len(w.dests) < n; i++ {
@@ -131,6 +153,8 @@ func (w *Internet) path(d *destination, as uint32) []uint32 {
 	switch {
 	case w.down[as] || d.gone:
 		return nil
+	case d.origin == ASN: // From inside, on any router.
+		return []uint32{}
 	case d.forced != nil:
 		return append([]uint32{as}, d.forced...)
 	case d.origin == 0: // The default route comes from transit.
@@ -319,7 +343,7 @@ func (w *Internet) Received(at, e int) Table {
 		w.mu.RLock()
 		p := w.path(d, sites[at].exits[e].as)
 		w.mu.RUnlock()
-		if p == nil {
+		if len(p) == 0 {
 			return nil
 		}
 		return w.attrs(choice{at, e, p}, true)
@@ -334,12 +358,27 @@ func (w *Internet) WriteROAs(out io.Writer) error {
 		Max    int    `json:"maxLength"`
 		TA     string `json:"ta"`
 	}
+	type aspa struct {
+		Customer  uint32   `json:"customer"`
+		Providers []uint32 `json:"providers"`
+	}
 	var doc struct {
-		ROAs []roa `json:"roas"`
+		ROAs  []roa  `json:"roas"`
+		ASPAs []aspa `json:"aspas"`
+	}
+	for _, o := range ours {
+		if o.roa != 0 {
+			doc.ROAs = append(doc.ROAs, roa{fmt.Sprintf("AS%d", o.roa), o.prefix, o.max, "simulated"})
+		}
+	}
+	// Enough to tell that the leaking network gives its providers' routes away.
+	doc.ASPAs = []aspa{{firstOrigin + 7, []uint32{6453}}, {leakingAS, []uint32{6453, 174, 1299, 2914, 3356, 6939}}}
+	for _, free := range []uint32{174, 1299, 2914, 3356, 6453, 6939} {
+		doc.ASPAs = append(doc.ASPAs, aspa{free, []uint32{0}})
 	}
 	for i := range w.dests {
 		d := &w.dests[i]
-		if d.origin != 0 && (d.origin < firstOrigin || hash("roa", i)%3 > 0) {
+		if d.origin != 0 && d.origin != ASN && (d.origin < firstOrigin || hash("roa", i)%3 > 0) {
 			doc.ROAs = append(doc.ROAs, roa{fmt.Sprintf("AS%d", d.origin), d.prefix.String(), d.prefix.Bits(), "simulated"})
 		}
 	}

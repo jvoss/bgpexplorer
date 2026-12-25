@@ -209,6 +209,15 @@ func Incidents() []Incident {
 		{"route leak", func(ctx context.Context, n *Network) {
 			n.force(ctx, 60*time.Second, n.pick(303, 40), []uint32{leakingAS, 6453, firstOrigin + 7})
 		}},
+		{"squatting on unassigned addresses", func(ctx context.Context, n *Network) {
+			for _, gone := range []bool{false, true} {
+				n.Internet.edit(staged-1, func(d *destination) { d.gone = gone })
+				n.changed(staged - 1)
+				if !gone {
+					n.wait(ctx, 60*time.Second)
+				}
+			}
+		}},
 		{"MAC moving between leaves", macMoves},
 		{"customer route leak", customerLeak},
 		{"core router restart", func(ctx context.Context, n *Network) {
@@ -243,7 +252,7 @@ func (n *Network) incidents(ctx context.Context) {
 // pick returns the same destinations every time, spread over the table.
 func (n *Network) pick(seed, count int) []int {
 	keys := make([]int, count)
-	first := len(famous) + 1
+	first := staged
 	for i := range keys {
 		keys[i] = first + (seed*7919+i*13)%(n.Internet.Len()-first)
 	}

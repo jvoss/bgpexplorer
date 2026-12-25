@@ -190,6 +190,18 @@ func TestBuiltinSources(t *testing.T) {
 		_, err = (&sources.RDAP{Client: c, Base: bad.URL}).LookupAS(t.Context(), 1)
 		require.ErrorIs(t, err, sources.ErrUnknown)
 	}
+	irr := &sources.IRRExplorer{Client: c, Base: serve(t, map[string]string{
+		"/api/prefixes/prefix/1.1.1.0/24": `[{"prefix":"1.1.1.0/24","bgpOrigins":[13335],"irrRoutes":{"RADB":[{"asn":13335},{"asn":13335},{"asn":7}]},"messages":[{"text":"Everything looks good"}]}]`,
+		"/api/prefixes/prefix/1.1.2.0/24": `[{"prefix":"1.1.2.0/24","irrRoutes":{}}]`, "/api/prefixes/prefix/1.1.3.0/24": `[]`}).URL}
+	x, err = irr.LookupPrefix(t.Context(), p)
+	require.NoError(t, err)
+	assert.Equal(t, []sources.PublicFact{{Name: "Route object in RADB", Value: "AS13335, AS7"}, {Name: "Verdict", Value: "Everything looks good"}}, x.Facts)
+	x, err = irr.LookupPrefix(t.Context(), pfx("1.1.2.0/24"))
+	require.NoError(t, err)
+	assert.Equal(t, "none", x.Facts[0].Value)
+	_, err = irr.LookupPrefix(t.Context(), pfx("1.1.3.0/24"))
+	require.ErrorIs(t, err, sources.ErrUnknown)
+
 	names := map[string]bool{}
 	for _, b := range sources.Builtin() {
 		i := b.Info()

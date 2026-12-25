@@ -44,7 +44,12 @@ with access rules in the web interface.
   `BGPX_PROXY_AUTH_GROUPS_HEADER` and `BGPX_PROXY_AUTH_FROM`. Headers from any
   other address are ignored. Make sure that nobody can reach the server from
   that address without going through the proxy.
-- `BGPX_DISABLE_PASSWORD_LOGIN=true` leaves only single sign-on.
+- **Turning passwords off** is up to you: `BGPX_DISABLE_PASSWORD_LOGIN=true`
+  leaves only single sign-on. It does not happen by itself, because a local
+  administrator is the way in when the provider is down or a group was renamed.
+  First sign in once through the provider as an administrator. If you ever lock
+  yourself out, remove the setting, restart, and reset a password with
+  `bgpx-server user create NAME admin`.
 
 Groups are read at each sign-in. Rules apply at once, also to people who are
 signed in.

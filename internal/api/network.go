@@ -264,7 +264,7 @@ func (s *Server) updateAnomaly(ctx context.Context, in *struct {
 // KindInfo is a kind of anomaly and whether it is looked for.
 type KindInfo struct {
 	metastore.AnomalyKind
-	Needs string `json:"needs,omitempty" enum:"rpki" doc:"What is missing. Until then, this kind finds nothing"`
+	Needs string `json:"needs,omitempty" enum:"rpki,aspa,unassigned" doc:"What is missing. Until then, this kind finds nothing"`
 }
 
 func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo]], error) {
@@ -278,8 +278,20 @@ func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo
 		if i := slices.IndexFunc(set, func(x metastore.AnomalyKind) bool { return x.Kind == k }); i >= 0 {
 			info.AnomalyKind = set[i]
 		}
-		if n, _ := s.rpki.Status(); k == detect.KindRPKIInvalid && n == 0 {
-			info.Needs = "rpki"
+		roas, _ := s.rpki.Status()
+		switch k {
+		case detect.KindRPKIInvalid, detect.KindOwnInvalid, detect.KindOwnUncovered:
+			if roas == 0 {
+				info.Needs = "rpki"
+			}
+		case detect.KindPathInvalid:
+			if s.rpki.ASPAs() == 0 {
+				info.Needs = "aspa"
+			}
+		case detect.KindUnassigned:
+			if s.bogons.Len() == 0 {
+				info.Needs = "unassigned"
+			}
 		}
 		kinds = append(kinds, info)
 	}
