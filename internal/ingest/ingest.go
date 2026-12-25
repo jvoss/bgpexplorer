@@ -36,6 +36,7 @@ type Server struct {
 	meta     *metastore.Store
 	log      *slog.Logger
 	insecure bool
+	beat     time.Duration
 
 	streams         prometheus.Gauge
 	batches, stored *prometheus.CounterVec
@@ -47,7 +48,7 @@ type Server struct {
 // no certificate, for development.
 func New(routes *routestore.Store, meta *metastore.Store, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
 	s := &Server{
-		routes: routes, meta: meta, log: log, insecure: allowInsecure,
+		routes: routes, meta: meta, log: log, insecure: allowInsecure, beat: heartbeat,
 		streams:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "bgpx_ingest_streams", Help: "Connected collectors."}),
 		batches:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_batches_total", Help: "Batches stored."}, []string{"collector"}),
 		stored:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_route_changes_total", Help: "Route changes stored."}, []string{"collector"}),
@@ -57,6 +58,9 @@ func New(routes *routestore.Store, meta *metastore.Store, allowInsecure bool, re
 	reg.MustRegister(s.streams, s.batches, s.stored, s.rejected, s.lag)
 	return s
 }
+
+// SetHeartbeat changes how often a connected collector is marked as seen.
+func (s *Server) SetHeartbeat(d time.Duration) { s.beat = d }
 
 // GRPC wraps the service in a server with limits suited to a few long streams.
 func (s *Server) GRPC(creds credentials.TransportCredentials) *grpc.Server {
@@ -157,7 +161,7 @@ func (s *Server) authenticate(ctx context.Context, id string) (string, error) {
 }
 
 func (s *Server) heartbeat(ctx context.Context, id string, done <-chan struct{}) {
-	t := time.NewTicker(heartbeat)
+	t := time.NewTicker(s.beat)
 	defer t.Stop()
 	for {
 		select {

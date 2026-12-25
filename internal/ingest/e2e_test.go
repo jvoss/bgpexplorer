@@ -65,7 +65,9 @@ func (s *stack) listen(addr string) {
 	l, err := lc.Listen(s.t.Context(), "tcp", addr)
 	require.NoError(s.t, err)
 	s.addr = l.Addr().String()
-	s.srv = ingest.New(s.routes, s.meta, false, prometheus.NewRegistry(), quiet).GRPC(credentials.NewTLS(tc))
+	is := ingest.New(s.routes, s.meta, false, prometheus.NewRegistry(), quiet)
+	is.SetHeartbeat(20 * time.Millisecond)
+	s.srv = is.GRPC(credentials.NewTLS(tc))
 	go func(g *grpc.Server) { _ = g.Serve(l) }(s.srv)
 	s.t.Cleanup(s.srv.Stop)
 }
@@ -282,4 +284,54 @@ func TestInvalidBatchDoesNotWedgeTheStream(t *testing.T) {
 	require.NoError(t, st.Send(hello("edge-1")))
 	_, err = st.Recv()
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestStorageOutage(t *testing.T) {
+	s := newStack(t)
+	st := s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err := st.Recv()
+	require.NoError(t, err)
+	first, err := s.meta.Collectors(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		cs, err := s.meta.Collectors(t.Context())
+		return err == nil && cs[0].LastSeen.After(first[0].LastSeen)
+	}, 5*time.Second, 10*time.Millisecond, "heartbeats arrive")
+
+	require.NoError(t, s.routes.Close())
+	p := &pb.Peer{Id: "p1", SessionId: 1}
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
+		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: p}}}}}}}))
+	_, err = st.Recv()
+	assert.Equal(t, codes.Unavailable, status.Code(err), "the batch is not acknowledged, so it will be sent again")
+	st = s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err = st.Recv()
+	require.NoError(t, err)
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
+		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: p, Family: "vpnv4"}}}}}}}))
+	_, err = st.Recv()
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+	s.meta.Close()
+	st = s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err = st.Recv()
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+}
+
+func TestInsecureMode(t *testing.T) {
+	s := newStack(t)
+	s.srv.Stop()
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	s.addr = l.Addr().String()
+	s.srv = ingest.New(s.routes, s.meta, true, prometheus.NewRegistry(), quiet).GRPC(insecure.NewCredentials())
+	go func() { _ = s.srv.Serve(l) }()
+	t.Cleanup(s.srv.Stop)
+	st := s.dial("")
+	require.NoError(t, st.Send(hello("lab")))
+	_, err = st.Recv()
+	assert.NoError(t, err)
 }

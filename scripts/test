@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs the Go tests against real databases and fails when any package, or the
+# whole, has less than 85% statement coverage. Extra arguments go to go test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+minimum=85
+if [[ -z "${BGPX_TEST_CLICKHOUSE:-}" || -z "${BGPX_TEST_POSTGRES:-}" ]]; then
+  scripts/devdb up >/dev/null
+  eval "$(scripts/devdb env)"
+fi
+profile=$(mktemp)
+trap 'rm -f "$profile"' EXIT
+go test -race -timeout 10m -coverpkg=./internal/... -coverprofile="$profile" "$@" ./...
+# With -coverpkg every test binary reports every block, so merge by block. This
+# credits end-to-end tests to the packages they exercise.
+awk -v min="$minimum" '
+  NR == 1 || /internal\/(gen|testbgp|testdb)\// { next }
+  { key = $1; n[key] = $2; if ($3 > 0) hit[key] = 1 }
+  END {
+    for (k in n) {
+      p = k; sub(/\/[^\/]*$/, "", p); sub(/.*\/internal\//, "internal/", p)
+      total[p] += n[k]; all += n[k]
+      if (k in hit) { covered[p] += n[k]; sum += n[k] }
+    }
+    for (p in total) {
+      pct = 100 * covered[p] / total[p]
+      printf "%6.1f%%  %s%s\n", pct, p, pct < min ? "  BELOW " min "%" : "" | "sort -k2"
+      if (pct < min) bad = 1
+    }
+    close("sort -k2")
+    printf "%6.1f%%  total\n", 100 * sum / all
+    if (100 * sum / all < min) bad = 1
+    exit bad
+  }' "$profile"

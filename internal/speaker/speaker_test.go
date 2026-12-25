@@ -381,3 +381,39 @@ func TestValidate(t *testing.T) {
 		assert.Error(t, c.Validate(), name)
 	}
 }
+
+// TestHandshakeInterrupted covers peers that misbehave between OPEN and the
+// first KEEPALIVE. None may count as established.
+func TestHandshakeInterrupted(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	n := neighbor(t, "127.0.0.0/24")
+	n.HoldTime = 30 * time.Second
+	s := start(t, rec, n)
+
+	r := dial(t, s, "127.0.0.50")
+	o, ok := r.read().Body.(*bgp.BGPOpen)
+	require.True(t, ok)
+	assert.Equal(t, uint16(30), o.HoldTime)
+	r.send(open(asn, 90, "10.0.0.1", bgp.NewCapMultiProtocol(bgp.RF_IPv4_UC), bgp.NewCapFourOctetASNumber(asn)))
+	r.read()
+	r.send(open(asn, 90, "10.0.0.1", bgp.NewCapMultiProtocol(bgp.RF_IPv4_UC))) // A second OPEN.
+	got := r.notification()
+	assert.Equal(t, uint8(bgp.BGP_ERROR_FSM_ERROR), got.ErrorCode)
+	assert.Equal(t, uint8(2), got.ErrorSubcode)
+
+	r = dial(t, s, "127.0.0.51")
+	r.read()
+	r.send(bgp.NewBGPNotificationMessage(bgp.BGP_ERROR_CEASE, 2, nil))
+
+	r = dial(t, s, "127.0.0.52")
+	r.read()
+	_, err := r.c.Write(make([]byte, bgp.BGP_HEADER_LENGTH)) // No marker.
+	require.NoError(t, err)
+	assert.Equal(t, uint8(bgp.BGP_ERROR_MESSAGE_HEADER_ERROR), r.notification().ErrorCode)
+
+	r = dial(t, s, "127.0.0.53")
+	r.read()
+	require.NoError(t, r.c.Close())
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, rec.Ups())
+}
