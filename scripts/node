@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Runs a command for the web interface in a pinned Node container, as you, so
+# that no Node install is needed. usage: scripts/node npm run build
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .cache/npm
+tty=()
+[ -t 0 ] && [ -t 1 ] && tty=(-it)
+exec docker run --rm "${tty[@]}" -u "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo/web \
+  -e HOME=/tmp -e npm_config_cache=/repo/.cache/npm -e CI="${CI:-}" node:24-bookworm-slim "$@"

@@ -1,0 +1,100 @@
+import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
+import { Shell } from "./ui/Shell";
+import { Alerts } from "./pages/Alerts";
+import { Analytics } from "./pages/Analytics";
+import { Anomalies } from "./pages/Anomalies";
+import { Changes } from "./pages/Changes";
+import { Home } from "./pages/Home";
+import { Network } from "./pages/Network";
+import { Reach } from "./pages/Reach";
+import { Reference } from "./pages/Reference";
+import { Search } from "./pages/Search";
+import { Settings } from "./pages/Settings";
+import { Targets } from "./pages/Targets";
+import { VRFDetail } from "./pages/VRFDetail";
+import { VRFs } from "./pages/VRFs";
+import { Empty } from "./ui/base";
+
+type Raw = Record<string, unknown>;
+
+/** Picks text parameters. Numbers appear when a value such as an AS looks like one. */
+function texts<K extends string>(raw: Raw, ...keys: K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) {
+    const v = raw[k];
+    if ((typeof v === "string" && v !== "") || typeof v === "number") out[k] = String(v);
+  }
+  return out;
+}
+
+const root = createRootRoute({
+  component: Shell,
+  notFoundComponent: () => (
+    <Empty title="This page does not exist">
+      <p>Search for a prefix above, or pick a section.</p>
+    </Empty>
+  ),
+});
+const at = { getParentRoute: () => root };
+const home = createRoute({ ...at, path: "/", component: Home });
+const reach = createRoute({
+  ...at,
+  path: "/reach",
+  component: Reach,
+  validateSearch: (r: Raw) => texts(r, "address", "vrf", "family", "nlri", "rd", "router", "at"),
+});
+const search = createRoute({
+  ...at,
+  path: "/search",
+  component: Search,
+  validateSearch: (r: Raw) => texts(r, "q", "family", "at"),
+});
+const changes = createRoute({
+  ...at,
+  path: "/changes",
+  component: Changes,
+  validateSearch: (r: Raw) => texts(r, "q", "family", "from", "to"),
+});
+const vrfs = createRoute({ ...at, path: "/vrfs", component: VRFs });
+const vrf = createRoute({ ...at, path: "/vrfs/$id", component: VRFDetail });
+const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
+const network = createRoute({ ...at, path: "/network", component: Network });
+const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
+const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
+const alerts = createRoute({ ...at, path: "/alerts", component: Alerts });
+const settings = createRoute({ ...at, path: "/settings", component: Settings });
+const reference = createRoute({ ...at, path: "/reference", component: Reference });
+
+export const routeTree = root.addChildren([
+  home,
+  reach,
+  search,
+  changes,
+  vrfs,
+  vrf,
+  targets,
+  network,
+  analytics,
+  anomalies,
+  alerts,
+  settings,
+  reference,
+]);
+
+// Values stay plain text in the URL, so that links can be written by hand.
+export const parseSearch = (s: string): Raw => Object.fromEntries(new URLSearchParams(s));
+export const stringifySearch = (o: Raw): string => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(o)) if (typeof v === "string") p.set(k, v);
+  const s = p.toString();
+  return s === "" ? "" : `?${s}`;
+};
+
+export const makeRouter = () =>
+  createRouter({ routeTree, parseSearch, stringifySearch, scrollRestoration: true, defaultPreload: false });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof makeRouter>;
+  }
+}

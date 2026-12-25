@@ -1,0 +1,69 @@
+import createClient from "openapi-fetch";
+import type { components, paths } from "../gen/api";
+
+type Schemas = components["schemas"];
+export type Route = Schemas["Route"];
+export type View = Schemas["View"];
+export type Exit = Schemas["Exit"];
+export type Group = Schemas["Group"];
+export type Perspective = Schemas["Result"];
+export type Destination = Schemas["Destination"];
+export type Anomaly = Schemas["Anomaly"];
+export type Peer = Schemas["PeerInfo"];
+export type VRF = Schemas["VRF"];
+export type VRFInput = Schemas["VRFInput"];
+export type Me = Schemas["Me"];
+export type Rule = Schemas["AlertRule"];
+export type RuleInput = Schemas["RuleInput"];
+export type AlertDestination = Schemas["AlertDestination"];
+export type Topology = Schemas["TopologyOut"];
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// The base is absolute because Request rejects relative URLs outside browsers.
+export const client = createClient<paths>({
+  baseUrl: window.location.origin,
+  fetch: (request: Request) => globalThis.fetch(request),
+});
+
+type Reply<T> = Promise<{ data?: T; error?: unknown; response: Response }>;
+
+function explain(error: unknown, status: number): string {
+  const e = error as { detail?: string; errors?: { message?: string; location?: string }[] } | undefined;
+  const first = e?.errors?.[0]?.message;
+  if (first !== undefined) return first;
+  if (e?.detail !== undefined) return e.detail;
+  return status >= 500 ? "The server could not answer. Try again in a moment." : `The request failed (${status}).`;
+}
+
+/** Returns the body of a reply, or throws an ApiError that can be shown. */
+export async function call<T>(reply: Reply<T>): Promise<T> {
+  let r: Awaited<Reply<T>>;
+  try {
+    r = await reply;
+  } catch {
+    throw new ApiError(0, "The server cannot be reached. Check your connection.");
+  }
+  if (!r.response.ok) throw new ApiError(r.response.status, explain(r.error, r.response.status));
+  return r.data as T;
+}
+
+/** Copies an object without some of its keys. */
+export function without<T extends object, K extends keyof T>(o: T, ...keys: K[]): Omit<T, K> {
+  return Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k as K))) as Omit<T, K>;
+}
+
+/** Drops undefined and empty values, which the API would reject or misread. */
+export function query<T extends Record<string, unknown>>(q: T): { [K in keyof T]?: NonNullable<T[K]> } {
+  return Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== "")) as {
+    [K in keyof T]?: NonNullable<T[K]>;
+  };
+}

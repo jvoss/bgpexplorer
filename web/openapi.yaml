@@ -1,0 +1,4563 @@
+components:
+  schemas:
+    APIKey:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        created_by:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        hint:
+          description: First characters of the key, to tell keys apart
+          type: string
+        id:
+          format: int64
+          type: integer
+        last_used_at:
+          format: date-time
+          type: string
+        name:
+          type: string
+        revoked_at:
+          format: date-time
+          type: string
+        role:
+          enum:
+            - viewer
+            - operator
+          type: string
+      required:
+        - id
+        - name
+        - hint
+        - role
+        - created_by
+        - created_at
+        - expires_at
+      type: object
+    AlertDestination:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        id:
+          format: int64
+          type: integer
+        kind:
+          enum:
+            - webhook
+            - kafka
+          type: string
+        name:
+          type: string
+        summary:
+          description: Host or topic
+          type: string
+      required:
+        - id
+        - name
+        - kind
+        - summary
+        - created_at
+      type: object
+    AlertRule:
+      additionalProperties: false
+      properties:
+        created_by:
+          type: string
+        delivered:
+          description: Events delivered so far
+          format: int64
+          type: integer
+        destination_id:
+          format: int64
+          type: integer
+        enabled:
+          type: boolean
+        failures:
+          description: Failed attempts since the last success
+          format: int64
+          type: integer
+        id:
+          format: int64
+          type: integer
+        last_delivery:
+          format: date-time
+          type: string
+        last_error:
+          type: string
+        name:
+          type: string
+        selector:
+          $ref: "#/components/schemas/Selector"
+        source:
+          enum:
+            - anomaly
+            - session
+            - route
+          type: string
+      required:
+        - id
+        - name
+        - enabled
+        - source
+        - selector
+        - destination_id
+        - created_by
+        - delivered
+        - failures
+      type: object
+    Anomaly:
+      additionalProperties: false
+      properties:
+        collector:
+          type: string
+        details: {}
+        family:
+          type: string
+        first_seen:
+          format: date-time
+          type: string
+        id:
+          format: int64
+          type: integer
+        kind:
+          type: string
+        last_seen:
+          format: date-time
+          type: string
+        nlri:
+          type: string
+        note:
+          type: string
+        occurrences:
+          format: int64
+          type: integer
+        peer_id:
+          type: string
+        rd:
+          type: string
+        severity:
+          enum:
+            - critical
+            - warning
+            - info
+          type: string
+        status:
+          enum:
+            - open
+            - acknowledged
+            - resolved
+          type: string
+        title:
+          type: string
+        updated_by:
+          type: string
+      required:
+        - id
+        - kind
+        - severity
+        - title
+        - details
+        - status
+        - first_seen
+        - last_seen
+        - occurrences
+      type: object
+    AnomalyCount:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        severity:
+          type: string
+      required:
+        - severity
+        - count
+      type: object
+    AuditEntry:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        detail: {}
+        id:
+          format: int64
+          type: integer
+        ip:
+          type: string
+        target:
+          type: string
+        time:
+          format: date-time
+          type: string
+      required:
+        - id
+        - time
+        - actor
+        - action
+        - target
+        - ip
+        - detail
+      type: object
+    Bucket:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          minimum: 0
+          type: integer
+        key:
+          type: string
+      required:
+        - key
+        - count
+      type: object
+    Candidate:
+      additionalProperties: false
+      properties:
+        route:
+          $ref: "#/components/schemas/Route"
+        selected:
+          type: boolean
+        verdict:
+          $ref: "#/components/schemas/Verdict"
+      required:
+        - route
+        - verdict
+        - selected
+      type: object
+    Change:
+      additionalProperties: false
+      properties:
+        change:
+          enum:
+            - added
+            - removed
+            - changed
+          type: string
+        collector:
+          type: string
+        family:
+          type: string
+        new_as_path:
+          type: string
+        new_next_hop:
+          type: string
+        nlri:
+          type: string
+        old_as_path:
+          type: string
+        old_next_hop:
+          type: string
+        path_id:
+          format: int32
+          minimum: 0
+          type: integer
+        peer_id:
+          type: string
+        rd:
+          type: string
+        router_name:
+          type: string
+      required:
+        - change
+        - family
+        - nlri
+        - collector
+        - peer_id
+        - router_name
+        - old_as_path
+        - new_as_path
+        - old_next_hop
+        - new_next_hop
+      type: object
+    ChurnPoint:
+      additionalProperties: false
+      properties:
+        announces:
+          format: int64
+          minimum: 0
+          type: integer
+        time:
+          format: date-time
+          type: string
+        withdraws:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - time
+        - announces
+        - withdraws
+      type: object
+    Collector:
+      additionalProperties: false
+      properties:
+        connected:
+          type: boolean
+        connected_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        last_seen:
+          format: date-time
+          type: string
+        location:
+          type: string
+        remote_address:
+          type: string
+        version:
+          type: string
+      required:
+        - id
+        - location
+        - version
+        - remote_address
+        - connected_at
+        - last_seen
+        - connected
+      type: object
+    Coverage:
+      additionalProperties: false
+      properties:
+        bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        events:
+          format: int64
+          minimum: 0
+          type: integer
+        oldest:
+          format: date-time
+          type: string
+      required:
+        - oldest
+        - events
+        - bytes
+      type: object
+    Create-alert-destinationRequest:
+      additionalProperties: false
+      properties:
+        format:
+          description: For webhooks. slack sends plain text that Slack and Mattermost accept
+          enum:
+            - json
+            - slack
+          type: string
+        kind:
+          enum:
+            - webhook
+            - kafka
+          type: string
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        topic:
+          description: For Kafka
+          maxLength: 249
+          type: string
+        url:
+          description: For webhooks
+          maxLength: 2000
+          type: string
+      required:
+        - name
+        - kind
+      type: object
+    Create-api-keyRequest:
+      additionalProperties: false
+      properties:
+        expires_in_days:
+          format: int64
+          maximum: 365
+          minimum: 1
+          type: integer
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        role:
+          enum:
+            - viewer
+            - operator
+          type: string
+      required:
+        - name
+        - role
+        - expires_in_days
+      type: object
+    Create-userRequest:
+      additionalProperties: false
+      properties:
+        password:
+          maxLength: 256
+          minLength: 12
+          type: string
+        role:
+          enum:
+            - viewer
+            - operator
+            - admin
+          type: string
+        username:
+          maxLength: 64
+          minLength: 2
+          pattern: ^[A-Za-z0-9._@-]+$
+          patternDescription: letters, digits, dots, underscores, at signs and hyphens
+          type: string
+      required:
+        - username
+        - password
+        - role
+      type: object
+    Destination:
+      additionalProperties: false
+      properties:
+        exported_by:
+          description: VRFs in the catalog that export a route target of the paths
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        family:
+          type: string
+        imported_by:
+          description: VRFs in the catalog that import a route target of the paths
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        nlri:
+          type: string
+        origins:
+          items:
+            $ref: "#/components/schemas/Origin"
+          type: array
+        paths:
+          items:
+            $ref: "#/components/schemas/Path"
+          type: array
+        prefix:
+          type: string
+        rds:
+          description: Route distinguishers of the paths
+          items:
+            type: string
+          type: array
+      required:
+        - family
+        - nlri
+        - rds
+        - paths
+        - origins
+        - imported_by
+        - exported_by
+      type: object
+    Edge:
+      additionalProperties: false
+      properties:
+        from:
+          format: int64
+          type: integer
+        route_targets:
+          items:
+            type: string
+          type: array
+        to:
+          format: int64
+          type: integer
+      required:
+        - from
+        - to
+        - route_targets
+      type: object
+    ErrorDetail:
+      additionalProperties: false
+      properties:
+        location:
+          description: Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id'
+          type: string
+        message:
+          description: Error message text
+          type: string
+        value:
+          description: The value at the given location
+      type: object
+    ErrorModel:
+      additionalProperties: false
+      properties:
+        detail:
+          description: A human-readable explanation specific to this occurrence of the problem.
+          examples:
+            - Property foo is required but is missing.
+          type: string
+        errors:
+          description: Optional list of individual error details
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+          type: array
+        instance:
+          description: A URI reference that identifies the specific occurrence of the problem.
+          examples:
+            - https://example.com/error-log/abc123
+          format: uri
+          type: string
+        status:
+          description: HTTP status code
+          examples:
+            - 400
+          format: int64
+          type: integer
+        title:
+          description: A short, human-readable summary of the problem type. This value should not change between occurrences of the error.
+          examples:
+            - Bad Request
+          type: string
+        type:
+          default: about:blank
+          description: A URI reference to human-readable documentation for the error.
+          examples:
+            - https://example.com/errors/example
+          format: uri
+          type: string
+      type: object
+    Exit:
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+            - neighbor
+            - local
+            - unresolved
+            - loop
+            - no-route
+          type: string
+        neighbor_as:
+          format: int32
+          minimum: 0
+          type: integer
+        next_hop:
+          type: string
+        router:
+          description: Last peered router on the way
+          type: string
+      required:
+        - kind
+      type: object
+    FamilyCount:
+      additionalProperties: false
+      properties:
+        destinations:
+          format: int64
+          minimum: 0
+          type: integer
+        family:
+          type: string
+        paths:
+          format: int64
+          minimum: 0
+          type: integer
+        peers:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - family
+        - paths
+        - destinations
+        - peers
+      type: object
+    Flapper:
+      additionalProperties: false
+      properties:
+        changes:
+          format: int64
+          minimum: 0
+          type: integer
+        family:
+          type: string
+        last:
+          format: date-time
+          type: string
+        nlri:
+          type: string
+        peers:
+          format: int64
+          minimum: 0
+          type: integer
+        rd:
+          type: string
+        withdraws:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - family
+        - nlri
+        - changes
+        - withdraws
+        - peers
+        - last
+      type: object
+    Group:
+      additionalProperties: false
+      properties:
+        exit:
+          $ref: "#/components/schemas/Exit"
+        routers:
+          items:
+            type: string
+          type: array
+      required:
+        - exit
+        - routers
+      type: object
+    Hop:
+      additionalProperties: false
+      properties:
+        next_hop:
+          type: string
+        prefix:
+          description: Route the router matches, which can differ from hop to hop
+          type: string
+        router:
+          type: string
+      required:
+        - router
+        - prefix
+        - next_hop
+      type: object
+    ImportInBody:
+      additionalProperties: false
+      properties:
+        vrfs:
+          items:
+            $ref: "#/components/schemas/VRFInput"
+          maxItems: 10000
+          minItems: 1
+          type: array
+      required:
+        - vrfs
+      type: object
+    ImportResult:
+      additionalProperties: false
+      properties:
+        imported:
+          format: int64
+          type: integer
+      required:
+        - imported
+      type: object
+    ListAPIKey:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/APIKey"
+          type: array
+      required:
+        - items
+      type: object
+    ListAlertDestination:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AlertDestination"
+          type: array
+      required:
+        - items
+      type: object
+    ListAlertRule:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AlertRule"
+          type: array
+      required:
+        - items
+      type: object
+    ListAnomaly:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Anomaly"
+          type: array
+      required:
+        - items
+      type: object
+    ListAuditEntry:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+          type: array
+      required:
+        - items
+      type: object
+    ListBucket:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Bucket"
+          type: array
+      required:
+        - items
+      type: object
+    ListChange:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Change"
+          type: array
+      required:
+        - items
+      type: object
+    ListChurnPoint:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ChurnPoint"
+          type: array
+      required:
+        - items
+      type: object
+    ListCollector:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Collector"
+          type: array
+      required:
+        - items
+      type: object
+    ListDestination:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Destination"
+          type: array
+      required:
+        - items
+      type: object
+    ListFlapper:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Flapper"
+          type: array
+      required:
+        - items
+      type: object
+    ListPeerEvent:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PeerEvent"
+          type: array
+      required:
+        - items
+      type: object
+    ListPeerInfo:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PeerInfo"
+          type: array
+      required:
+        - items
+      type: object
+    ListRoute:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Route"
+          type: array
+      required:
+        - items
+      type: object
+    ListSizePoint:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SizePoint"
+          type: array
+      required:
+        - items
+      type: object
+    ListTargetInfo:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/TargetInfo"
+          type: array
+      required:
+        - items
+      type: object
+    ListUser:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/User"
+          type: array
+      required:
+        - items
+      type: object
+    ListVRF:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/VRF"
+          type: array
+      required:
+        - items
+      type: object
+    LoginInBody:
+      additionalProperties: false
+      properties:
+        password:
+          maxLength: 1024
+          minLength: 1
+          type: string
+        username:
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+        - username
+        - password
+      type: object
+    Me:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        role:
+          enum:
+            - viewer
+            - operator
+            - admin
+          type: string
+      required:
+        - name
+        - role
+      type: object
+    Member:
+      additionalProperties: false
+      properties:
+        family:
+          type: string
+        labels:
+          description: Up to 10 labels or VNIs
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        last_change:
+          format: date-time
+          type: string
+        next_hop:
+          type: string
+        rd:
+          type: string
+        route_targets:
+          items:
+            type: string
+          type: array
+        routes:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - next_hop
+        - rd
+        - family
+        - routes
+        - route_targets
+        - labels
+        - last_change
+      type: object
+    NewDestination:
+      additionalProperties: false
+      properties:
+        destination:
+          $ref: "#/components/schemas/AlertDestination"
+        secret:
+          description: Signs webhooks. Shown once
+          type: string
+      required:
+        - destination
+      type: object
+    NewKey:
+      additionalProperties: false
+      properties:
+        key:
+          $ref: "#/components/schemas/APIKey"
+        secret:
+          description: Shown once. Store it now
+          type: string
+      required:
+        - key
+        - secret
+      type: object
+    Origin:
+      additionalProperties: false
+      properties:
+        asn:
+          format: int32
+          minimum: 0
+          type: integer
+        roas:
+          items:
+            $ref: "#/components/schemas/ROA"
+          type: array
+        state:
+          enum:
+            - valid
+            - invalid
+            - not-found
+            - unknown
+          type: string
+      required:
+        - asn
+        - state
+        - roas
+      type: object
+    OverviewOut:
+      additionalProperties: false
+      properties:
+        collectors_offline:
+          format: int64
+          type: integer
+        collectors_online:
+          format: int64
+          type: integer
+        families:
+          items:
+            $ref: "#/components/schemas/FamilyCount"
+          type: array
+        history:
+          $ref: "#/components/schemas/Coverage"
+        open_anomalies:
+          items:
+            $ref: "#/components/schemas/AnomalyCount"
+          type: array
+        peers_down:
+          format: int64
+          type: integer
+        peers_up:
+          format: int64
+          type: integer
+        roas:
+          format: int64
+          type: integer
+        roas_loaded_at:
+          format: date-time
+          type: string
+        vrfs:
+          format: int64
+          type: integer
+      required:
+        - families
+        - open_anomalies
+        - peers_up
+        - peers_down
+        - collectors_online
+        - collectors_offline
+        - vrfs
+        - history
+        - roas
+      type: object
+    PasswordInBody:
+      additionalProperties: false
+      properties:
+        current_password:
+          maxLength: 1024
+          minLength: 1
+          type: string
+        new_password:
+          maxLength: 256
+          minLength: 12
+          type: string
+      required:
+        - current_password
+        - new_password
+      type: object
+    Path:
+      additionalProperties: false
+      properties:
+        route:
+          $ref: "#/components/schemas/Route"
+        verdict:
+          $ref: "#/components/schemas/Verdict"
+      required:
+        - route
+        - verdict
+      type: object
+    PeerEvent:
+      additionalProperties: false
+      properties:
+        address:
+          type: string
+        collector:
+          type: string
+        id:
+          format: int64
+          type: integer
+        peer_id:
+          type: string
+        reason:
+          type: string
+        router_name:
+          type: string
+        time:
+          format: date-time
+          type: string
+        up:
+          type: boolean
+      required:
+        - id
+        - time
+        - collector
+        - peer_id
+        - router_name
+        - address
+        - up
+        - reason
+      type: object
+    PeerInfo:
+      additionalProperties: false
+      properties:
+        address:
+          type: string
+        addresses:
+          description: Other addresses of the router, from the collector configuration
+          items:
+            type: string
+          type: array
+        asn:
+          format: int64
+          type: integer
+        bgp_id:
+          type: string
+        collector:
+          type: string
+        down_reason:
+          type: string
+        families:
+          items:
+            type: string
+          type: array
+        flaps:
+          description: Times the session has gone down
+          format: int64
+          type: integer
+        id:
+          type: string
+        local_asn:
+          format: int64
+          type: integer
+        rib:
+          type: string
+        router:
+          type: string
+        router_name:
+          type: string
+        routes:
+          additionalProperties:
+            format: int64
+            minimum: 0
+            type: integer
+          description: Live routes by address family
+          type: object
+        since:
+          format: date-time
+          type: string
+        source:
+          enum:
+            - bgp
+            - bmp
+          type: string
+        synced:
+          description: False while the initial table is still arriving
+          type: boolean
+        up:
+          type: boolean
+        vrf_rd:
+          type: string
+      required:
+        - routes
+        - collector
+        - id
+        - source
+        - router
+        - router_name
+        - address
+        - asn
+        - local_asn
+        - bgp_id
+        - rib
+        - families
+        - addresses
+        - up
+        - since
+        - flaps
+        - synced
+      type: object
+    ROA:
+      additionalProperties: false
+      properties:
+        asn:
+          format: int32
+          minimum: 0
+          type: integer
+        max_length:
+          format: int64
+          type: integer
+        prefix:
+          type: string
+        trust_anchor:
+          type: string
+      required:
+        - asn
+        - prefix
+        - max_length
+      type: object
+    Reset-passwordRequest:
+      additionalProperties: false
+      properties:
+        password:
+          maxLength: 256
+          minLength: 12
+          type: string
+      required:
+        - password
+      type: object
+    Result:
+      additionalProperties: false
+      properties:
+        exits:
+          description: Largest group first. More than one means routers disagree
+          items:
+            $ref: "#/components/schemas/Group"
+          type: array
+        routers:
+          items:
+            $ref: "#/components/schemas/View"
+          type: array
+      required:
+        - routers
+        - exits
+      type: object
+    Route:
+      additionalProperties: false
+      properties:
+        aggregator:
+          type: string
+        aigp:
+          format: int64
+          minimum: 0
+          type: integer
+        as_path:
+          type: string
+        as_path_asns:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        as_path_length:
+          format: int32
+          maximum: 65535
+          minimum: 0
+          type: integer
+        atomic_aggregate:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        changed_at:
+          description: When the route last changed
+          format: date-time
+          type: string
+        cluster_list:
+          items:
+            type: string
+          type: array
+        collector:
+          type: string
+        communities:
+          items:
+            type: string
+          type: array
+        encapsulation:
+          type: string
+        esi:
+          type: string
+        ethernet_tag:
+          format: int32
+          minimum: 0
+          type: integer
+        evpn_type:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        ext_communities:
+          items:
+            type: string
+          type: array
+        family:
+          type: string
+        gateway:
+          type: string
+        id:
+          description: Position in the change log. Opaque and increasing
+          type: string
+        kind:
+          enum:
+            - announce
+            - withdraw
+            - keyframe
+          type: string
+        labels:
+          description: MPLS labels, or VNIs when encapsulation is an overlay
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        large_communities:
+          items:
+            type: string
+          type: array
+        local_pref:
+          format: int32
+          minimum: 0
+          type: integer
+        mac:
+          type: string
+        mac_mobility:
+          format: int32
+          minimum: 0
+          type: integer
+        mac_sticky:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        med:
+          format: int32
+          minimum: 0
+          type: integer
+        next_hop:
+          type: string
+        nlri:
+          description: Route key without the route distinguisher
+          type: string
+        origin:
+          type: string
+        origin_as:
+          format: int32
+          minimum: 0
+          type: integer
+        originator_id:
+          type: string
+        other_attributes:
+          items:
+            type: string
+          type: array
+        path_id:
+          format: int32
+          minimum: 0
+          type: integer
+        peer_address:
+          type: string
+        peer_as:
+          format: int32
+          minimum: 0
+          type: integer
+        peer_id:
+          type: string
+        peer_rd:
+          description: VRF of a monitored peer (BMP)
+          type: string
+        pmsi_tunnel:
+          type: string
+        prefix:
+          description: Destination prefix or host, when the route has one
+          type: string
+        prefix_sid:
+          type: string
+        rd:
+          type: string
+        rib:
+          enum:
+            - adj-in-pre
+            - adj-in-post
+            - loc-rib
+            - adj-out-pre
+            - adj-out-post
+          type: string
+        route_targets:
+          items:
+            type: string
+          type: array
+        router:
+          description: Router that told the collector
+          type: string
+        router_mac:
+          type: string
+        router_name:
+          type: string
+        source:
+          enum:
+            - bgp
+            - bmp
+          type: string
+        time:
+          description: When this row was recorded
+          format: date-time
+          type: string
+      required:
+        - id
+        - time
+        - kind
+        - changed_at
+        - collector
+        - source
+        - router
+        - router_name
+        - peer_id
+        - peer_address
+        - peer_as
+        - rib
+        - family
+        - nlri
+        - labels
+        - origin
+        - as_path
+        - as_path_asns
+        - as_path_length
+        - next_hop
+        - communities
+        - large_communities
+        - ext_communities
+        - route_targets
+        - cluster_list
+        - other_attributes
+      type: object
+    RoutePage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Route"
+          type: array
+        next_cursor:
+          type: string
+      required:
+        - items
+      type: object
+    RuleInput:
+      additionalProperties: false
+      properties:
+        destination_id:
+          format: int64
+          minimum: 1
+          type: integer
+        enabled:
+          type: boolean
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        selector:
+          $ref: "#/components/schemas/Selector"
+        source:
+          enum:
+            - anomaly
+            - session
+            - route
+          type: string
+      required:
+        - name
+        - enabled
+        - source
+        - selector
+        - destination_id
+      type: object
+    Selector:
+      additionalProperties: false
+      properties:
+        events:
+          description: "anomaly: open, acknowledged, resolved. session: up, down. route: announce, withdraw"
+          items:
+            type: string
+          type: array
+        kinds:
+          description: Anomaly kinds
+          items:
+            type: string
+          type: array
+        min_severity:
+          description: Anomalies of at least this severity
+          enum:
+            - info
+            - warning
+            - critical
+          type: string
+        query:
+          description: Search terms, for route events
+          maxLength: 1000
+          type: string
+        routers:
+          description: Router names, for session events
+          items:
+            type: string
+          type: array
+      type: object
+    SizePoint:
+      additionalProperties: false
+      properties:
+        family:
+          type: string
+        routes:
+          format: int64
+          minimum: 0
+          type: integer
+        time:
+          format: date-time
+          type: string
+      required:
+        - time
+        - family
+        - routes
+      type: object
+    TargetInfo:
+      additionalProperties: false
+      properties:
+        exported_by:
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        families:
+          items:
+            type: string
+          type: array
+        imported_by:
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        next_hops:
+          description: Up to 20 next hops
+          items:
+            type: string
+          type: array
+        rds:
+          description: Up to 20 route distinguishers
+          items:
+            type: string
+          type: array
+        route_target:
+          type: string
+        routes:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - imported_by
+        - exported_by
+        - route_target
+        - routes
+        - families
+        - rds
+        - next_hops
+      type: object
+    TestResult:
+      additionalProperties: false
+      properties:
+        delivered:
+          type: boolean
+        error:
+          type: string
+      required:
+        - delivered
+      type: object
+    TopologyOut:
+      additionalProperties: false
+      properties:
+        edges:
+          items:
+            $ref: "#/components/schemas/Edge"
+          type: array
+        vrfs:
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+      required:
+        - vrfs
+        - edges
+      type: object
+    Totals:
+      additionalProperties: false
+      properties:
+        destinations:
+          format: int64
+          minimum: 0
+          type: integer
+        paths:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - paths
+        - destinations
+      type: object
+    Update-anomalyRequest:
+      additionalProperties: false
+      properties:
+        note:
+          maxLength: 2000
+          type: string
+        status:
+          enum:
+            - open
+            - acknowledged
+            - resolved
+          type: string
+      required:
+        - status
+      type: object
+    Update-userRequest:
+      additionalProperties: false
+      properties:
+        disabled:
+          type: boolean
+        role:
+          enum:
+            - viewer
+            - operator
+            - admin
+          type: string
+      required:
+        - role
+        - disabled
+      type: object
+    User:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        disabled:
+          type: boolean
+        id:
+          format: int64
+          type: integer
+        last_login_at:
+          format: date-time
+          type: string
+        role:
+          enum:
+            - viewer
+            - operator
+            - admin
+          type: string
+        username:
+          type: string
+      required:
+        - id
+        - username
+        - role
+        - disabled
+        - created_at
+      type: object
+    VRF:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        customer:
+          type: string
+        description:
+          type: string
+        export_targets:
+          description: Targets the VRF attaches to its own routes
+          items:
+            type: string
+          type: array
+        id:
+          format: int64
+          type: integer
+        import_targets:
+          description: A route with any of these targets is in the VRF
+          items:
+            type: string
+          type: array
+        name:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - name
+        - description
+        - customer
+        - import_targets
+        - export_targets
+        - created_at
+        - updated_at
+      type: object
+    VRFInput:
+      additionalProperties: false
+      properties:
+        customer:
+          maxLength: 200
+          type: string
+        description:
+          maxLength: 1000
+          type: string
+        export_targets:
+          items:
+            type: string
+          maxItems: 500
+          type: array
+        import_targets:
+          description: Such as 65000:100
+          items:
+            type: string
+          maxItems: 500
+          type: array
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+      required:
+        - name
+        - import_targets
+        - export_targets
+      type: object
+    VRFRef:
+      additionalProperties: false
+      properties:
+        customer:
+          type: string
+        id:
+          format: int64
+          type: integer
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    Verdict:
+      additionalProperties: false
+      properties:
+        best:
+          type: boolean
+        rank:
+          description: 1 is the best path
+          format: int64
+          type: integer
+        reason:
+          type: string
+        step:
+          description: Decision step that separated this path from the one ranked above it
+          type: string
+      required:
+        - rank
+        - best
+        - step
+        - reason
+      type: object
+    View:
+      additionalProperties: false
+      properties:
+        addresses:
+          items:
+            type: string
+          type: array
+        advertised_to:
+          description: Neighbors it passes the route on to, when it reports Adj-RIB-Out
+          items:
+            type: string
+          type: array
+        basis:
+          description: How the choice is known. Estimated means computed from what the router received
+          enum:
+            - loc-rib
+            - advertised
+            - estimated
+            - none
+          type: string
+        candidates:
+          description: Paths the router received, best first
+          items:
+            $ref: "#/components/schemas/Candidate"
+          type: array
+        collectors:
+          items:
+            type: string
+          type: array
+        exit:
+          $ref: "#/components/schemas/Exit"
+        prefix:
+          description: Most specific route this router has
+          type: string
+        router:
+          description: Name
+          type: string
+        selected:
+          description: Paths in use. More than one means multipath
+          items:
+            $ref: "#/components/schemas/Route"
+          type: array
+        trail:
+          description: Routers from this one to the exit
+          items:
+            $ref: "#/components/schemas/Hop"
+          type: array
+        up:
+          description: Whether any session with the router is up now
+          type: boolean
+      required:
+        - router
+        - addresses
+        - collectors
+        - up
+        - basis
+        - selected
+        - candidates
+        - advertised_to
+        - trail
+        - exit
+      type: object
+    VrfDetail:
+      additionalProperties: false
+      properties:
+        members:
+          description: Routers whose routes the VRF imports, by next hop and distinguisher
+          items:
+            $ref: "#/components/schemas/Member"
+          type: array
+        sources:
+          description: VRFs that export into this one
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        targets:
+          description: VRFs that import from this one
+          items:
+            $ref: "#/components/schemas/VRFRef"
+          type: array
+        totals:
+          $ref: "#/components/schemas/Totals"
+        vrf:
+          $ref: "#/components/schemas/VRF"
+      required:
+        - vrf
+        - members
+        - totals
+        - sources
+        - targets
+      type: object
+  securitySchemes:
+    key:
+      description: API key
+      scheme: bearer
+      type: http
+    session:
+      description: Set by signing in
+      in: cookie
+      name: bgpx_session
+      type: apiKey
+info:
+  description: Search live and historical BGP routes, explain path selection, and manage the VRF catalog. Send an API key as a bearer token.
+  title: bgpexplorer
+  version: dev
+openapi: 3.1.0
+paths:
+  /api/v1/alerts/destinations:
+    get:
+      description: Requires the viewer role.
+      operationId: alert-destinations
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAlertDestination"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List alert destinations
+      tags:
+        - Alerts
+    post:
+      description: Requires the admin role.
+      operationId: create-alert-destination
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Create-alert-destinationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewDestination"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add a webhook or Kafka topic
+      tags:
+        - Alerts
+  /api/v1/alerts/destinations/{id}:
+    delete:
+      description: Requires the admin role.
+      operationId: delete-alert-destination
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete an alert destination
+      tags:
+        - Alerts
+  /api/v1/alerts/destinations/{id}/test:
+    post:
+      description: Requires the admin role.
+      operationId: test-alert-destination
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestResult"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Send a test alert
+      tags:
+        - Alerts
+  /api/v1/alerts/rules:
+    get:
+      description: Requires the viewer role.
+      operationId: alert-rules
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAlertRule"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List alert rules with their delivery state
+      tags:
+        - Alerts
+    post:
+      description: Requires the operator role.
+      operationId: create-alert-rule
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RuleInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add an alert rule
+      tags:
+        - Alerts
+  /api/v1/alerts/rules/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-alert-rule
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete an alert rule
+      tags:
+        - Alerts
+    put:
+      description: Requires the operator role.
+      operationId: update-alert-rule
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RuleInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change an alert rule
+      tags:
+        - Alerts
+  /api/v1/analytics/churn:
+    get:
+      description: Requires the viewer role.
+      operationId: churn
+      parameters:
+        - description: Defaults to 24 hours before the end
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Defaults to 24 hours before the end
+            format: date-time
+            type: string
+        - description: Defaults to now
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Defaults to now
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: family
+          schema:
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: collector
+          schema:
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: peer_id
+          schema:
+            maxLength: 100
+            type: string
+        - description: Roughly how many points to return
+          explode: false
+          in: query
+          name: points
+          schema:
+            default: 120
+            description: Roughly how many points to return
+            format: int64
+            maximum: 500
+            minimum: 10
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListChurnPoint"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Announcements and withdrawals over time
+      tags:
+        - Analytics
+  /api/v1/analytics/distribution/{by}:
+    get:
+      description: Requires the viewer role.
+      operationId: distribution
+      parameters:
+        - in: path
+          name: by
+          required: true
+          schema:
+            enum:
+              - origin_as
+              - transit_as
+              - next_hop
+              - community
+              - route_target
+              - prefix_length
+              - as_path_length
+              - evpn_type
+              - vni
+              - neighbor_as
+            type: string
+        - explode: false
+          in: query
+          name: family
+          schema:
+            enum:
+              - ipv4-unicast
+              - ipv6-unicast
+              - ipv4-labeled
+              - ipv6-labeled
+              - vpnv4
+              - vpnv6
+              - l2vpn-vpls
+              - l2vpn-evpn
+            maxLength: 40
+            type: string
+        - description: Count only what this router reports
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Count only what this router reports
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListBucket"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Rank destinations by an attribute
+      tags:
+        - Analytics
+  /api/v1/analytics/flapping:
+    get:
+      description: Requires the viewer role.
+      operationId: flapping
+      parameters:
+        - explode: false
+          in: query
+          name: hours
+          schema:
+            default: 1
+            format: int64
+            maximum: 168
+            minimum: 1
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListFlapper"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Destinations that change most
+      tags:
+        - Analytics
+  /api/v1/analytics/sizes:
+    get:
+      description: Requires the viewer role.
+      operationId: table-sizes
+      parameters:
+        - description: Defaults to 24 hours before the end
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Defaults to 24 hours before the end
+            format: date-time
+            type: string
+        - description: Defaults to now
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Defaults to now
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: family
+          schema:
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: collector
+          schema:
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: peer_id
+          schema:
+            maxLength: 100
+            type: string
+        - description: Roughly how many points to return
+          explode: false
+          in: query
+          name: points
+          schema:
+            default: 120
+            description: Roughly how many points to return
+            format: int64
+            maximum: 500
+            minimum: 10
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSizePoint"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Table size over time by family
+      tags:
+        - Analytics
+  /api/v1/anomalies:
+    get:
+      description: Requires the viewer role.
+      operationId: anomalies
+      parameters:
+        - explode: false
+          in: query
+          name: status
+          schema:
+            enum:
+              - open
+              - acknowledged
+              - resolved
+            type: string
+        - explode: false
+          in: query
+          name: severity
+          schema:
+            enum:
+              - critical
+              - warning
+              - info
+            type: string
+        - explode: false
+          in: query
+          name: kind
+          schema:
+            maxLength: 60
+            type: string
+        - explode: false
+          in: query
+          name: nlri
+          schema:
+            maxLength: 400
+            type: string
+        - description: Return anomalies with a lower ID
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Return anomalies with a lower ID
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAnomaly"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List anomalies, newest first
+      tags:
+        - Anomalies
+  /api/v1/anomalies/{id}:
+    patch:
+      description: Requires the operator role.
+      operationId: update-anomaly
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Update-anomalyRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Anomaly"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Acknowledge, resolve or reopen an anomaly
+      tags:
+        - Anomalies
+  /api/v1/api-keys:
+    get:
+      description: Requires the admin role.
+      operationId: api-keys
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAPIKey"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List API keys
+      tags:
+        - Administration
+    post:
+      description: Requires the admin role.
+      operationId: create-api-key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Create-api-keyRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewKey"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Create an API key
+      tags:
+        - Administration
+  /api/v1/api-keys/{id}:
+    delete:
+      description: Requires the admin role.
+      operationId: revoke-api-key
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Revoke an API key
+      tags:
+        - Administration
+  /api/v1/audit:
+    get:
+      description: Requires the admin role.
+      operationId: audit-log
+      parameters:
+        - explode: false
+          in: query
+          name: before
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAuditEntry"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Who did what, newest first
+      tags:
+        - Administration
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: OK
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Sign in
+      tags:
+        - Account
+  /api/v1/auth/logout:
+    post:
+      description: Requires the viewer role.
+      operationId: logout
+      responses:
+        "204":
+          description: No Content
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Sign out
+      tags:
+        - Account
+  /api/v1/auth/me:
+    get:
+      description: Requires the viewer role.
+      operationId: me
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Who is signed in
+      tags:
+        - Account
+  /api/v1/auth/password:
+    put:
+      description: Requires the viewer role.
+      operationId: change-password
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordInBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change your password
+      tags:
+        - Account
+  /api/v1/collectors:
+    get:
+      description: Requires the viewer role.
+      operationId: collectors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListCollector"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List collectors
+      tags:
+        - Network
+  /api/v1/collectors/{id}:
+    delete:
+      description: Requires the admin role.
+      operationId: delete-collector
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            maxLength: 100
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Forget a retired collector
+      tags:
+        - Network
+  /api/v1/diff:
+    get:
+      description: Requires the viewer role.
+      operationId: diff
+      parameters:
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            examples:
+              - within:10.0.0.0/8 rt:65000:100
+            maxLength: 1000
+            type: string
+        - description: Address family
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: Address family
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: from
+          required: true
+          schema:
+            format: date-time
+            type: string
+        - description: Defaults to now
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Defaults to now
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 500
+            format: int64
+            maximum: 5000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListChange"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What differs between two points in time
+      tags:
+        - Routes
+  /api/v1/events:
+    get:
+      description: Requires the viewer role.
+      operationId: events
+      parameters:
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            examples:
+              - within:10.0.0.0/8 rt:65000:100
+            maxLength: 1000
+            type: string
+        - description: Address family
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: Address family
+            maxLength: 40
+            type: string
+        - description: Defaults to 24 hours before the end
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Defaults to 24 hours before the end
+            format: date-time
+            type: string
+        - description: Defaults to now
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Defaults to now
+            format: date-time
+            type: string
+        - description: Exact route key
+          explode: false
+          in: query
+          name: nlri
+          schema:
+            description: Exact route key
+            maxLength: 400
+            type: string
+        - explode: false
+          in: query
+          name: rd
+          schema:
+            maxLength: 64
+            type: string
+        - description: Return events older than this ID
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Return events older than this ID
+            maxLength: 20
+            type: string
+        - description: Return events newer than this ID, to follow changes live
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Return events newer than this ID, to follow changes live
+            maxLength: 20
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListRoute"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Route changes, newest first
+      tags:
+        - Routes
+  /api/v1/overview:
+    get:
+      description: Requires the viewer role.
+      operationId: overview
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Totals and health
+      tags:
+        - Analytics
+  /api/v1/peers:
+    get:
+      description: Requires the viewer role.
+      operationId: peers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPeerInfo"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List peers with their live route counts
+      tags:
+        - Network
+  /api/v1/peers/events:
+    get:
+      description: Requires the viewer role.
+      operationId: peer-events
+      parameters:
+        - description: Defaults to 7 days ago
+          explode: false
+          in: query
+          name: since
+          schema:
+            description: Defaults to 7 days ago
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 200
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPeerEvent"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Session changes, newest first
+      tags:
+        - Network
+  /api/v1/route-targets:
+    get:
+      description: Requires the viewer role.
+      operationId: route-targets
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListTargetInfo"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Route targets seen in the network and the VRFs they belong to
+      tags:
+        - VRFs
+  /api/v1/routes:
+    get:
+      description: Requires the viewer role.
+      operationId: search-routes
+      parameters:
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            examples:
+              - within:10.0.0.0/8 rt:65000:100
+            maxLength: 1000
+            type: string
+        - description: Address family
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: Address family
+            maxLength: 40
+            type: string
+        - description: Show routes as they were at this time. Leave out for now
+          explode: false
+          in: query
+          name: at
+          schema:
+            description: Show routes as they were at this time. Leave out for now
+            format: date-time
+            type: string
+        - description: next_cursor of the previous page
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor of the previous page
+            maxLength: 2000
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutePage"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Search routes, now or at a past time
+      tags:
+        - Routes
+  /api/v1/routes/count:
+    get:
+      description: Requires the viewer role.
+      operationId: count-routes
+      parameters:
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            examples:
+              - within:10.0.0.0/8 rt:65000:100
+            maxLength: 1000
+            type: string
+        - description: Address family
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: Address family
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: at
+          schema:
+            format: date-time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Totals"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Count matching routes
+      tags:
+        - Routes
+  /api/v1/routes/detail:
+    get:
+      description: Requires the viewer role.
+      operationId: route-detail
+      parameters:
+        - explode: false
+          in: query
+          name: family
+          required: true
+          schema:
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: nlri
+          required: true
+          schema:
+            maxLength: 400
+            type: string
+        - explode: false
+          in: query
+          name: rd
+          schema:
+            maxLength: 64
+            type: string
+        - explode: false
+          in: query
+          name: at
+          schema:
+            format: date-time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Destination"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: All paths for one destination, ranked
+      tags:
+        - Routes
+  /api/v1/routes/lookup:
+    get:
+      description: Requires the viewer role.
+      operationId: lookup
+      parameters:
+        - description: IP address or prefix
+          explode: false
+          in: query
+          name: address
+          required: true
+          schema:
+            description: IP address or prefix
+            maxLength: 64
+            type: string
+        - description: Look only in this VRF of the catalog
+          explode: false
+          in: query
+          name: vrf
+          schema:
+            description: Look only in this VRF of the catalog
+            maxLength: 100
+            type: string
+        - description: Look only at what this router announced
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Look only at what this router announced
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: at
+          schema:
+            format: date-time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDestination"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Longest-match lookup with path selection explained
+      tags:
+        - Routes
+  /api/v1/routes/routers:
+    get:
+      description: Requires the viewer role.
+      operationId: router-views
+      parameters:
+        - description: IP address or prefix. Each router uses its own longest match
+          explode: false
+          in: query
+          name: address
+          schema:
+            description: IP address or prefix. Each router uses its own longest match
+            maxLength: 64
+            type: string
+        - description: Look in this VRF of the catalog instead of the global table
+          explode: false
+          in: query
+          name: vrf
+          schema:
+            description: Look in this VRF of the catalog instead of the global table
+            maxLength: 100
+            type: string
+        - description: "With nlri: compare one exact route instead of an address"
+          explode: false
+          in: query
+          name: family
+          schema:
+            description: "With nlri: compare one exact route instead of an address"
+            maxLength: 40
+            type: string
+        - explode: false
+          in: query
+          name: nlri
+          schema:
+            maxLength: 400
+            type: string
+        - explode: false
+          in: query
+          name: rd
+          schema:
+            maxLength: 64
+            type: string
+        - explode: false
+          in: query
+          name: at
+          schema:
+            format: date-time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Result"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: How each router reaches a destination, and where the traffic leaves
+      tags:
+        - Routes
+  /api/v1/users:
+    get:
+      description: Requires the admin role.
+      operationId: users
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListUser"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List users
+      tags:
+        - Administration
+    post:
+      description: Requires the admin role.
+      operationId: create-user
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Create-userRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add a user
+      tags:
+        - Administration
+  /api/v1/users/{id}:
+    patch:
+      description: Requires the admin role.
+      operationId: update-user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Update-userRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a user's role or access
+      tags:
+        - Administration
+  /api/v1/users/{id}/password:
+    put:
+      description: Requires the admin role.
+      operationId: reset-password
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reset-passwordRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Set a user's password
+      tags:
+        - Administration
+  /api/v1/vrfs:
+    get:
+      description: Requires the viewer role.
+      operationId: list-vrfs
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListVRF"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List the VRF catalog
+      tags:
+        - VRFs
+    post:
+      description: Requires the operator role.
+      operationId: create-vrf
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VRFInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VRF"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add a VRF
+      tags:
+        - VRFs
+  /api/v1/vrfs/import:
+    post:
+      description: Requires the operator role.
+      operationId: import-vrfs
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportInBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResult"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add or replace many VRFs by name, all or nothing
+      tags:
+        - VRFs
+  /api/v1/vrfs/topology:
+    get:
+      description: Requires the viewer role.
+      operationId: vrf-topology
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopologyOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Which VRFs receive routes from which
+      tags:
+        - VRFs
+  /api/v1/vrfs/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-vrf
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete a VRF
+      tags:
+        - VRFs
+    get:
+      description: Requires the viewer role.
+      operationId: get-vrf
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VrfDetail"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Get a VRF with the routers that serve it
+      tags:
+        - VRFs
+    put:
+      description: Requires the operator role.
+      operationId: update-vrf
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VRFInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VRF"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a VRF
+      tags:
+        - VRFs

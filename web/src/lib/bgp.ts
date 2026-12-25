@@ -1,0 +1,215 @@
+import type { Exit, Route, View } from "./api";
+
+export const FAMILIES: Record<string, string> = {
+  "ipv4-unicast": "IPv4 unicast",
+  "ipv6-unicast": "IPv6 unicast",
+  "ipv4-labeled": "IPv4 labeled",
+  "ipv6-labeled": "IPv6 labeled",
+  vpnv4: "VPNv4",
+  vpnv6: "VPNv6",
+  "l2vpn-evpn": "EVPN",
+  "l2vpn-vpls": "VPLS",
+};
+export const familyName = (f: string): string => FAMILIES[f] ?? f;
+
+export const RIBS: Record<Route["rib"], { name: string; help: string }> = {
+  "adj-in-pre": { name: "Adj-RIB-In", help: "What the neighbor sent, before import policy" },
+  "adj-in-post": { name: "Adj-RIB-In, after policy", help: "What the import policy accepted" },
+  "loc-rib": { name: "Loc-RIB", help: "What the router selected for itself" },
+  "adj-out-pre": { name: "Adj-RIB-Out", help: "What the router would send, before export policy" },
+  "adj-out-post": { name: "Adj-RIB-Out, after policy", help: "What the router sends to the neighbor" },
+};
+
+/** Names the view a route came from. A plain BGP session shows a router's own choice. */
+export const viewName = (r: Pick<Route, "source" | "rib">): string =>
+  r.source === "bgp" ? "BGP session" : `BMP ${RIBS[r.rib].name}`;
+
+export const BASIS: Record<View["basis"], { name: string; help: string }> = {
+  "loc-rib": { name: "Reported", help: "The router reported its own routing table over BMP" },
+  advertised: { name: "Advertised", help: "The router advertised its best path to the collector over BGP" },
+  estimated: {
+    name: "Estimated",
+    help: "Computed from what the router received. Local policy and IGP cost are not visible",
+  },
+  none: { name: "No route", help: "The router has not shown a route to this destination" },
+};
+
+const EVPN_TYPES: Record<number, string> = {
+  1: "Ethernet auto-discovery",
+  2: "MAC/IP advertisement",
+  3: "Inclusive multicast",
+  4: "Ethernet segment",
+  5: "IP prefix",
+};
+export const evpnType = (t: number): string => EVPN_TYPES[t] ?? `EVPN type ${t}`;
+
+const COMMUNITIES: Record<string, string> = {
+  "no-export": "Must not leave this AS or confederation",
+  "no-advertise": "Must not be advertised to any peer",
+  "no-export-subconfed": "Must not leave this member AS",
+  "no-peer": "Should not be advertised to bilateral peers",
+  blackhole: "Asks neighbors to discard the traffic",
+  "graceful-shutdown": "The path is about to go away, prefer others",
+  "llgr-stale": "Kept beyond a restart, the path may be outdated",
+  "no-llgr": "Must not be kept beyond a restart",
+};
+export const communityHelp = (c: string): string | undefined => COMMUNITIES[c.toLowerCase()];
+
+export const ORIGINS: Record<string, string> = {
+  igp: "Originated by a network statement or IGP",
+  egp: "Learned from EGP, a protocol no longer in use",
+  incomplete: "Redistributed from another protocol",
+};
+
+export const RPKI: Record<string, { name: string; tone: Tone }> = {
+  valid: { name: "RPKI valid", tone: "good" },
+  invalid: { name: "RPKI invalid", tone: "critical" },
+  "not-found": { name: "No ROA", tone: "neutral" },
+  unknown: { name: "RPKI not loaded", tone: "neutral" },
+};
+
+export type Tone = "good" | "warning" | "serious" | "critical" | "neutral" | "info";
+
+export const KINDS: Record<string, { name: string; help: string }> = {
+  "origin-change": { name: "Origin change", help: "A prefix is announced by an AS that did not announce it before" },
+  "sub-prefix-origin": { name: "More specific origin", help: "Another AS announces part of a known prefix" },
+  "rpki-invalid": { name: "RPKI invalid", help: "A route authorization forbids this origin or length" },
+  "route-leak": {
+    name: "Route leak",
+    help: "A path climbs back to a transit-free network, which breaks valley-free routing",
+  },
+  "filter-hygiene": { name: "Filtering", help: "Private, reserved or overly long prefixes or AS numbers" },
+  "route-flapping": { name: "Route flapping", help: "A route keeps changing" },
+  "update-storm": { name: "Update storm", help: "A session sends far more updates than usual" },
+  "mass-withdrawal": { name: "Mass withdrawal", help: "A session lost much of its table" },
+  "table-growth": { name: "Table growth", help: "A session's table grew sharply" },
+  "default-route-lost": { name: "Default route lost", help: "A router withdrew its default route" },
+  "mac-flapping": { name: "MAC flapping", help: "A MAC address keeps moving between VTEPs" },
+  "duplicate-ip": { name: "Duplicate IP", help: "Several MAC addresses claim one IP address" },
+  "customer-leak": { name: "Customer leak", help: "One distinguisher exports route targets of different customers" },
+  "unknown-route-target": { name: "Unknown route target", help: "No VRF in the catalog uses this route target" },
+  "session-down": { name: "Session down", help: "A monitored session ended" },
+  "session-flapping": { name: "Session flapping", help: "A session keeps resetting" },
+  "collector-offline": { name: "Collector offline", help: "A collector stopped reporting" },
+};
+export const kindName = (k: string): string => KINDS[k]?.name ?? k;
+
+const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/\d{1,2})?$/;
+
+/** Tells whether text is an IP address or prefix. The server validates it. */
+export function isDestination(text: string): boolean {
+  const t = text.trim();
+  if (V4.test(t)) return true;
+  const [a, bits, extra] = t.split("/");
+  if (a === undefined || extra !== undefined || (bits !== undefined && !/^\d{1,3}$/.test(bits))) return false;
+  return /^[0-9a-f:.]+$/i.test(a) && (a.includes("::") ? a.split(":").length <= 9 : a.split(":").length === 8);
+}
+
+export const exitKey = (e: Exit): string => [e.kind, e.router, e.next_hop, e.neighbor_as].join("|");
+
+/** Names an exit in a few words. */
+export function exitName(e: Exit): string {
+  switch (e.kind) {
+    case "neighbor":
+      return `AS${e.neighbor_as ?? 0}`;
+    case "local":
+      return e.router ?? "Local";
+    case "unresolved":
+      return e.next_hop ?? "Unknown next hop";
+    case "loop":
+      return "Forwarding loop";
+    case "no-route":
+      return "No route";
+  }
+}
+
+export function exitHelp(e: Exit): string {
+  const at = e.router ?? "a router";
+  switch (e.kind) {
+    case "neighbor":
+      return `leaves at ${at}${e.next_hop === undefined ? "" : `, next hop ${e.next_hop}`}`;
+    case "local":
+      return "ends here, the router originates the route";
+    case "unresolved":
+      return `last seen at ${at}. No peered router owns this next hop`;
+    case "loop":
+      return `comes back to ${at}`;
+    case "no-route":
+      return e.router === undefined ? "nothing to follow" : `${at} has no route to pass it on`;
+  }
+}
+
+/** Tells in one sentence what happens to a router's traffic. */
+export function follow(v: Pick<View, "trail" | "exit">): string {
+  const hops = v.trail.slice(1).map((h) => h.router);
+  const goes = hops.length === 0 ? "Traffic" : `Traffic goes to ${hops.join(", then ")} and`;
+  switch (v.exit.kind) {
+    case "neighbor":
+      return `${goes} leaves to ${exitName(v.exit)}.`;
+    case "local":
+      return `${goes} stays there, because the router originates the route.`;
+    case "unresolved":
+      return `${goes} is sent to ${exitName(v.exit)}. No peered router owns that next hop, so the way beyond is not visible.`;
+    case "loop":
+      return `${goes} comes back to ${v.exit.router ?? "a router it already passed"}. This is a forwarding loop.`;
+    case "no-route":
+      return `${goes} is dropped, because ${v.exit.router ?? "the router"} has no route.`;
+  }
+}
+
+/** Sums up how the routers behave in one sentence. */
+export function summarize(exits: { exit: Exit; routers: string[] }[]): string {
+  const first = exits[0];
+  if (first === undefined) return "No router has shown a route to this destination.";
+  const total = exits.reduce((n, g) => n + g.routers.length, 0);
+  const routes = exits.filter((g) => g.exit.kind !== "no-route");
+  if (routes.length === 0) return "No router has a route to this destination.";
+  if (exits.length === 1) {
+    const all = total === 1 ? "The only router with a view" : `All ${total} routers`;
+    const one = total === 1;
+    switch (first.exit.kind) {
+      case "neighbor":
+        return `${all} ${one ? "leaves" : "leave"} through ${first.exit.router ?? "one router"} to ${exitName(first.exit)}.`;
+      case "local":
+        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first.exit)}.`;
+      case "loop":
+        return `${all} ${one ? "is" : "are"} caught in a forwarding loop.`;
+      default:
+        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first.exit)}, which no peered router owns.`;
+    }
+  }
+  return `${total} routers use ${exits.length} different exits.`;
+}
+
+const COMPARED: [keyof Route, string][] = [
+  ["next_hop", "Next hop"],
+  ["as_path", "AS path"],
+  ["local_pref", "Local preference"],
+  ["med", "MED"],
+  ["origin", "Origin"],
+  ["communities", "Communities"],
+  ["large_communities", "Large communities"],
+  ["ext_communities", "Extended communities"],
+  ["route_targets", "Route targets"],
+  ["labels", "Labels"],
+  ["mac_mobility", "MAC mobility"],
+  ["originator_id", "Originator"],
+  ["cluster_list", "Cluster list"],
+];
+
+export interface Difference {
+  name: string;
+  from: string;
+  to: string;
+}
+
+const text = (v: Route[keyof Route]): string => (Array.isArray(v) ? v.join(" ") : String(v ?? "")) || "none";
+
+/** Lists the attributes that differ between two versions of a route. */
+export function differences(a: Route, b: Route): Difference[] {
+  return COMPARED.flatMap(([key, name]) => {
+    const from = text(a[key]);
+    const to = text(b[key]);
+    return from === to ? [] : [{ name, from, to }];
+  });
+}
