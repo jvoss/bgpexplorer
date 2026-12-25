@@ -1,0 +1,168 @@
+// Package server wires the API, ingest and periodic jobs into one process.
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jvoss/bgpexplorer/internal/detect"
+	"github.com/jvoss/bgpexplorer/internal/rtarget"
+)
+
+// Parts of the server that can run in separate processes.
+const (
+	RoleAPI    = "api"
+	RoleIngest = "ingest"
+	RoleJobs   = "jobs"
+)
+
+// Config comes from the environment.
+type Config struct {
+	Roles      []string
+	ClickHouse string
+	Postgres   string
+	Retention  int // Days.
+
+	HTTPListen     string
+	TLSCert        string
+	TLSKey         string
+	PlainHTTP      bool
+	TrustedProxies []netip.Prefix
+
+	IngestListen   string
+	IngestCA       string
+	IngestCert     string
+	IngestKey      string
+	IngestInsecure bool
+
+	MetricsListen string
+	RPKISource    string
+	RPKIRefresh   time.Duration
+	Detect        detect.Config
+}
+
+// reader collects every problem, so that one start shows them all.
+type reader struct {
+	get  func(string) string
+	errs []error
+}
+
+func (r *reader) str(key, def string) string {
+	v := r.get("BGPX_" + key)
+	if v != "" {
+		return v
+	}
+	path := r.get("BGPX_" + key + "_FILE") // Container secrets are files.
+	if path == "" {
+		return def
+	}
+	b, err := os.ReadFile(path) //nolint:gosec // operator-supplied path
+	if err != nil {
+		r.errs = append(r.errs, fmt.Errorf("BGPX_%s_FILE: %w", key, err))
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (r *reader) need(key string) string {
+	v := r.str(key, "")
+	if v == "" {
+		r.errs = append(r.errs, fmt.Errorf("BGPX_%s is required", key))
+	}
+	return v
+}
+
+func (r *reader) flag(key string) bool {
+	b, err := strconv.ParseBool(r.str(key, "false"))
+	if err != nil {
+		r.errs = append(r.errs, fmt.Errorf("BGPX_%s must be true or false", key))
+	}
+	return b
+}
+
+func (r *reader) number(key string, def, low, high int) int {
+	n, err := strconv.Atoi(r.str(key, strconv.Itoa(def)))
+	if err != nil || n < low || n > high {
+		r.errs = append(r.errs, fmt.Errorf("BGPX_%s must be a number from %d to %d", key, low, high))
+		return def
+	}
+	return n
+}
+
+func (r *reader) list(key, def string) []string {
+	var out []string
+	for _, v := range strings.Split(r.str(key, def), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// LoadConfig reads and checks the environment.
+func LoadConfig(get func(string) string) (*Config, error) {
+	r := &reader{get: get}
+	c := &Config{
+		Roles:      r.list("ROLES", "api,ingest,jobs"),
+		ClickHouse: r.need("CLICKHOUSE_DSN"),
+		Postgres:   r.need("POSTGRES_DSN"),
+		Retention:  r.number("RETENTION_DAYS", 90, 1, 3650),
+
+		HTTPListen: r.str("HTTP_LISTEN", ":8080"),
+		TLSCert:    r.str("TLS_CERT", ""),
+		TLSKey:     r.str("TLS_KEY", ""),
+		PlainHTTP:  r.flag("ALLOW_PLAIN_HTTP"),
+
+		IngestListen:   r.str("INGEST_LISTEN", ":7443"),
+		IngestCA:       r.str("INGEST_CA", ""),
+		IngestCert:     r.str("INGEST_CERT", ""),
+		IngestKey:      r.str("INGEST_KEY", ""),
+		IngestInsecure: r.flag("INGEST_ALLOW_INSECURE"),
+
+		MetricsListen: r.str("METRICS_LISTEN", "127.0.0.1:9100"),
+		RPKISource:    r.str("RPKI_SOURCE", ""),
+		RPKIRefresh:   time.Duration(r.number("RPKI_REFRESH_MINUTES", 20, 5, 1440)) * time.Minute,
+		Detect:        detect.DefaultConfig(),
+	}
+	for _, role := range c.Roles {
+		if !slices.Contains([]string{RoleAPI, RoleIngest, RoleJobs}, role) {
+			r.errs = append(r.errs, fmt.Errorf("BGPX_ROLES: unknown role %q", role))
+		}
+	}
+	if len(c.Roles) == 0 {
+		r.errs = append(r.errs, errors.New("BGPX_ROLES must name at least one role"))
+	}
+	for _, p := range r.list("TRUSTED_PROXIES", "") {
+		x, err := netip.ParsePrefix(p)
+		if err != nil {
+			r.errs = append(r.errs, fmt.Errorf("BGPX_TRUSTED_PROXIES: %w", err))
+		}
+		c.TrustedProxies = append(c.TrustedProxies, x)
+	}
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		r.errs = append(r.errs, errors.New("BGPX_TLS_CERT and BGPX_TLS_KEY belong together"))
+	}
+	if c.has(RoleIngest) && !c.IngestInsecure && (c.IngestCA == "" || c.IngestCert == "" || c.IngestKey == "") {
+		r.errs = append(r.errs, errors.New("BGPX_INGEST_CA, BGPX_INGEST_CERT and BGPX_INGEST_KEY are required for the ingest role"))
+	}
+	c.Detect.FlapChanges = uint64(r.number("FLAP_CHANGES", 10, 3, 1000000))              //nolint:gosec // range checked
+	c.Detect.StormPerMinute = float64(r.number("STORM_PER_MINUTE", 1000, 1, 1000000000)) // Below this, activity is never a storm.
+	if as := r.list("TRANSIT_FREE_ASNS", ""); len(as) > 0 {
+		c.Detect.TransitFree = nil
+		for _, a := range as {
+			n, err := rtarget.ParseASN(a)
+			if err != nil {
+				r.errs = append(r.errs, fmt.Errorf("BGPX_TRANSIT_FREE_ASNS: %w", err))
+			}
+			c.Detect.TransitFree = append(c.Detect.TransitFree, n)
+		}
+	}
+	return c, errors.Join(r.errs...)
+}
+
+func (c *Config) has(role string) bool { return slices.Contains(c.Roles, role) }

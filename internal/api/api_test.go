@@ -1,0 +1,517 @@
+package api_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/api"
+	"github.com/jvoss/bgpexplorer/internal/auth"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/perspective"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/rpki"
+	"github.com/jvoss/bgpexplorer/internal/testdb"
+)
+
+const password = "correct horse battery"
+
+type env struct {
+	t      *testing.T
+	h      http.Handler
+	routes *routestore.Store
+	meta   *metastore.Store
+	rpki   *rpki.Validator
+	feed   *testdb.Feed
+	keys   map[auth.Role]string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, keys: map[auth.Role]string{}}
+	cfg := api.Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
+	e.h = api.New(e.routes, e.meta, e.rpki, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
+	svc := auth.New(e.meta)
+	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {
+		h, err := svc.HashPassword(t.Context(), string(r), password)
+		require.NoError(t, err)
+		_, err = e.meta.CreateUser(t.Context(), string(r), h, string(r))
+		require.NoError(t, err)
+	}
+	for _, r := range []auth.Role{auth.Viewer, auth.Operator} {
+		_, secret, err := svc.CreateKey(t.Context(), "test", r, "t", time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		e.keys[r] = secret
+	}
+	return e
+}
+
+type req struct {
+	method, path string
+	body         any
+	header       map[string]string
+	from         string
+}
+
+func (e *env) do(r *req) *httptest.ResponseRecorder {
+	e.t.Helper()
+	var b io.Reader
+	if r.body != nil {
+		j, err := json.Marshal(r.body)
+		require.NoError(e.t, err)
+		b = bytes.NewReader(j)
+	}
+	q := httptest.NewRequestWithContext(e.t.Context(), r.method, "https://bgpx.example"+r.path, b)
+	if r.body != nil {
+		q.Header.Set("Content-Type", "application/json")
+	}
+	if r.from != "" {
+		q.RemoteAddr = r.from + ":1234"
+	}
+	for k, v := range r.header {
+		q.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, q)
+	return w
+}
+
+func (e *env) as(role auth.Role, method, path string, body any) *httptest.ResponseRecorder {
+	e.t.Helper()
+	h := map[string]string{"Authorization": "Bearer " + e.keys[role]}
+	if role == auth.Admin { // Keys cannot be administrators.
+		h = map[string]string{"Cookie": e.login("admin", password)}
+	}
+	return e.do(&req{method: method, path: "/api/v1" + path, body: body, header: h})
+}
+
+func (e *env) login(user, pass string) string {
+	e.t.Helper()
+	w := e.do(&req{method: "POST", path: "/api/v1/auth/login", body: map[string]string{"username": user, "password": pass}})
+	require.Equal(e.t, 200, w.Code, w.Body.String())
+	c := w.Result().Cookies()[0]
+	return c.Name + "=" + c.Value
+}
+
+func get[T any](e *env, path string) T {
+	e.t.Helper()
+	w := e.as(auth.Viewer, "GET", path, nil)
+	require.Equal(e.t, 200, w.Code, w.Body.String())
+	var v T
+	require.NoError(e.t, json.Unmarshal(w.Body.Bytes(), &v))
+	return v
+}
+
+type page[T any] struct {
+	Items      []T    `json:"items"`
+	NextCursor string `json:"next_cursor"`
+}
+
+func TestSessions(t *testing.T) {
+	e := setup(t)
+	w := e.do(&req{method: "POST", path: "/api/v1/auth/login", body: map[string]string{"username": "Viewer", "password": password}})
+	require.Equal(t, 200, w.Code)
+	c := w.Result().Cookies()[0]
+	assert.True(t, strings.HasPrefix(c.Name, "__Host-"))
+	assert.True(t, c.HttpOnly && c.Secure && c.SameSite == http.SameSiteStrictMode && c.Path == "/")
+	ck := map[string]string{"Cookie": c.Name + "=" + c.Value}
+
+	w = e.do(&req{method: "GET", path: "/api/v1/auth/me", header: ck})
+	assert.JSONEq(t, `{"name":"viewer","role":"viewer"}`, w.Body.String())
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+
+	change := func(old, next string) int {
+		return e.do(&req{method: "PUT", path: "/api/v1/auth/password", header: ck, body: map[string]string{"current_password": old, "new_password": next}}).Code
+	}
+	assert.Equal(t, 422, change("wrong", "another long password"))
+	assert.Equal(t, 422, change(password, "i am the viewer account"))
+	assert.Equal(t, 204, change(password, "another long password"))
+	assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: ck}).Code, "a new password ends sessions")
+
+	ck["Cookie"] = e.login("viewer", "another long password")
+	assert.Equal(t, 204, e.do(&req{method: "POST", path: "/api/v1/auth/logout", header: ck}).Code)
+	assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: ck}).Code)
+	assert.Equal(t, 403, e.as(auth.Viewer, "PUT", "/auth/password", map[string]string{"current_password": "x", "new_password": "another long password"}).Code)
+}
+
+func TestLoginThrottle(t *testing.T) {
+	e := setup(t)
+	try := func(user, pass, from string, h map[string]string) int {
+		return e.do(&req{method: "POST", path: "/api/v1/auth/login", from: from, header: h, body: map[string]string{"username": user, "password": pass}}).Code
+	}
+	for range 8 {
+		assert.Equal(t, 401, try("admin", "guess", "192.0.2.66", nil))
+	}
+	assert.Equal(t, 429, try("admin", password, "192.0.2.66", nil))
+	assert.Equal(t, 429, try("admin", password, "192.0.2.66", map[string]string{"X-Forwarded-For": "198.51.100.1"}), "clients cannot pick their address")
+	assert.Equal(t, 200, try("admin", password, "192.0.2.67", nil), "others are not locked out")
+	for range 8 {
+		assert.Equal(t, 401, try("nobody", "guess", "10.9.0.1", map[string]string{"X-Forwarded-For": "6.6.6.6, 198.51.100.7"}))
+	}
+	assert.Equal(t, 429, try("nobody", "guess", "10.9.0.2", map[string]string{"X-Forwarded-For": "7.7.7.7, 198.51.100.7, 10.9.0.1"}), "the address behind trusted proxies counts")
+	assert.Equal(t, 401, try("nobody", "guess", "10.9.0.1", map[string]string{"X-Forwarded-For": "junk"}))
+	log, err := e.meta.AuditLog(t.Context(), 0, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "login.failed", log[0].Action)
+}
+
+// TestEveryOperationIsAuthorized walks the API description, so an operation
+// added later is covered without touching this test.
+func TestEveryOperationIsAuthorized(t *testing.T) {
+	e := setup(t)
+	w := e.do(&req{method: "GET", path: "/api/v1/openapi.json"})
+	require.Equal(t, 200, w.Code)
+	var doc struct {
+		Paths map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+			Description string `json:"description"`
+		} `json:"paths"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &doc))
+	require.Greater(t, len(doc.Paths), 25)
+	open := []string{}
+	for path, ops := range doc.Paths {
+		for method, op := range ops {
+			p := strings.ReplaceAll(strings.ReplaceAll(path, "{id}", "1"), "{by}", "vni")
+			code := e.do(&req{method: strings.ToUpper(method), path: p, from: fmt.Sprintf("192.0.2.%d", len(op.OperationID))}).Code
+			if code != 401 {
+				open = append(open, op.OperationID)
+				continue
+			}
+			if !strings.Contains(op.Description, "viewer role") {
+				w := e.do(&req{method: strings.ToUpper(method), path: p, header: map[string]string{"Authorization": "Bearer " + e.keys[auth.Viewer]}})
+				assert.Equal(t, 403, w.Code, "%s as viewer", op.OperationID)
+			}
+			if strings.Contains(op.Description, "admin role") {
+				w := e.do(&req{method: strings.ToUpper(method), path: p, header: map[string]string{"Authorization": "Bearer " + e.keys[auth.Operator]}})
+				assert.Equal(t, 403, w.Code, "%s as operator", op.OperationID)
+			}
+		}
+	}
+	assert.Equal(t, []string{"login"}, open)
+	for _, h := range []string{"Bearer bgpx_nope", "Bearer nope", "Basic YTpi"} {
+		assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Authorization": h}}).Code)
+	}
+}
+
+func TestCrossSiteAndHeaders(t *testing.T) {
+	e := setup(t)
+	ck := e.login("operator", password)
+	body := map[string]any{"name": "RED", "import_targets": []string{}, "export_targets": []string{}}
+	for h, want := range map[string]int{"cross-site": 403, "same-site": 403, "same-origin": 200} {
+		w := e.do(&req{method: "POST", path: "/api/v1/vrfs", body: body, header: map[string]string{"Cookie": ck, "Sec-Fetch-Site": h}})
+		assert.Equal(t, want, w.Code, h)
+	}
+	assert.Equal(t, 403, e.do(&req{method: "POST", path: "/api/v1/vrfs", body: body, header: map[string]string{"Cookie": ck, "Origin": "https://evil.example"}}).Code)
+
+	w := e.do(&req{method: "GET", path: "/"})
+	assert.Contains(t, w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
+	assert.NotEmpty(t, w.Header().Get("Strict-Transport-Security"))
+	assert.Equal(t, 404, e.do(&req{method: "GET", path: "/api/v1/nope"}).Code)
+	assert.Equal(t, 404, e.do(&req{method: "GET", path: "/assets/nope.js"}).Code)
+	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+}
+
+func TestRateAndConcurrencyLimits(t *testing.T) {
+	e := setup(t)
+	codes := map[int]int{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			for range 5 {
+				c := e.as(auth.Viewer, "GET", "/overview", nil).Code
+				mu.Lock()
+				codes[c]++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	assert.Positive(t, codes[200])
+	assert.Positive(t, codes[429])
+	assert.Len(t, codes, 2)
+	assert.Equal(t, 200, e.as(auth.Operator, "GET", "/overview", nil).Code, "limits are per principal")
+	big := strings.Repeat("x", 3<<20)
+	assert.Equal(t, 413, e.as(auth.Operator, "POST", "/vrfs", map[string]any{"name": big, "import_targets": []string{}, "export_targets": []string{}}).Code)
+}
+
+func TestRoutes(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.rpki.Load(strings.NewReader(`{"roas":[{"asn":65002,"prefix":"20.0.0.0/8","maxLength":16,"ta":"ripe"}]}`)))
+	now := time.Now()
+	const v4 = "ipv4-unicast"
+	e.feed.Announce(now.Add(-3*time.Hour), v4, "", "20.0.0.0/8", testdb.Path("65001 65009", 65001, 65009))
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.0.0.0/8")
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.1.0.0/16")
+	e.feed.Announce(now.Add(-2*time.Hour), v4, "", "30.0.0.0/8")
+	e.feed.Withdraw(now.Add(-time.Hour), v4, "", "30.0.0.0/8")
+	peer1 := e.feed.Peer
+	e.feed.Peer = &pb.Peer{Id: "p2", Source: "bmp", Router: "10.0.0.2", RouterName: "rr2", Address: "10.0.0.2", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.0.0.0/8", testdb.Path("65003 65001 65002", 65003, 65001, 65002))
+	e.feed.Peer = peer1
+
+	type R = routestore.Route
+	assert.Len(t, get[page[R]](e, "/routes").Items, 3)
+	assert.Len(t, get[page[R]](e, "/routes?q="+url.QueryEscape("within:20.0.0.0/8 peer:rr1")).Items, 2)
+	p1 := get[page[R]](e, "/routes?limit=2")
+	require.NotEmpty(t, p1.NextCursor)
+	assert.Len(t, get[page[R]](e, "/routes?limit=2&cursor="+url.QueryEscape(p1.NextCursor)).Items, 1)
+	past := url.QueryEscape(now.Add(-90 * time.Minute).UTC().Format(time.RFC3339))
+	old := get[page[R]](e, "/routes?at="+past)
+	assert.Len(t, old.Items, 2)
+	assert.Equal(t, routestore.Totals{Paths: 2, Destinations: 2}, get[routestore.Totals](e, "/routes/count?at="+past))
+
+	look := get[page[api.Destination]](e, "/routes/lookup?address=20.2.3.4").Items
+	require.Len(t, look, 1)
+	assert.Equal(t, "20.0.0.0/8", look[0].Prefix)
+	require.Len(t, look[0].Paths, 2)
+	assert.Equal(t, "rr1", look[0].Paths[0].Route.RouterName)
+	assert.Equal(t, "as-path-length", look[0].Paths[1].Verdict.Step)
+	assert.Equal(t, rpki.Valid, look[0].Origins[0].State)
+	assert.Equal(t, "ripe", look[0].Origins[0].ROAs[0].TA)
+	assert.Empty(t, get[page[api.Destination]](e, "/routes/lookup?address=9.9.9.9").Items)
+
+	views := get[perspective.Result](e, "/routes/routers?address=20.1.2.3")
+	require.Len(t, views.Routers, 2)
+	assert.Equal(t, "20.1.0.0/16", views.Routers[0].Prefix)
+	assert.Equal(t, "20.0.0.0/8", views.Routers[1].Prefix, "rr2 lacks the specific")
+	assert.Len(t, get[perspective.Result](e, "/routes/routers?family=ipv4-unicast&nlri=20.1.0.0/16").Routers, 1)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/routers?nlri=x", nil).Code)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/routers", nil).Code)
+
+	d := get[api.Destination](e, "/routes/detail?family=ipv4-unicast&nlri=20.0.0.0/8&at="+past)
+	assert.Equal(t, rpki.Invalid, d.Origins[0].State)
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/routes/detail?family=ipv4-unicast&nlri=nope", nil).Code)
+
+	ev := get[page[R]](e, "/events?nlri=20.0.0.0/8&q=peer:rr1").Items
+	require.Len(t, ev, 2)
+	assert.Greater(t, ev[0].ID, ev[1].ID)
+	assert.Len(t, get[page[R]](e, "/events?nlri=20.0.0.0/8&q=peer:rr1&before="+ev[0].ID).Items, 1)
+	assert.Empty(t, get[page[R]](e, "/events?q=peer:rr1&after="+get[page[R]](e, "/events?q=peer:rr1").Items[0].ID).Items)
+
+	ch := get[page[routestore.Change]](e, "/diff?from="+past).Items
+	kinds := map[string]string{}
+	for _, c := range ch {
+		kinds[c.NLRI+c.RouterName] = c.Change
+	}
+	assert.Equal(t, map[string]string{"20.0.0.0/8rr1": "changed", "20.0.0.0/8rr2": "added", "20.1.0.0/16rr1": "added", "30.0.0.0/8rr1": "removed"}, kinds)
+
+	for path, msg := range map[string]string{
+		"/routes?q=hello": "not recognized", "/routes?q=vrf:NOPE": "no VRF named", "/routes?cursor=zzz": "cursor", "/routes?limit=100000": "limit",
+		"/routes?q=ipv4-unicast&family=vpnv4": "different address family", "/routes/count?q=hello": "not recognized", "/routes/lookup?address=x": "not an IP address",
+		"/events?before=x": "event ID", "/events?q=hello": "not recognized", "/diff?from=2999-01-01T00:00:00Z": "before its end", "/diff?q=hello&from=" + past: "not recognized", "/routes?bogus=1": "bogus",
+	} {
+		w := e.as(auth.Viewer, "GET", path, nil)
+		assert.Equal(t, 422, w.Code, path)
+		assert.Contains(t, w.Body.String(), msg, path)
+	}
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/routes/lookup?address=1.1.1.1&vrf=NOPE", nil).Code)
+}
+
+func TestVRFs(t *testing.T) {
+	e := setup(t)
+	now := time.Now().Add(-time.Minute)
+	e.feed.Announce(now, "vpnv4", "65000:1", "10.0.0.0/24", testdb.Targets("65000:1"), testdb.NextHop("192.0.2.1"))
+	e.feed.Announce(now, "vpnv4", "65000:2", "10.0.0.0/24", testdb.Targets("65000:1", "65000:9"), testdb.NextHop("192.0.2.2"))
+	e.feed.Announce(now, "vpnv4", "65000:3", "10.0.0.0/16", testdb.Targets("65000:2"), testdb.NextHop("192.0.2.3"))
+
+	vrf := func(name string, imp, exp []string) map[string]any {
+		return map[string]any{"name": name, "customer": "Acme", "import_targets": imp, "export_targets": exp}
+	}
+	w := e.as(auth.Operator, "POST", "/vrfs/import", map[string]any{"vrfs": []any{
+		vrf("RED", []string{"target:65000:1", "65000:1"}, []string{"65000:1"}),
+		vrf("HUB", []string{"65000:1", "65000:2"}, []string{"65000:2"}), vrf("NONE", []string{}, []string{}),
+	}})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	vs := get[page[metastore.VRF]](e, "/vrfs").Items
+	require.Len(t, vs, 3)
+	assert.Equal(t, []string{"65000:1"}, vs[2].Import)
+	red, hub := vs[2].ID, vs[0].ID
+
+	type detail struct {
+		Members          []routestore.Member
+		Totals           routestore.Totals
+		Sources, Targets []api.VRFRef
+	}
+	d := get[detail](e, fmt.Sprintf("/vrfs/%d", hub))
+	assert.Len(t, d.Members, 3)
+	assert.Equal(t, uint64(3), d.Totals.Paths)
+	assert.Equal(t, "RED", d.Sources[0].Name)
+	assert.Empty(t, d.Targets)
+	assert.Equal(t, "HUB", get[detail](e, fmt.Sprintf("/vrfs/%d", red)).Targets[0].Name)
+
+	look := get[page[api.Destination]](e, "/routes/lookup?address=10.0.0.1&vrf=red").Items
+	require.Len(t, look, 1, "distinguishers compete inside a VRF")
+	assert.Len(t, look[0].Paths, 2)
+	assert.Len(t, look[0].ImportedBy, 2)
+	assert.Equal(t, "RED", look[0].ExportedBy[0].Name)
+	assert.Empty(t, get[page[api.Destination]](e, "/routes/lookup?address=10.0.0.1&vrf=NONE").Items)
+	assert.Len(t, get[perspective.Result](e, "/routes/routers?address=10.0.0.1&vrf=RED").Routers, 1)
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", "/routes/routers?address=10.0.0.1&vrf=NONE", nil).Code)
+	assert.Len(t, get[page[routestore.Route]](e, "/routes?q=vrf:HUB").Items, 3)
+
+	topo := get[struct{ Edges []api.Edge }](e, "/vrfs/topology")
+	assert.Equal(t, []api.Edge{{From: red, To: hub, RouteTargets: []string{"65000:1"}}}, topo.Edges)
+	rts := map[string]api.TargetInfo{}
+	for _, x := range get[page[api.TargetInfo]](e, "/route-targets").Items {
+		rts[x.RouteTarget] = x
+	}
+	assert.Len(t, rts["65000:1"].ImportedBy, 2)
+	assert.Empty(t, rts["65000:9"].ImportedBy)
+
+	path := fmt.Sprintf("/vrfs/%d", red)
+	assert.Equal(t, 409, e.as(auth.Operator, "POST", "/vrfs", vrf("RED", nil2(), nil2())).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "POST", "/vrfs", vrf("X", []string{"junk"}, nil2())).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "POST", "/vrfs", vrf(`a"b`, nil2(), nil2())).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "POST", "/vrfs/import", map[string]any{"vrfs": []any{vrf("A", nil2(), nil2()), vrf("A", nil2(), nil2())}}).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "POST", "/vrfs/import", map[string]any{"vrfs": []any{vrf("A", []string{"x"}, nil2())}}).Code)
+	assert.Equal(t, 200, e.as(auth.Operator, "PUT", path, vrf("CRIMSON", nil2(), nil2())).Code)
+	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", path, nil).Code)
+	assert.Equal(t, 404, e.as(auth.Operator, "DELETE", path, nil).Code)
+	assert.Equal(t, 404, e.as(auth.Viewer, "GET", path, nil).Code)
+}
+
+func nil2() []string { return []string{} }
+
+func TestNetworkAndAnalytics(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	now := time.Now()
+	for _, c := range []string{"col-1", "col-2"} {
+		require.NoError(t, e.meta.CollectorOnline(ctx, &metastore.Collector{ID: c, BootID: 1}))
+	}
+	require.NoError(t, e.meta.CollectorOffline(ctx, "col-2"))
+	p := &metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{"vpnv4"}, Since: now, SessionID: 1}
+	require.NoError(t, e.meta.PeerUp(ctx, p))
+	p2 := &metastore.Peer{Collector: "col-1", ID: "p2", RouterName: "rr2", Families: []string{}, Since: now, SessionID: 1}
+	require.NoError(t, e.meta.PeerUp(ctx, p2))
+	require.NoError(t, e.meta.PeerDown(ctx, p2, now, "hold timer"))
+	for i := range 4 {
+		e.feed.Announce(now.Add(-time.Duration(10-i)*time.Minute), "ipv4-unicast", "", "20.0.0.0/8")
+		e.feed.Withdraw(now.Add(-time.Duration(10-i)*time.Minute+time.Second), "ipv4-unicast", "", "20.0.0.0/8")
+	}
+	e.feed.Announce(now.Add(-time.Minute), "ipv4-unicast", "", "20.0.0.0/8")
+	require.NoError(t, e.routes.SampleCounts(ctx, now))
+	require.NoError(t, e.rpki.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"20.0.0.0/8","maxLength":8}]}`)))
+	_, err := e.meta.RecordAnomalies(ctx, []metastore.Anomaly{{Fingerprint: "x", Kind: "route-leak", Severity: "critical", Title: "Leak", LastSeen: now, Details: json.RawMessage(`{"leaker":1}`)}})
+	require.NoError(t, err)
+
+	o := get[map[string]any](e, "/overview")
+	for k, want := range map[string]float64{"peers_up": 1, "peers_down": 1, "collectors_online": 1, "collectors_offline": 1, "roas": 1} {
+		assert.InDelta(t, want, o[k], 0, k)
+	}
+	assert.Len(t, get[page[metastore.Collector]](e, "/collectors").Items, 2)
+	ps := get[page[api.PeerInfo]](e, "/peers").Items
+	require.Len(t, ps, 2)
+	assert.Equal(t, map[string]uint64{"ipv4-unicast": 1}, ps[0].Routes)
+	assert.Len(t, get[page[metastore.PeerEvent]](e, "/peers/events").Items, 3)
+	assert.NotEmpty(t, get[page[routestore.ChurnPoint]](e, "/analytics/churn").Items)
+	assert.NotEmpty(t, get[page[routestore.SizePoint]](e, "/analytics/sizes").Items)
+	assert.Equal(t, []routestore.Bucket{{Key: "65002", Count: 1}}, get[page[routestore.Bucket]](e, "/analytics/distribution/origin_as?family=ipv4-unicast").Items)
+	assert.Len(t, get[page[routestore.Bucket]](e, "/analytics/distribution/neighbor_as?router=rr1").Items, 1)
+	assert.Empty(t, get[page[routestore.Bucket]](e, "/analytics/distribution/neighbor_as?router=rr9").Items)
+	assert.Len(t, get[page[routestore.Flapper]](e, "/analytics/flapping").Items, 1)
+	bad := url.Values{"from": {"2999-01-01T00:00:00Z"}}.Encode()
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/churn?"+bad, nil).Code)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/sizes?"+bad, nil).Code)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/distribution/nope", nil).Code)
+
+	as := get[page[metastore.Anomaly]](e, "/anomalies?status=open").Items
+	require.Len(t, as, 1)
+	assert.JSONEq(t, `{"leaker":1}`, string(as[0].Details))
+	w := e.as(auth.Operator, "PATCH", fmt.Sprintf("/anomalies/%d", as[0].ID), map[string]string{"status": "acknowledged", "note": "called them"})
+	assert.Equal(t, 200, w.Code, w.Body.String())
+	assert.Equal(t, 404, e.as(auth.Operator, "PATCH", "/anomalies/999", map[string]string{"status": "open"}).Code)
+	assert.Empty(t, get[page[metastore.Anomaly]](e, "/anomalies?status=open").Items)
+
+	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", "/collectors/col-2", nil).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", "/collectors/col-2", nil).Code)
+}
+
+func TestAdministration(t *testing.T) {
+	e := setup(t)
+	user := map[string]any{"username": "Noc", "password": "a fine passphrase", "role": "viewer"}
+	w := e.as(auth.Admin, "POST", "/users", user)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "argon2")
+	var u metastore.User
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &u))
+	assert.Equal(t, 409, e.as(auth.Admin, "POST", "/users", user).Code)
+	user["username"], user["password"] = "carol", "i am carol and proud"
+	assert.Equal(t, 422, e.as(auth.Admin, "POST", "/users", user).Code)
+
+	path := fmt.Sprintf("/users/%d", u.ID)
+	ck := e.login("noc", "a fine passphrase")
+	assert.Equal(t, 204, e.as(auth.Admin, "PATCH", path, map[string]any{"role": "operator", "disabled": true}).Code)
+	assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Cookie": ck}}).Code, "disabling ends sessions")
+	assert.Equal(t, 204, e.as(auth.Admin, "PUT", path+"/password", map[string]any{"password": "yet another secret"}).Code)
+	assert.Equal(t, 422, e.as(auth.Admin, "PUT", path+"/password", map[string]any{"password": "noc noc noc noc"}).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "PUT", "/users/999/password", map[string]any{"password": "yet another secret"}).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "PATCH", "/users/999", map[string]any{"role": "viewer", "disabled": false}).Code)
+	var admin int64
+	w = e.as(auth.Admin, "GET", "/users", nil)
+	var us page[metastore.User]
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &us))
+	for _, x := range us.Items {
+		if x.Username == "admin" {
+			admin = x.ID
+		}
+	}
+	assert.Equal(t, 409, e.as(auth.Admin, "PATCH", fmt.Sprintf("/users/%d", admin), map[string]any{"role": "viewer", "disabled": false}).Code, "the last administrator stays")
+
+	w = e.as(auth.Admin, "POST", "/api-keys", map[string]any{"name": "grafana", "role": "viewer", "expires_in_days": 30})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var k struct {
+		Key    metastore.APIKey
+		Secret string
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &k))
+	h := map[string]string{"Authorization": "Bearer " + k.Secret}
+	assert.Equal(t, 200, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: h}).Code)
+	assert.NotContains(t, e.as(auth.Admin, "GET", "/api-keys", nil).Body.String(), k.Secret)
+	kp := fmt.Sprintf("/api-keys/%d", k.Key.ID)
+	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", kp, nil).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", kp, nil).Code)
+	assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: h}).Code)
+	assert.Equal(t, 422, e.as(auth.Admin, "POST", "/api-keys", map[string]any{"name": "x", "role": "admin", "expires_in_days": 30}).Code, "no administrator keys")
+
+	log := e.as(auth.Admin, "GET", "/audit", nil).Body.String()
+	for _, a := range []string{"user.create", "user.update", "user.password", "key.create", "key.revoke"} {
+		assert.Contains(t, log, a)
+	}
+	assert.NotContains(t, log, k.Secret)
+}
+
+// TestStorageFailureLeaksNothing closes the databases under the server.
+func TestStorageFailureLeaksNothing(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.routes.Close())
+	w := e.as(auth.Viewer, "GET", "/routes", nil)
+	assert.Equal(t, 500, w.Code)
+	assert.NotContains(t, strings.ToLower(w.Body.String()), "clickhouse")
+	for _, p := range []string{"/overview", "/peers", "/route-targets", "/diff?from=2020-01-01T00:00:00Z", "/routes/lookup?address=1.1.1.1", "/routes/detail?family=vpnv4&nlri=x", "/events"} {
+		assert.Equal(t, 500, e.as(auth.Viewer, "GET", p, nil).Code, p)
+	}
+	e.meta.Close()
+	w = e.as(auth.Viewer, "GET", "/routes", nil)
+	assert.Equal(t, 503, w.Code)
+	assert.Equal(t, 500, e.do(&req{method: "POST", path: "/api/v1/auth/login", body: map[string]string{"username": "a", "password": "b"}}).Code)
+}

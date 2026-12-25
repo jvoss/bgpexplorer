@@ -3,6 +3,7 @@ package obs
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +52,11 @@ func Serve(ctx context.Context, addr string, reg *prometheus.Registry, ready fun
 // ServeHTTP runs an HTTP server with conservative timeouts and drains it when
 // the context ends.
 func ServeHTTP(ctx context.Context, addr string, h http.Handler) error {
+	return ServeTLS(ctx, addr, h, "", "")
+}
+
+// ServeTLS is ServeHTTP with a certificate. Empty paths mean plain HTTP.
+func ServeTLS(ctx context.Context, addr string, h http.Handler, cert, key string) error {
 	lc := net.ListenConfig{}
 	l, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -70,7 +76,12 @@ func ServeHTTP(ctx context.Context, addr string, h http.Handler) error {
 		_ = srv.Shutdown(sctx)
 	})
 	defer stop()
-	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+	serve := func() error { return srv.Serve(l) }
+	if cert != "" {
+		srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		serve = func() error { return srv.ServeTLS(l, cert, key) }
+	}
+	if err := serve(); !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve HTTP: %w", err)
 	}
 	return nil

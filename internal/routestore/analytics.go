@@ -109,6 +109,7 @@ const (
 	DistPathLength   Distribution = "as_path_length"
 	DistEVPNType     Distribution = "evpn_type"
 	DistVNI          Distribution = "vni"
+	DistNeighborAS   Distribution = "neighbor_as"
 )
 
 // Counting destinations, not paths, keeps a prefix seen by ten peers from
@@ -116,6 +117,7 @@ const (
 var distributions = map[Distribution]struct{ expr, from, where, order string }{
 	DistOriginAS:     {"toString(origin_as)", "rib FINAL", "origin_as != 0", "c DESC, k"},
 	DistTransitAS:    {"toString(asn)", "rib FINAL ARRAY JOIN arrayDistinct(as_path_asns) AS asn", "asn != origin_as", "c DESC, k"},
+	DistNeighborAS:   {"toString(as_path_asns[1])", "rib FINAL", "notEmpty(as_path_asns)", "c DESC, k"},
 	DistNextHop:      {"toString(next_hop)", "rib FINAL", "next_hop != ''", "c DESC, k"},
 	DistCommunity:    {"toString(x)", "rib FINAL ARRAY JOIN arrayConcat(communities, large_communities) AS x", "1", "c DESC, k"},
 	DistRouteTarget:  {"toString(rt)", "rib FINAL ARRAY JOIN route_targets AS rt", "1", "c DESC, k"},
@@ -126,7 +128,7 @@ var distributions = map[Distribution]struct{ expr, from, where, order string }{
 }
 
 // Distribution counts destinations by an attribute.
-func (s *Store) Distribution(ctx context.Context, d Distribution, family string, limit int) ([]Bucket, error) {
+func (s *Store) Distribution(ctx context.Context, d Distribution, family, router string, limit int) ([]Bucket, error) {
 	spec, ok := distributions[d]
 	if !ok {
 		return nil, fmt.Errorf("unknown distribution %q", d)
@@ -135,6 +137,10 @@ func (s *Store) Distribution(ctx context.Context, d Distribution, family string,
 	cond := spec.where
 	if family != "" {
 		cond += " AND family = " + q.str(family)
+	}
+	if router != "" {
+		r := q.str(router)
+		cond += " AND (router_name = " + r + " OR router = " + r + ")"
 	}
 	sql := fmt.Sprintf("SELECT %s AS k, uniq(family, rd, nlri) AS c FROM %s WHERE %s GROUP BY k ORDER BY %s LIMIT %d",
 		spec.expr, spec.from, cond, spec.order, limit)

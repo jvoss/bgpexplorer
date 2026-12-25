@@ -1,0 +1,305 @@
+// Package perspective answers "how does each router reach this destination?".
+//
+// What a collector can know depends on how a router reports. In order of
+// trust: its Loc-RIB over BMP is the decision itself; a route it advertises
+// over BGP is one it selected; its Adj-RIB-In over BMP holds the candidates,
+// from which the decision can only be estimated.
+package perspective
+
+import (
+	"cmp"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"github.com/jvoss/bgpexplorer/internal/bestpath"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+)
+
+// Basis says how a router's choice is known.
+type Basis string
+
+// Bases, from certain to unknown.
+const (
+	LocRIB     Basis = "loc-rib"
+	Advertised Basis = "advertised"
+	Estimated  Basis = "estimated"
+	NoRoute    Basis = "none"
+)
+
+// Exit kinds.
+const (
+	ExitNeighbor   = "neighbor"   // Leaves the known network to a neighbor AS.
+	ExitLocal      = "local"      // Ends at a router that originates the route.
+	ExitUnresolved = "unresolved" // The next hop is inside the AS but no peered router owns it.
+	ExitLoop       = "loop"
+	ExitNoRoute    = "no-route" // A router on the way has no route, or withholds it.
+)
+
+// Exit is where following next hops from router to router ends.
+type Exit struct {
+	Kind       string `json:"kind" enum:"neighbor,local,unresolved,loop,no-route"`
+	Router     string `json:"router,omitempty" doc:"Last peered router on the way"`
+	NextHop    string `json:"next_hop,omitempty"`
+	NeighborAS uint32 `json:"neighbor_as,omitempty"`
+}
+
+// Candidate is a path the router could choose from.
+type Candidate struct {
+	Route    routestore.Route `json:"route"`
+	Verdict  bestpath.Verdict `json:"verdict"`
+	Selected bool             `json:"selected"`
+}
+
+// Hop is one router on the way.
+type Hop struct {
+	Router  string `json:"router"`
+	Prefix  string `json:"prefix" doc:"Route the router matches, which can differ from hop to hop"`
+	NextHop string `json:"next_hop"`
+}
+
+// View is one router's answer.
+type View struct {
+	Router       string             `json:"router" doc:"Name"`
+	Addresses    []string           `json:"addresses"`
+	Collectors   []string           `json:"collectors"`
+	Up           bool               `json:"up" doc:"Whether any session with the router is up now"`
+	Basis        Basis              `json:"basis" enum:"loc-rib,advertised,estimated,none" doc:"How the choice is known. Estimated means computed from what the router received"`
+	Prefix       string             `json:"prefix,omitempty" doc:"Most specific route this router has"`
+	Selected     []routestore.Route `json:"selected" doc:"Paths in use. More than one means multipath"`
+	Candidates   []Candidate        `json:"candidates" doc:"Paths the router received, best first"`
+	AdvertisedTo []string           `json:"advertised_to" doc:"Neighbors it passes the route on to, when it reports Adj-RIB-Out"`
+	Trail        []Hop              `json:"trail" doc:"Routers from this one to the exit"`
+	Exit         Exit               `json:"exit"`
+}
+
+// Group is a set of routers whose traffic leaves in the same place.
+type Group struct {
+	Exit    Exit     `json:"exit"`
+	Routers []string `json:"routers"`
+}
+
+// Result compares every router.
+type Result struct {
+	Routers []View  `json:"routers"`
+	Exits   []Group `json:"exits" doc:"Largest group first. More than one means routers disagree"`
+}
+
+type node struct {
+	View
+	routes []routestore.Route
+	owned  map[string]bool
+}
+
+const maxHops = 16
+
+// Build compares routers. routes must hold every route that covers the
+// destination in one routing table; each router then uses its own longest
+// match. Peers add routers that have no route and resolve next hops.
+func Build(routes []routestore.Route, peers []metastore.Peer) Result {
+	nodes := map[string]*node{}
+	get := func(name, addr, collector string) *node {
+		if name == "" {
+			name = addr
+		}
+		n := nodes[name]
+		if n == nil {
+			n = &node{View: View{Router: name, Addresses: []string{}, Collectors: []string{}, Selected: []routestore.Route{},
+				Candidates: []Candidate{}, AdvertisedTo: []string{}, Trail: []Hop{}}, owned: map[string]bool{}}
+			nodes[name] = n
+		}
+		n.Addresses, n.Collectors = include(n.Addresses, addr), include(n.Collectors, collector)
+		n.own(addr)
+		return n
+	}
+	for i := range peers {
+		p := &peers[i]
+		n := get(p.RouterName, p.Router, p.Collector)
+		n.Up = n.Up || p.Up
+		// These sessions carry the router's own BGP identifier. For a peer a
+		// router monitors, the identifier is its neighbor's.
+		if p.Source == "bgp" || p.RIB == "loc-rib" {
+			n.own(p.BGPID)
+		}
+	}
+	for i := range routes {
+		n := get(routes[i].RouterName, routes[i].Router, routes[i].Collector)
+		n.routes = append(n.routes, routes[i])
+	}
+	owners := map[string]*node{}
+	for _, k := range sortedKeys(nodes) {
+		n := nodes[k]
+		n.choose()
+		for a := range n.owned {
+			if _, taken := owners[a]; !taken {
+				owners[a] = n
+			}
+		}
+	}
+	res := Result{Routers: []View{}, Exits: []Group{}}
+	for _, k := range sortedKeys(nodes) {
+		n := nodes[k]
+		n.follow(owners)
+		res.Routers = append(res.Routers, n.View)
+		i := slices.IndexFunc(res.Exits, func(g Group) bool { return g.Exit == n.Exit })
+		if i < 0 {
+			i = len(res.Exits)
+			res.Exits = append(res.Exits, Group{Exit: n.Exit})
+		}
+		res.Exits[i].Routers = append(res.Exits[i].Routers, n.Router)
+	}
+	slices.SortStableFunc(res.Exits, func(a, b Group) int { return cmp.Compare(len(b.Routers), len(a.Routers)) })
+	return res
+}
+
+func sortedKeys(m map[string]*node) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	slices.Sort(ks)
+	return ks
+}
+
+func include(list []string, v string) []string {
+	if v == "" || slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+func (n *node) own(addr string) {
+	if a, err := netip.ParseAddr(addr); err == nil && !a.IsUnspecified() {
+		n.owned[a.String()] = true
+	}
+}
+
+// choose works out the router's longest match and which paths it uses.
+func (n *node) choose() {
+	n.Basis = NoRoute
+	use := map[Basis][]routestore.Route{}
+	longest := -1
+	for i := range n.routes {
+		r := &n.routes[i]
+		if out := strings.HasPrefix(r.RIB, "adj-out"); !out {
+			longest = max(longest, int(r.PrefixLen))
+		}
+	}
+	policy := false // Post-policy routes are what the decision really saw.
+	for i := range n.routes {
+		policy = policy || n.routes[i].RIB == "adj-in-post" && int(n.routes[i].PrefixLen) == longest
+	}
+	for i := range n.routes {
+		r := n.routes[i]
+		if int(r.PrefixLen) != longest {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(r.RIB, "adj-out"):
+			n.AdvertisedTo = include(n.AdvertisedTo, r.PeerAddr)
+		case r.RIB == "loc-rib":
+			use[LocRIB] = append(use[LocRIB], r)
+		case r.Source == "bgp":
+			use[Advertised] = append(use[Advertised], r)
+		case r.RIB == "adj-in-post" || !policy:
+			use[Estimated] = append(use[Estimated], r)
+		}
+	}
+	for _, b := range []Basis{LocRIB, Advertised, Estimated} {
+		if len(use[b]) > 0 {
+			n.Basis = b
+			break
+		}
+	}
+	if n.Basis == NoRoute {
+		return
+	}
+	chosen := use[n.Basis]
+	verdicts := bestpath.Rank(chosen)
+	n.Prefix = chosen[0].Prefix
+	if n.Prefix == "" {
+		n.Prefix = chosen[0].NLRI
+	}
+	n.Selected = append(n.Selected, chosen[0])
+	if n.Basis == LocRIB {
+		n.Selected = chosen // Every entry of the Loc-RIB is in use.
+	}
+	// Candidates come from what the router received, if it tells us.
+	received := use[Estimated]
+	if n.Basis != Estimated && len(received) > 0 {
+		verdicts = bestpath.Rank(received)
+	} else {
+		received = chosen
+	}
+	for i := range received {
+		n.Candidates = append(n.Candidates, Candidate{received[i], verdicts[i], slices.ContainsFunc(n.Selected, func(s routestore.Route) bool {
+			return same(&s, &received[i])
+		})})
+	}
+}
+
+// same matches a selected path with the received path it came from. Policy can
+// rewrite most attributes in between, but not these.
+func same(a, b *routestore.Route) bool {
+	return a.NextHop == b.NextHop && a.ASPath == b.ASPath && a.RD == b.RD
+}
+
+// follow walks from next hop to next hop as a packet would.
+func (n *node) follow(owners map[string]*node) {
+	seen := map[*node]bool{}
+	for at := n; ; {
+		if at.Basis == NoRoute {
+			n.Exit = Exit{Kind: ExitNoRoute, Router: at.Router}
+			return
+		}
+		r := &at.Selected[0]
+		n.Trail = append(n.Trail, Hop{at.Router, at.Prefix, r.NextHop})
+		seen[at] = true
+		next, known := owners[r.NextHop]
+		switch {
+		case !known || next == at:
+			n.Exit = leave(at, r, known)
+			return
+		case seen[next] || len(n.Trail) >= maxHops:
+			n.Exit = Exit{Kind: ExitLoop, Router: next.Router}
+			return
+		case next.Basis == NoRoute:
+			// A router does not pass on over iBGP what it learned over iBGP,
+			// and an edge router may only tell its reflectors. Its silence is
+			// not proof, but the next hop is.
+			n.Exit = leave(next, r, true)
+			n.Trail = append(n.Trail, Hop{Router: next.Router})
+			return
+		}
+		at = next
+	}
+}
+
+func leave(at *node, r *routestore.Route, atOwner bool) Exit {
+	e := Exit{Router: at.Router, NextHop: r.NextHop}
+	switch {
+	case len(r.ASPathASNs) > 0 && (atOwner || external(r)):
+		e.Kind, e.NeighborAS = ExitNeighbor, r.ASPathASNs[0]
+	case len(r.ASPathASNs) == 0 && (atOwner || selfOriginated(r)):
+		e.Kind = ExitLocal
+	default:
+		e.Kind = ExitUnresolved
+	}
+	if e.Kind != ExitUnresolved && atOwner {
+		e.NextHop = "" // The router's own address says nothing more.
+	}
+	return e
+}
+
+// external reports a next hop that belongs to the neighbor AS: the session the
+// route came in on is with that AS, or the route was learned elsewhere and its
+// next hop was kept, which for a reported Loc-RIB cannot be told apart.
+func external(r *routestore.Route) bool {
+	return r.Source == "bmp" && r.PeerAS == r.ASPathASNs[0]
+}
+
+func selfOriginated(r *routestore.Route) bool {
+	a, err := netip.ParseAddr(r.NextHop)
+	return err != nil || a.IsUnspecified()
+}

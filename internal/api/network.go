@@ -1,0 +1,229 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+)
+
+func (s *Server) registerNetwork(api huma.API) {
+	const tag = "Network"
+	add(api, auth.Viewer, http.MethodGet, "/collectors", "collectors", "List collectors", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.Collector]], error) {
+		cs, err := s.meta.Collectors(ctx)
+		return items(cs), s.failure(ctx, err)
+	})
+	add(api, auth.Admin, http.MethodDelete, "/collectors/{id}", "delete-collector", "Forget a retired collector", tag, s.deleteCollector)
+	add(api, auth.Viewer, http.MethodGet, "/peers", "peers", "List peers with their live route counts", tag, s.peers)
+	add(api, auth.Viewer, http.MethodGet, "/peers/events", "peer-events", "Session changes, newest first", tag, s.peerEvents)
+}
+
+func (s *Server) deleteCollector(ctx context.Context, in *struct {
+	ID string `path:"id" maxLength:"100"`
+}) (*empty, error) {
+	if err := s.meta.DeleteCollector(ctx, in.ID); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "collector.delete", in.ID, nil)
+	return &empty{}, nil
+}
+
+// PeerInfo is a peer with its live route counts.
+type PeerInfo struct {
+	metastore.Peer
+	Routes map[string]uint64 `json:"routes" doc:"Live routes by address family"`
+}
+
+func (s *Server) peers(ctx context.Context, _ *empty) (*out[list[PeerInfo]], error) {
+	ps, err := s.meta.Peers(ctx)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	counts, err := remember(ctx, &s.cache, "peers", statsTTL, s.routes.PeerCounts)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	infos := make([]PeerInfo, len(ps))
+	index := map[[2]string]int{}
+	for i := range ps {
+		infos[i] = PeerInfo{ps[i], map[string]uint64{}}
+		index[[2]string{ps[i].Collector, ps[i].ID}] = i
+	}
+	for _, c := range counts {
+		if i, ok := index[[2]string{c.Collector, c.PeerID}]; ok {
+			infos[i].Routes[c.Family] = c.Routes
+		}
+	}
+	return items(infos), nil
+}
+
+func (s *Server) peerEvents(ctx context.Context, in *struct {
+	Since time.Time `query:"since" doc:"Defaults to 7 days ago"`
+	Limit int       `query:"limit" default:"200" minimum:"1" maximum:"1000"`
+}) (*out[list[metastore.PeerEvent]], error) {
+	if in.Since.IsZero() {
+		in.Since = time.Now().Add(-7 * 24 * time.Hour)
+	}
+	es, err := s.meta.PeerEvents(ctx, in.Since, in.Limit)
+	return items(es), s.failure(ctx, err)
+}
+
+const statsTTL = 15 * time.Second
+
+func (s *Server) registerAnalytics(api huma.API) {
+	const tag = "Analytics"
+	add(api, auth.Viewer, http.MethodGet, "/overview", "overview", "Totals and health", tag, s.overview)
+	add(api, auth.Viewer, http.MethodGet, "/analytics/churn", "churn", "Announcements and withdrawals over time", tag, func(ctx context.Context, in *seriesIn) (*out[list[routestore.ChurnPoint]], error) {
+		f, err := in.filter()
+		if err != nil {
+			return nil, err
+		}
+		ps, err := s.routes.Churn(ctx, f)
+		return items(ps), s.failure(ctx, err)
+	})
+	add(api, auth.Viewer, http.MethodGet, "/analytics/sizes", "table-sizes", "Table size over time by family", tag, func(ctx context.Context, in *seriesIn) (*out[list[routestore.SizePoint]], error) {
+		f, err := in.filter()
+		if err != nil {
+			return nil, err
+		}
+		ps, err := s.routes.Sizes(ctx, f)
+		return items(ps), s.failure(ctx, err)
+	})
+	add(api, auth.Viewer, http.MethodGet, "/analytics/distribution/{by}", "distribution", "Rank destinations by an attribute", tag, s.distribution)
+	add(api, auth.Viewer, http.MethodGet, "/analytics/flapping", "flapping", "Destinations that change most", tag, s.flapping)
+
+	const at = "Anomalies"
+	add(api, auth.Viewer, http.MethodGet, "/anomalies", "anomalies", "List anomalies, newest first", at, s.anomalies)
+	add(api, auth.Operator, http.MethodPatch, "/anomalies/{id}", "update-anomaly", "Acknowledge, resolve or reopen an anomaly", at, s.updateAnomaly)
+}
+
+type overviewOut struct {
+	Families   []routestore.FamilyCount `json:"families"`
+	Anomalies  []metastore.AnomalyCount `json:"open_anomalies"`
+	PeersUp    int                      `json:"peers_up"`
+	PeersDown  int                      `json:"peers_down"`
+	Collectors int                      `json:"collectors_online"`
+	Offline    int                      `json:"collectors_offline"`
+	VRFs       int                      `json:"vrfs"`
+	History    routestore.Coverage      `json:"history"`
+	ROAs       int                      `json:"roas"`
+	ROAsLoaded *time.Time               `json:"roas_loaded_at,omitempty"`
+}
+
+func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], error) {
+	o, err := remember(ctx, &s.cache, "overview", 5*time.Second, func(ctx context.Context) (o overviewOut, err error) {
+		if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, s.routes.Families); err != nil {
+			return o, err
+		}
+		if o.History, err = s.routes.Coverage(ctx); err != nil {
+			return o, err
+		}
+		if o.Anomalies, err = s.meta.OpenAnomalies(ctx); err != nil {
+			return o, err
+		}
+		if o.Anomalies == nil {
+			o.Anomalies = []metastore.AnomalyCount{}
+		}
+		ps, err := s.meta.Peers(ctx)
+		if err != nil {
+			return o, err
+		}
+		for i := range ps {
+			if ps[i].Up {
+				o.PeersUp++
+			} else {
+				o.PeersDown++
+			}
+		}
+		cs, err := s.meta.Collectors(ctx)
+		if err != nil {
+			return o, err
+		}
+		for i := range cs {
+			if cs[i].Connected {
+				o.Collectors++
+			} else {
+				o.Offline++
+			}
+		}
+		vs, err := s.meta.VRFs(ctx)
+		o.VRFs = len(vs)
+		n, at := s.rpki.Status()
+		if o.ROAs = n; n > 0 {
+			o.ROAsLoaded = &at
+		}
+		return o, err
+	})
+	return &out[overviewOut]{o}, s.failure(ctx, err)
+}
+
+type seriesIn struct {
+	RangeInput
+	Family    string `query:"family" maxLength:"40"`
+	Collector string `query:"collector" maxLength:"100"`
+	Peer      string `query:"peer_id" maxLength:"100"`
+	Points    int    `query:"points" default:"120" minimum:"10" maximum:"500" doc:"Roughly how many points to return"`
+}
+
+func (in *seriesIn) filter() (routestore.SeriesFilter, error) {
+	from, to, err := in.bounds()
+	step := max(to.Sub(from)/time.Duration(max(in.Points, 1)), time.Minute).Truncate(time.Minute)
+	return routestore.SeriesFilter{Collector: in.Collector, PeerID: in.Peer, Family: in.Family, From: from, To: to, Step: step}, err
+}
+
+func (s *Server) distribution(ctx context.Context, in *struct {
+	By     routestore.Distribution `path:"by" enum:"origin_as,transit_as,next_hop,community,route_target,prefix_length,as_path_length,evpn_type,vni,neighbor_as"`
+	Family string                  `query:"family" maxLength:"40" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-vpls,l2vpn-evpn"`
+	Router string                  `query:"router" maxLength:"100" doc:"Count only what this router reports"`
+	Limit  int                     `query:"limit" default:"20" minimum:"1" maximum:"200"`
+}) (*out[list[routestore.Bucket]], error) {
+	if in.Router != "" { // Not cached: names are free text.
+		bs, err := s.routes.Distribution(ctx, in.By, in.Family, in.Router, in.Limit)
+		return items(bs), s.failure(ctx, err)
+	}
+	key := "distribution:" + string(in.By) + ":" + in.Family
+	bs, err := remember(ctx, &s.cache, key, time.Minute, func(ctx context.Context) ([]routestore.Bucket, error) {
+		return s.routes.Distribution(ctx, in.By, in.Family, "", 200)
+	})
+	return items(bs[:min(len(bs), in.Limit)]), s.failure(ctx, err)
+}
+
+func (s *Server) flapping(ctx context.Context, in *struct {
+	Hours int `query:"hours" default:"1" minimum:"1" maximum:"168"`
+	Limit int `query:"limit" default:"50" minimum:"1" maximum:"500"`
+}) (*out[list[routestore.Flapper]], error) {
+	fs, err := s.routes.Flappers(ctx, time.Now().Add(-time.Duration(in.Hours)*time.Hour), 3, in.Limit)
+	return items(fs), s.failure(ctx, err)
+}
+
+func (s *Server) anomalies(ctx context.Context, in *struct {
+	Status   string `query:"status" enum:"open,acknowledged,resolved"`
+	Severity string `query:"severity" enum:"critical,warning,info"`
+	Kind     string `query:"kind" maxLength:"60"`
+	NLRI     string `query:"nlri" maxLength:"400"`
+	Before   int64  `query:"before" minimum:"0" doc:"Return anomalies with a lower ID"`
+	Limit    int    `query:"limit" default:"100" minimum:"1" maximum:"500"`
+}) (*out[list[metastore.Anomaly]], error) {
+	as, err := s.meta.Anomalies(ctx, metastore.AnomalyFilter{Status: in.Status, Severity: in.Severity, Kind: in.Kind, NLRI: in.NLRI, Before: in.Before, Limit: in.Limit})
+	return items(as), s.failure(ctx, err)
+}
+
+func (s *Server) updateAnomaly(ctx context.Context, in *struct {
+	IDInput
+	Body struct {
+		Status string `json:"status" enum:"open,acknowledged,resolved"`
+		Note   string `json:"note,omitempty" maxLength:"2000"`
+	}
+}) (*out[metastore.Anomaly], error) {
+	a, err := s.meta.UpdateAnomaly(ctx, in.ID, in.Body.Status, in.Body.Note, caller(ctx).Name)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "anomaly."+in.Body.Status, a.Title, nil)
+	return &out[metastore.Anomaly]{a}, nil
+}

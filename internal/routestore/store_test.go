@@ -317,15 +317,15 @@ func TestAnalytics(t *testing.T) {
 		routestore.DistRouteTarget: {Key: "65000:100", Count: 1}, routestore.DistPrefixLength: {Key: "0", Count: 1},
 		routestore.DistPathLength: {Key: "2", Count: 3}, routestore.DistEVPNType: {Key: "5", Count: 1}, routestore.DistVNI: {Key: "50001", Count: 1},
 	} {
-		b, err := s.Distribution(ctx, d, "", 5)
+		b, err := s.Distribution(ctx, d, "", "", 5)
 		require.NoError(t, err, d)
 		require.NotEmpty(t, b, d)
 		assert.Equal(t, want, b[0], d)
 	}
-	b, err := s.Distribution(ctx, routestore.DistPrefixLength, "vpnv4", 5)
+	b, err := s.Distribution(ctx, routestore.DistPrefixLength, "vpnv4", "", 5)
 	require.NoError(t, err)
 	assert.Equal(t, []routestore.Bucket{{Key: "8", Count: 1}}, b)
-	_, err = s.Distribution(ctx, "nope", "", 5)
+	_, err = s.Distribution(ctx, "nope", "", "", 5)
 	require.Error(t, err)
 
 	fl, err := s.Flappers(ctx, now.Add(-time.Second), 3, 10)

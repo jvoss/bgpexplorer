@@ -2,11 +2,13 @@ package routestore
 
 import (
 	"net/netip"
+	"strconv"
 	"time"
 )
 
 // Route is one path for one destination, as one peer announced it.
 type Route struct {
+	ID        string    `ch:"-" json:"id" doc:"Position in the change log. Opaque and increasing"`
 	Time      time.Time `ch:"ts" json:"time" doc:"When this row was recorded"`
 	Seq       uint64    `ch:"seq" json:"-"`
 	Kind      string    `ch:"kind" json:"kind" enum:"announce,withdraw,keyframe"`
@@ -77,6 +79,7 @@ const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collecto
 func finish(rs []Route) {
 	for i := range rs {
 		r := &rs[i]
+		r.ID = strconv.FormatUint(r.Seq, 10)
 		r.Prefix = displayPrefix(r)
 		r.Labels = nonNil(r.Labels)
 		r.ASPathASNs = nonNil(r.ASPathASNs)

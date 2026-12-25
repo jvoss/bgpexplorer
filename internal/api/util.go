@@ -1,0 +1,105 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/jvoss/bgpexplorer/internal/webui"
+)
+
+type concurrency struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (c *concurrency) enter(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[key] >= maxConcurrent {
+		return false
+	}
+	c.n[key]++
+	return true
+}
+
+func (c *concurrency) leave(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[key]--; c.n[key] <= 0 {
+		delete(c.n, key)
+	}
+}
+
+// cache shares the results of whole-table aggregates between dashboards for a
+// few seconds. Keys come from enumerated parameters, so it stays small.
+type cache struct {
+	group singleflight.Group
+	m     sync.Map
+}
+
+type cached struct {
+	value any
+	until time.Time
+}
+
+var errCacheType = errors.New("cache holds another type")
+
+func remember[T any](ctx context.Context, c *cache, key string, ttl time.Duration, load func(context.Context) (T, error)) (T, error) {
+	if v, ok := c.m.Load(key); ok {
+		if e, ok := v.(cached); ok && time.Now().Before(e.until) {
+			if t, ok := e.value.(T); ok {
+				return t, nil
+			}
+		}
+	}
+	v, err, _ := c.group.Do(key, func() (any, error) {
+		// One caller leaving must not fail the others.
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
+		defer cancel()
+		v, err := load(lctx)
+		if err == nil {
+			c.m.Store(key, cached{v, time.Now().Add(ttl)})
+		}
+		return v, err
+	})
+	t, ok := v.(T)
+	if err == nil && !ok {
+		err = errCacheType
+	}
+	return t, err
+}
+
+// webHandler serves the built interface. Unknown paths get the page itself,
+// because the browser does the routing.
+func webHandler() http.Handler {
+	files := webui.Files()
+	server := http.FileServerFS(files)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if strings.HasPrefix(name, "api/") {
+			http.NotFound(w, r)
+			return
+		}
+		if info, err := fs.Stat(files, name); err != nil || info.IsDir() {
+			if strings.HasPrefix(name, "assets/") {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFileFS(w, r, files, "index.html")
+			return
+		}
+		if strings.HasPrefix(name, "assets/") { // Names contain a content hash.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		server.ServeHTTP(w, r)
+	})
+}
