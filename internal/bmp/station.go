@@ -354,6 +354,9 @@ func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
 		Asn: ph.PeerAS, Rib: key.rib, Addresses: m.known,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
+	if !key.addr.IsValid() || key.addr.IsUnspecified() {
+		p.Address = p.GetRouter() // The Loc-RIB is the router's own.
+	}
 	if ph.PeerBGPID.IsValid() {
 		p.BgpId = ph.PeerBGPID.String()
 	}

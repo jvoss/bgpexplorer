@@ -159,10 +159,12 @@ func (s *Server) vrf(ctx context.Context, in *IDInput) (*out[vrfDetail], error) 
 			d.Targets = append(d.Targets, VRFRef{o.ID, o.Name, o.Customer})
 		}
 	}
-	if len(v.Import) > 0 {
-		if d.Members, err = s.routes.Members(ctx, v.Import); err != nil {
+	if len(v.Export) > 0 {
+		if d.Members, err = s.routes.Members(ctx, v.Export); err != nil {
 			return nil, s.failure(ctx, err)
 		}
+	}
+	if len(v.Import) > 0 {
 		if d.Totals, err = s.routes.Count(ctx, &routestore.Filter{RouteTargets: v.Import}); err != nil {
 			return nil, s.failure(ctx, err)
 		}

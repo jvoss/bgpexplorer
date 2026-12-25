@@ -205,6 +205,7 @@ func TestLocRIBAndSessionLoss(t *testing.T) {
 	}
 	testbgp.Eventually(t, "routes", func() bool { return len(rec.All()) == 3 })
 	assert.Equal(t, "loc-rib", rec.All()[0].Peer.GetRib())
+	assert.Equal(t, rec.All()[0].Peer.GetRouter(), rec.All()[0].Peer.GetAddress(), "the Loc-RIB has no neighbor")
 	assert.Equal(t, "adj-out-pre", rec.All()[1].Peer.GetRib())
 	assert.Equal(t, "adj-out-post", rec.All()[2].Peer.GetRib())
 	require.NoError(t, c.Close())

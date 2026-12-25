@@ -12,3 +12,6 @@ web/playwright-report/
 /pki/
 /deploy/pki/
 /data/
+/.cache/
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
