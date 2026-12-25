@@ -4,8 +4,8 @@ import "github.com/prometheus/client_golang/prometheus"
 
 // Metrics are the collector's Prometheus instruments.
 type Metrics struct {
-	peers, routes, spoolBytes, connected prometheus.Gauge
-	received, changed, lost, acked       prometheus.Counter
+	peers, routes, spoolBytes, connected    prometheus.Gauge
+	received, changed, lost, acked, damaged prometheus.Counter
 }
 
 // NewMetrics registers the collector's instruments.
@@ -28,6 +28,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		received:   counter("route_updates_total", "Announcements and withdrawals received."),
 		changed:    counter("route_changes_total", "Updates that changed a route and were forwarded."),
 		lost:       counter("routes_lost_total", "Route changes lost because the spool failed."),
+		damaged:    counter("batches_damaged_total", "Spooled batches that could not be read back and were set aside."),
 		acked:      counter("batches_acked_total", "Batches the server stored."),
 	}
 }

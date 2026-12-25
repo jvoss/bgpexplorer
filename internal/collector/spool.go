@@ -18,15 +18,18 @@ import (
 
 const spoolExt = ".batch"
 
-// batchID orders batches across restarts.
-type batchID struct{ boot, seq uint64 }
+// BatchID orders batches across restarts.
+type BatchID struct{ boot, seq uint64 }
 
-func (b batchID) less(o batchID) bool {
+// NewBatchID names the batch a server acknowledged.
+func NewBatchID(boot, seq uint64) BatchID { return BatchID{boot, seq} }
+
+func (b BatchID) less(o BatchID) bool {
 	return b.boot < o.boot || (b.boot == o.boot && b.seq < o.seq)
 }
 
 type spoolEntry struct {
-	id   batchID
+	id   BatchID
 	size int64
 }
 
@@ -61,7 +64,7 @@ func OpenSpool(dir string, limit int64, m *Metrics) (*Spool, error) {
 			_ = os.Remove(filepath.Join(dir, f.Name()))
 			continue
 		}
-		var id batchID
+		var id BatchID
 		if _, err := fmt.Sscanf(f.Name(), "%020d-%020d"+spoolExt, &id.boot, &id.seq); err != nil {
 			continue
 		}
@@ -77,7 +80,7 @@ func OpenSpool(dir string, limit int64, m *Metrics) (*Spool, error) {
 	return s, nil
 }
 
-func (s *Spool) path(id batchID) string {
+func (s *Spool) path(id BatchID) string {
 	return filepath.Join(s.dir, fmt.Sprintf("%020d-%020d%s", id.boot, id.seq, spoolExt))
 }
 
@@ -103,10 +106,10 @@ func (s *Spool) Put(b *pb.Batch) error {
 	}
 	s.mu.Unlock()
 
-	id := batchID{b.GetBootId(), b.GetSeq()}
+	id := BatchID{b.GetBootId(), b.GetSeq()}
 	tmp := s.path(id) + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("write batch: %w", err)
+	if err := writeSync(tmp, data); err != nil {
+		return err
 	}
 	if err := os.Rename(tmp, s.path(id)); err != nil {
 		return fmt.Errorf("commit batch: %w", err)
@@ -120,7 +123,7 @@ func (s *Spool) Put(b *pb.Batch) error {
 }
 
 // Next returns the first batch after the given one, waiting for it to exist.
-func (s *Spool) Next(ctx context.Context, after batchID) (*pb.Batch, error) {
+func (s *Spool) Next(ctx context.Context, after BatchID) (*pb.Batch, error) {
 	for {
 		s.mu.Lock()
 		i := sort.Search(len(s.entries), func(i int) bool { return after.less(s.entries[i].id) })
@@ -129,7 +132,13 @@ func (s *Spool) Next(ctx context.Context, after batchID) (*pb.Batch, error) {
 			id := s.entries[i].id
 			s.mu.Unlock()
 			b, err := s.read(id)
-			if errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, errDamaged) {
+				// Sending it again and again would hold back everything after
+				// it. Keep the file for inspection and move on.
+				s.metrics.damaged.Inc()
+				_ = os.Rename(s.path(id), s.path(id)+".damaged")
+			}
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errDamaged) {
 				after = id
 				continue
 			}
@@ -144,20 +153,35 @@ func (s *Spool) Next(ctx context.Context, after batchID) (*pb.Batch, error) {
 	}
 }
 
-func (s *Spool) read(id batchID) (*pb.Batch, error) {
+func (s *Spool) read(id BatchID) (*pb.Batch, error) {
 	data, err := os.ReadFile(s.path(id))
 	if err != nil {
 		return nil, fmt.Errorf("read batch: %w", err)
 	}
 	b := &pb.Batch{}
-	if err := proto.Unmarshal(data, b); err != nil {
-		return nil, fmt.Errorf("decode batch: %w", err)
+	if err := proto.Unmarshal(data, b); err != nil || b.GetBootId() != id.boot || b.GetSeq() != id.seq {
+		return nil, errDamaged
 	}
 	return b, nil
 }
 
+var errDamaged = errors.New("spool file is damaged")
+
+// writeSync writes a file that survives a power failure right after.
+func writeSync(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // inside the spool directory
+	if err != nil {
+		return fmt.Errorf("create batch file: %w", err)
+	}
+	_, err = f.Write(data)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return fmt.Errorf("write batch: %w", err)
+	}
+	return nil
+}
+
 // Ack deletes every batch up to and including id.
-func (s *Spool) Ack(id batchID) {
+func (s *Spool) Ack(id BatchID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0

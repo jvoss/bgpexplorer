@@ -102,7 +102,7 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 				continue
 			}
 			acked = true
-			u.spool.Ack(batchID{resp.GetAckBootId(), resp.GetAckSeq()})
+			u.spool.Ack(NewBatchID(resp.GetAckBootId(), resp.GetAckSeq()))
 			<-slots
 		}
 	}()
@@ -118,7 +118,7 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 }
 
 func (u *Uplink) sendAll(ctx context.Context, st pb.CollectorService_StreamClient, slots chan struct{}) error {
-	var last batchID
+	var last BatchID
 	for {
 		b, err := u.spool.Next(ctx, last)
 		if err != nil {
@@ -132,6 +132,6 @@ func (u *Uplink) sendAll(ctx context.Context, st pb.CollectorService_StreamClien
 		if err := st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}); err != nil {
 			return fmt.Errorf("send batch: %w", err)
 		}
-		last = batchID{b.GetBootId(), b.GetSeq()}
+		last = BatchID{b.GetBootId(), b.GetSeq()}
 	}
 }
