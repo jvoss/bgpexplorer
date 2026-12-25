@@ -457,6 +457,142 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/locations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List locations and the addresses their routers connect from
+     * @description Requires the viewer role.
+     */
+    get: operations["locations"];
+    put?: never;
+    /**
+     * Add a location
+     * @description Requires the operator role.
+     */
+    post: operations["create-location"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/locations/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add or replace many locations by name, all or nothing
+     * @description Requires the operator role.
+     */
+    post: operations["import-locations"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/locations/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change a location. Sessions stay up
+     * @description Requires the operator role.
+     */
+    put: operations["update-location"];
+    post?: never;
+    /**
+     * Delete a location. Sessions stay up
+     * @description Requires the operator role.
+     */
+    delete: operations["delete-location"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/neighbors": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the routers and ranges that collectors accept
+     * @description Requires the viewer role.
+     */
+    get: operations["neighbors"];
+    put?: never;
+    /**
+     * Accept a router, or any router in a range
+     * @description Requires the operator role.
+     */
+    post: operations["create-neighbor"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/neighbors/import": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Add or replace many neighbors by address, all or nothing
+     * @description Requires the operator role.
+     */
+    post: operations["import-neighbors"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/neighbors/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Change a neighbor. Only its own sessions can be affected
+     * @description Requires the operator role.
+     */
+    put: operations["update-neighbor"];
+    post?: never;
+    /**
+     * Stop accepting a neighbor, which ends its sessions
+     * @description Requires the operator role.
+     */
+    delete: operations["delete-neighbor"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/overview": {
     parameters: {
       query?: never;
@@ -577,6 +713,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/routes/destinations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search routes, one entry for each destination
+     * @description Requires the viewer role.
+     */
+    get: operations["search-destinations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/routes/detail": {
     parameters: {
       query?: never;
@@ -589,6 +745,26 @@ export interface paths {
      * @description Requires the viewer role.
      */
     get: operations["route-detail"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/routes/history": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Changes grouped by what happened, however many routers took part
+     * @description Requires the viewer role.
+     */
+    get: operations["route-history"];
     put?: never;
     post?: never;
     delete?: never;
@@ -617,6 +793,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/routes/router": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * How one router decides, with every path it received
+     * @description Requires the viewer role.
+     */
+    get: operations["router-view"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/routes/routers": {
     parameters: {
       query?: never;
@@ -625,10 +821,50 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * How each router reaches a destination, and where the traffic leaves
+     * How the routers reach a destination, and where the traffic leaves
      * @description Requires the viewer role.
      */
     get: operations["router-views"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/search/suggestions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Complete the word being typed into a search
+     * @description Requires the viewer role.
+     */
+    get: operations["suggest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Follow changes as server-sent events
+     * @description Requires the viewer role. Each event says what kind of thing changed, so that clients fetch again only when there is something new. The server ends a stream after ten minutes; connect again to continue.
+     */
+    get: operations["stream"];
     put?: never;
     post?: never;
     delete?: never;
@@ -709,7 +945,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the VRF catalog
+     * Search the VRF catalog
      * @description Requires the viewer role.
      */
     get: operations["list-vrfs"];
@@ -926,6 +1162,12 @@ export interface components {
       withdraws: number;
     };
     Collector: {
+      config_problem?: string;
+      /**
+       * @description Whether the collector uses the neighbors and locations set here
+       * @enum {string}
+       */
+      config_state: "applied" | "pending" | "failed";
       connected: boolean;
       /** Format: date-time */
       connected_at: string;
@@ -983,6 +1225,41 @@ export interface components {
       prefix?: string;
       /** @description Route distinguishers of the paths */
       rds: string[];
+    };
+    DestinationPage: {
+      items: components["schemas"]["DestinationSummary"][];
+      next_cursor?: string;
+    };
+    DestinationSummary: {
+      /**
+       * Format: int64
+       * @description Distinct AS paths
+       */
+      as_path_count: number;
+      /** @description Most common AS paths */
+      as_paths: string[];
+      /** Format: date-time */
+      changed_at: string;
+      family: string;
+      /**
+       * Format: int64
+       * @description Distinct next hops
+       */
+      next_hop_count: number;
+      nlri: string;
+      origin_asns: number[];
+      /**
+       * Format: int64
+       * @description Matching paths in all views
+       */
+      paths: number;
+      rd?: string;
+      route_targets: string[];
+      /**
+       * Format: int64
+       * @description Routers with a matching path
+       */
+      routers: number;
     };
     Edge: {
       /** Format: int64 */
@@ -1063,15 +1340,30 @@ export interface components {
       /** Format: int64 */
       withdraws: number;
     };
-    Group: {
-      exit: components["schemas"]["Exit"];
-      routers: string[];
+    Fleet: {
+      /** @description Most used first. More than one means routers disagree */
+      exits: components["schemas"]["Place"][];
+      /** @description Distinct paths in use, most used first */
+      paths: components["schemas"]["PathUse"][];
+      routers: components["schemas"]["Summary"][];
+    };
+    HistoryOut: {
+      /** @description Intervals with at least one change */
+      marks: components["schemas"]["Mark"][];
+      /** @description Newest first */
+      moments: components["schemas"]["Moment"][];
     };
     Hop: {
       next_hop: string;
       /** @description Route the router matches, which can differ from hop to hop */
       prefix: string;
       router: string;
+    };
+    "Import-locationsRequest": {
+      locations: components["schemas"]["LocationInput"][];
+    };
+    "Import-neighborsRequest": {
+      neighbors: components["schemas"]["NeighborInput"][];
     };
     ImportInBody: {
       vrfs: components["schemas"]["VRFInput"][];
@@ -1113,6 +1405,15 @@ export interface components {
     ListFlapper: {
       items: components["schemas"]["Flapper"][];
     };
+    ListLocation: {
+      items: components["schemas"]["Location"][];
+    };
+    ListNeighbor: {
+      items: components["schemas"]["Neighbor"][];
+    };
+    ListNeighborInfo: {
+      items: components["schemas"]["NeighborInfo"][];
+    };
     ListPeerEvent: {
       items: components["schemas"]["PeerEvent"][];
     };
@@ -1125,18 +1426,39 @@ export interface components {
     ListSizePoint: {
       items: components["schemas"]["SizePoint"][];
     };
-    ListTargetInfo: {
-      items: components["schemas"]["TargetInfo"][];
+    ListSuggestion: {
+      items: components["schemas"]["Suggestion"][];
     };
     ListUser: {
       items: components["schemas"]["User"][];
     };
-    ListVRF: {
-      items: components["schemas"]["VRF"][];
+    Location: {
+      /** Format: int64 */
+      id: number;
+      name: string;
+      ranges: string[];
+      /** Format: date-time */
+      updated_at: string;
+    };
+    LocationInput: {
+      name: string;
+      /** @description Addresses that the routers there connect from, such as 10.1.0.0/16. The most specific range decides */
+      ranges: string[];
     };
     LoginInBody: {
       password: string;
       username: string;
+    };
+    Mark: {
+      /** Format: int64 */
+      changes: number;
+      /** Format: int64 */
+      routers: number;
+      /**
+       * Format: date-time
+       * @description Start of the interval
+       */
+      time: string;
     };
     Me: {
       name: string;
@@ -1154,6 +1476,182 @@ export interface components {
       route_targets: string[];
       /** Format: int64 */
       routes: number;
+    };
+    Moment: {
+      as_path: string;
+      /** Format: date-time */
+      began: string;
+      /**
+       * Format: int64
+       * @description Changes in all views
+       */
+      changes: number;
+      family: string;
+      /** @enum {string} */
+      kind: "announce" | "withdraw";
+      /** @description At most five */
+      next_hops: string[];
+      nlri: string;
+      rd?: string;
+      /** @description At most five */
+      router_names: string[];
+      /** Format: int64 */
+      routers: number;
+      /**
+       * Format: date-time
+       * @description When the last router had changed
+       */
+      time: string;
+    };
+    Neighbor: {
+      add_path: boolean;
+      address: string;
+      /** @description Loopbacks and other next hops of the router */
+      addresses: string[];
+      /**
+       * Format: int64
+       * @description 0 accepts any
+       */
+      asn: number;
+      /** @description Empty means all of them */
+      collectors: string[];
+      /** @description The collector opens the session */
+      connect: boolean;
+      description: string;
+      /** @description The address is a range, and any router in it may connect */
+      dynamic: boolean;
+      enabled: boolean;
+      /** @description Empty means all of them */
+      families: string[];
+      has_password: boolean;
+      /**
+       * Format: int64
+       * @description Seconds, 0 for the default
+       */
+      hold_time: number;
+      /** Format: int64 */
+      id: number;
+      /**
+       * Format: int64
+       * @description 0 uses the one of the collector
+       */
+      local_asn: number;
+      location: string;
+      name: string;
+      /** Format: int64 */
+      port: number;
+      /** @enum {string} */
+      protocol: "bgp" | "bmp";
+      /**
+       * Format: int64
+       * @description Hops, 0 for off
+       */
+      ttl_security: number;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    NeighborInfo: {
+      add_path: boolean;
+      address: string;
+      /** @description Loopbacks and other next hops of the router */
+      addresses: string[];
+      /**
+       * Format: int64
+       * @description 0 accepts any
+       */
+      asn: number;
+      /** @description Empty means all of them */
+      collectors: string[];
+      /** @description The collector opens the session */
+      connect: boolean;
+      description: string;
+      /** @description The address is a range, and any router in it may connect */
+      dynamic: boolean;
+      enabled: boolean;
+      /** @description Empty means all of them */
+      families: string[];
+      has_password: boolean;
+      /**
+       * Format: int64
+       * @description Seconds, 0 for the default
+       */
+      hold_time: number;
+      /** Format: int64 */
+      id: number;
+      /**
+       * Format: int64
+       * @description 0 uses the one of the collector
+       */
+      local_asn: number;
+      location: string;
+      name: string;
+      /** Format: int64 */
+      port: number;
+      /** @enum {string} */
+      protocol: "bgp" | "bmp";
+      /**
+       * Format: int64
+       * @description Routers that have connected under this entry
+       */
+      routers: number;
+      /** Format: int64 */
+      routers_up: number;
+      /**
+       * Format: int64
+       * @description Hops, 0 for off
+       */
+      ttl_security: number;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    NeighborInput: {
+      add_path?: boolean;
+      /** @description An address, or a range such as 10.1.0.0/16 that any router may connect from. The most specific entry applies */
+      address: string;
+      /** @description Loopbacks and other next hops of the router */
+      addresses?: string[];
+      /**
+       * Format: int32
+       * @description 0 accepts any
+       */
+      asn?: number;
+      /** @description Collectors that accept it. Empty means all of them */
+      collectors?: string[];
+      /** @description The collector opens the session. Not for ranges */
+      connect?: boolean;
+      description?: string;
+      /** @description Defaults to true */
+      enabled?: boolean;
+      /** @description Empty means all of them */
+      families?: string[];
+      /**
+       * Format: int64
+       * @description Seconds, 0 for the default
+       */
+      hold_time?: number;
+      /**
+       * Format: int32
+       * @description 0 uses the collector's
+       */
+      local_asn?: number;
+      /** @description Left empty, the locations' ranges decide */
+      location?: string;
+      /** @description Routers in a range name themselves, by the hostname capability or BMP */
+      name?: string;
+      /** @description TCP MD5. Never shown again. Left out, it stays as it is; empty removes it */
+      password?: string;
+      /** Format: int64 */
+      port?: number;
+      /**
+       * @default bgp
+       * @enum {string}
+       */
+      protocol: "bgp" | "bmp";
+      /**
+       * Format: int64
+       * @description Hops, 0 for off
+       */
+      ttl_security?: number;
     };
     NewDestination: {
       destination: components["schemas"]["AlertDestination"];
@@ -1177,6 +1675,8 @@ export interface components {
       collectors_offline: number;
       /** Format: int64 */
       collectors_online: number;
+      /** @description Databases that do not answer. The rest of the answer leaves out what they hold */
+      degraded: "routes"[];
       families: components["schemas"]["FamilyCount"][];
       history: components["schemas"]["Coverage"];
       open_anomalies: components["schemas"]["AnomalyCount"][];
@@ -1198,6 +1698,14 @@ export interface components {
     Path: {
       route: components["schemas"]["Route"];
       verdict: components["schemas"]["Verdict"];
+    };
+    PathUse: {
+      /** @description Indexes into exits */
+      exits: number[];
+      /** @description The path as one of the routers has it */
+      route: components["schemas"]["Route"];
+      /** Format: int64 */
+      routers: number;
     };
     PeerEvent: {
       address: string;
@@ -1227,8 +1735,15 @@ export interface components {
        */
       flaps: number;
       id: string;
+      /**
+       * Format: int64
+       * @description Collectors that see this view now
+       */
+      live_copies: number;
       /** Format: int64 */
       local_asn: number;
+      /** @description Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges */
+      location?: string;
       rib: string;
       router: string;
       router_name: string;
@@ -1240,10 +1755,23 @@ export interface components {
       since: string;
       /** @enum {string} */
       source: "bgp" | "bmp";
+      /** @description Collector whose copy of this view is used. Another one than collector means that this copy is on standby */
+      speaker: string;
       /** @description False while the initial table is still arriving */
       synced: boolean;
       up: boolean;
       vrf_rd?: string;
+    };
+    Place: {
+      /** @enum {string} */
+      kind: "neighbor" | "local" | "unresolved" | "loop" | "no-route";
+      /** Format: int32 */
+      neighbor_as?: number;
+      next_hop?: string;
+      /** @description Last peered router on the way */
+      router?: string;
+      /** Format: int64 */
+      routers: number;
     };
     ROA: {
       /** Format: int32 */
@@ -1255,11 +1783,6 @@ export interface components {
     };
     "Reset-passwordRequest": {
       password: string;
-    };
-    Result: {
-      /** @description Largest group first. More than one means routers disagree */
-      exits: components["schemas"]["Group"][];
-      routers: components["schemas"]["View"][];
     };
     Route: {
       aggregator?: string;
@@ -1291,7 +1814,7 @@ export interface components {
       /** @description Position in the change log. Opaque and increasing */
       id: string;
       /** @enum {string} */
-      kind: "announce" | "withdraw" | "keyframe";
+      kind: "announce" | "withdraw";
       /** @description MPLS labels, or VNIs when encapsulation is an overlay */
       labels: number[];
       large_communities: string[];
@@ -1375,6 +1898,44 @@ export interface components {
       /** Format: date-time */
       time: string;
     };
+    Suggestion: {
+      hint: string;
+      /** @enum {string} */
+      kind: "key" | "table" | "family" | "vrf" | "location" | "router";
+      name: string;
+      /** @description Replaces the word. Ends in a colon when a value has to follow */
+      term: string;
+    };
+    Summary: {
+      /** @enum {string} */
+      basis: "loc-rib" | "advertised" | "estimated" | "none";
+      /** Format: date-time */
+      changed_at: string;
+      /**
+       * Format: int64
+       * @description Index into exits
+       */
+      exit: number;
+      /** @description From the collector configuration, or else the start of the router's name */
+      location: string;
+      /** @description Why this router stands out, when it does */
+      odd?: string;
+      /**
+       * Format: int64
+       * @description Index into paths, or -1
+       */
+      path: number;
+      /**
+       * Format: int64
+       * @description Paths in use. More than one means multipath
+       */
+      paths: number;
+      prefix?: string;
+      router: string;
+      up: boolean;
+      /** @description Routers passed on the way to the exit, which comes last */
+      via: string[];
+    };
     TargetInfo: {
       exported_by: components["schemas"]["VRFRef"][];
       families: string[];
@@ -1387,12 +1948,30 @@ export interface components {
       /** Format: int64 */
       routes: number;
     };
+    TargetPage: {
+      items: components["schemas"]["TargetInfo"][];
+      /**
+       * Format: int64
+       * @description Matches in all
+       */
+      total: number;
+      /**
+       * Format: int64
+       * @description Targets in the network that the catalog lacks
+       */
+      unknown: number;
+    };
     TestResult: {
       delivered: boolean;
       error?: string;
     };
     TopologyOut: {
       edges: components["schemas"]["Edge"][];
+      /**
+       * Format: int64
+       * @description VRFs that match, of which vrfs holds the first
+       */
+      total: number;
       vrfs: components["schemas"]["VRFRef"][];
     };
     Totals: {
@@ -1400,6 +1979,17 @@ export interface components {
       destinations: number;
       /** Format: int64 */
       paths: number;
+    };
+    Update: {
+      /**
+       * Format: int64
+       * @description Route changes since the last message
+       */
+      routes: number;
+      /** @description What changed: routes, network, anomalies, vrfs, alerts, peering, health, or resync when changes may have been missed */
+      topics: string[];
+      /** @description Whether the watched destination may be among them */
+      watched: boolean;
     };
     "Update-anomalyRequest": {
       note?: string;
@@ -1476,6 +2066,7 @@ export interface components {
       candidates: components["schemas"]["Candidate"][];
       collectors: string[];
       exit: components["schemas"]["Exit"];
+      location?: string;
       /** @description Most specific route this router has */
       prefix?: string;
       /** @description Name */
@@ -1488,14 +2079,23 @@ export interface components {
       up: boolean;
     };
     VrfDetail: {
-      /** @description Routers whose routes the VRF imports, by next hop and distinguisher */
+      /** @description Where the VRF lives: next hops and distinguishers that export its targets */
       members: components["schemas"]["Member"][];
       /** @description VRFs that export into this one */
       sources: components["schemas"]["VRFRef"][];
       /** @description VRFs that import from this one */
       targets: components["schemas"]["VRFRef"][];
+      /** @description Routes the VRF imports */
       totals: components["schemas"]["Totals"];
       vrf: components["schemas"]["VRF"];
+    };
+    VrfPage: {
+      items: components["schemas"]["VRF"][];
+      /**
+       * Format: int64
+       * @description Matches in all
+       */
+      total: number;
     };
   };
   responses: never;
@@ -3098,7 +3698,7 @@ export interface operations {
   diff: {
     parameters: {
       query: {
-        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match */
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
         q?: string;
         /** @description Address family */
         family?: string;
@@ -3172,7 +3772,7 @@ export interface operations {
   events: {
     parameters: {
       query?: {
-        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match */
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
         q?: string;
         /** @description Address family */
         family?: string;
@@ -3203,6 +3803,660 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ListRoute"];
         };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  locations: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListLocation"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-location": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LocationInput"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "import-locations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Import-locationsRequest"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "update-location": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LocationInput"];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-location": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  neighbors: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListNeighborInfo"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-neighbor": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NeighborInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Neighbor"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "import-neighbors": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["Import-neighborsRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListNeighbor"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "update-neighbor": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NeighborInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Neighbor"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-neighbor": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Unauthorized */
       401: {
@@ -3434,7 +4688,14 @@ export interface operations {
   };
   "route-targets": {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Part of a route target */
+        q?: string;
+        /** @description Only targets that the catalog lacks */
+        unknown?: boolean;
+        offset?: number;
+        limit?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -3447,7 +4708,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ListTargetInfo"];
+          "application/json": components["schemas"]["TargetPage"];
         };
       };
       /** @description Unauthorized */
@@ -3461,6 +4722,15 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -3491,10 +4761,12 @@ export interface operations {
   "search-routes": {
     parameters: {
       query?: {
-        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match */
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
         q?: string;
         /** @description Address family */
         family?: string;
+        /** @description When several collectors watch the same router, include the copy of each */
+        copies?: boolean;
         /** @description Show routes as they were at this time. Leave out for now */
         at?: string;
         /** @description next_cursor of the previous page */
@@ -3566,10 +4838,12 @@ export interface operations {
   "count-routes": {
     parameters: {
       query?: {
-        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match */
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
         q?: string;
         /** @description Address family */
         family?: string;
+        /** @description When several collectors watch the same router, include the copy of each */
+        copies?: boolean;
         at?: string;
       };
       header?: never;
@@ -3585,6 +4859,81 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Totals"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "search-destinations": {
+    parameters: {
+      query?: {
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
+        q?: string;
+        /** @description Address family */
+        family?: string;
+        /** @description When several collectors watch the same router, include the copy of each */
+        copies?: boolean;
+        at?: string;
+        cursor?: string;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DestinationPage"];
         };
       };
       /** @description Unauthorized */
@@ -3655,6 +5004,86 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Destination"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "route-history": {
+    parameters: {
+      query?: {
+        /** @description Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match */
+        q?: string;
+        /** @description Address family */
+        family?: string;
+        /** @description Defaults to 24 hours before the end */
+        from?: string;
+        /** @description Defaults to now */
+        to?: string;
+        /** @description Exact route key */
+        nlri?: string;
+        rd?: string;
+        /** @description Also count the changes in this many equal intervals */
+        marks?: number;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HistoryOut"];
         };
       };
       /** @description Unauthorized */
@@ -3777,6 +5206,85 @@ export interface operations {
       };
     };
   };
+  "router-view": {
+    parameters: {
+      query: {
+        /** @description IP address or prefix. Each router uses its own longest match */
+        address?: string;
+        /** @description Look in this VRF of the catalog instead of the global table */
+        vrf?: string;
+        /** @description Only the routers at this location */
+        location?: string;
+        /** @description With nlri: compare one exact route instead of an address */
+        family?: string;
+        nlri?: string;
+        rd?: string;
+        at?: string;
+        /** @description Router name */
+        router: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["View"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
   "router-views": {
     parameters: {
       query?: {
@@ -3784,6 +5292,8 @@ export interface operations {
         address?: string;
         /** @description Look in this VRF of the catalog instead of the global table */
         vrf?: string;
+        /** @description Only the routers at this location */
+        location?: string;
         /** @description With nlri: compare one exact route instead of an address */
         family?: string;
         nlri?: string;
@@ -3802,7 +5312,145 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Result"];
+          "application/json": components["schemas"]["Fleet"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  suggest: {
+    parameters: {
+      query?: {
+        /** @description The word being typed, such as vrf:AC. Empty lists the search keys */
+        q?: string;
+        /** @description For each kind */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListSuggestion"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  stream: {
+    parameters: {
+      query?: {
+        /** @description Address, prefix or NLRI to report on in watched */
+        watch?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A stream of changes */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/event-stream": components["schemas"]["Update"];
         };
       };
       /** @description Unauthorized */
@@ -4117,7 +5765,13 @@ export interface operations {
   };
   "list-vrfs": {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Text in the name, customer, description or a route target */
+        q?: string;
+        /** @description Continue after this name */
+        after?: string;
+        limit?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -4130,7 +5784,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ListVRF"];
+          "application/json": components["schemas"]["VrfPage"];
         };
       };
       /** @description Unauthorized */
@@ -4144,6 +5798,15 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -4311,7 +5974,11 @@ export interface operations {
   };
   "vrf-topology": {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Text in the name, customer, description or a route target */
+        q?: string;
+        limit?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -4338,6 +6005,15 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
         headers: {
           [name: string]: unknown;
         };

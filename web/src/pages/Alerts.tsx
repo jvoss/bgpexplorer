@@ -430,7 +430,6 @@ export function Alerts() {
   const rules = useQuery({
     queryKey: ["rules"],
     queryFn: () => call(client.GET("/api/v1/alerts/rules")),
-    refetchInterval: 10_000,
   });
   const destinations = useQuery({
     queryKey: ["destinations"],

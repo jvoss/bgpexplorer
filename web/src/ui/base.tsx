@@ -1,6 +1,9 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { count } from "../lib/format";
 import type { Tone } from "../lib/bgp";
+import { type Pages, SIZES, useRowSize } from "../lib/rows";
+import { Icon } from "./Icon";
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
 
@@ -52,7 +55,7 @@ export function Load<T>({ of, children }: LoadProps<T>) {
   if (of.data !== undefined) {
     return (
       <div className={of.isPlaceholderData ? "stale" : undefined}>
-        {of.error !== null && <Notice tone="critical">Could not refresh: {errorText(of.error)}</Notice>}
+        {of.error !== null && <Notice tone="critical">This is the last known state. {errorText(of.error)}</Notice>}
         {children(of.data)}
       </div>
     );
@@ -80,6 +83,8 @@ export interface Column<T> {
   cell: (row: T, first: boolean) => ReactNode;
   num?: boolean;
   wide?: boolean;
+  /** Lets people order the table by this column. */
+  sort?: (row: T) => string | number;
 }
 
 interface TableProps<T> {
@@ -90,40 +95,140 @@ interface TableProps<T> {
   selected?: (row: T) => boolean;
   /** Rows with the same value stand together, with a line between groups. */
   group?: (row: T) => string;
+  /** The text a filter above the table looks through. */
+  find?: (row: T) => string;
+  /** For tables that the server hands out page by page. Others are paged here. */
+  pages?: Pages;
 }
 
-export function Table<T>({ label, columns, rows, id, selected, group }: TableProps<T>) {
+const natural = new Intl.Collator("en", { numeric: true });
+const compare = (a: string | number, b: string | number): number =>
+  typeof a === "number" && typeof b === "number" ? a - b : natural.compare(String(a), String(b));
+
+function Pager({ label, of }: { label: string; of: Pages }) {
+  const [size, setSize] = useRowSize();
+  const last = of.first + of.shown - 1;
   return (
-    <div className="table" role="region" aria-label={label} tabIndex={0}>
-      <table>
-        <thead>
-          <tr>
-            {columns.map((c) => (
-              <th key={c.head} scope="col" className={c.num === true ? "num" : undefined}>
-                {c.head}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => {
-            const before = rows[i - 1];
-            const first = group === undefined || before === undefined || group(before) !== group(r);
-            const look = [selected?.(r) === true && "selected", group !== undefined && first && "rowgroup"].filter(
-              Boolean,
-            );
-            return (
-              <tr key={id(r)} className={look.join(" ") || undefined}>
-                {columns.map((c) => (
-                  <td key={c.head} className={c.num === true ? "num" : c.wide === true ? "wide" : undefined}>
-                    {c.cell(r, first)}
-                  </td>
-                ))}
+    <div className="pager" role="group" aria-label={`Pages of ${label}`}>
+      <label>
+        Rows
+        <select value={size} onChange={(e) => setSize(Number(e.target.value))}>
+          {SIZES.map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </label>
+      <span role="status">
+        {of.shown === 0 ? "None" : `${count(of.first)} to ${count(last)}`}
+        {of.total !== undefined && ` of ${count(of.total)}`}
+      </span>
+      <button type="button" className="back" aria-label="Previous page" disabled={!of.back} onClick={of.back}>
+        <Icon name="down" />
+      </button>
+      <button type="button" className="next" aria-label="Next page" disabled={!of.next} onClick={of.next}>
+        <Icon name="down" />
+      </button>
+    </div>
+  );
+}
+
+export function Table<T>({ label, columns, rows, id, selected, group, find, pages }: TableProps<T>) {
+  const [size] = useRowSize();
+  const [text, setText] = useState("");
+  const [page, setPage] = useState(0);
+  const [order, setOrder] = useState<{ by: string; down: boolean }>();
+  const box = useRef<HTMLDivElement>(null);
+
+  const wanted = text.trim().toLowerCase();
+  let list = find === undefined || wanted === "" ? rows : rows.filter((r) => find(r).toLowerCase().includes(wanted));
+  const by = columns.find((c) => c.head === order?.by)?.sort;
+  if (by !== undefined) list = list.toSorted((a, b) => compare(by(a), by(b)) * (order?.down === true ? -1 : 1));
+
+  // Rows can go away while someone looks at the last page.
+  const at = Math.min(page, Math.max(0, Math.ceil(list.length / size) - 1));
+  const turn = (to: number) => () => {
+    setPage(to);
+    if (box.current !== null) box.current.scrollTop = 0;
+  };
+  const visible = pages === undefined ? list.slice(at * size, (at + 1) * size) : list;
+  const own: Pages = {
+    first: at * size + 1,
+    shown: visible.length,
+    total: list.length,
+    back: at > 0 ? turn(at - 1) : undefined,
+    next: (at + 1) * size < list.length ? turn(at + 1) : undefined,
+  };
+  const small = pages === undefined ? list.length <= SIZES[0] : pages.shown < SIZES[0] && !pages.back;
+  const ordered = (c: Column<T>) => (order?.by !== c.head ? undefined : order.down ? "descending" : "ascending");
+  return (
+    <div className={visible.length > SIZES[0] ? "listing long" : "listing"}>
+      {find !== undefined && rows.length > 8 && (
+        <input
+          type="search"
+          className="table-find"
+          aria-label={`Filter ${label}`}
+          placeholder="Filter"
+          value={text}
+          spellCheck={false}
+          onChange={(e) => {
+            setText(e.target.value);
+            setPage(0);
+          }}
+        />
+      )}
+      <div className="table" role="region" aria-label={label} tabIndex={0} ref={box}>
+        <table>
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c.head} scope="col" className={c.num === true ? "num" : undefined} aria-sort={ordered(c)}>
+                  {c.sort === undefined ? (
+                    c.head
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // Numbers are most interesting from the top.
+                        const from = c.num === true;
+                        setOrder({ by: c.head, down: order?.by === c.head ? !order.down : from });
+                        setPage(0);
+                      }}
+                    >
+                      {c.head}
+                    </button>
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((r, i) => {
+              const before = visible[i - 1];
+              const first = group === undefined || before === undefined || group(before) !== group(r);
+              const look = [selected?.(r) === true && "selected", group !== undefined && first && "rowgroup"].filter(
+                Boolean,
+              );
+              return (
+                <tr key={id(r)} className={look.join(" ") || undefined}>
+                  {columns.map((c) => (
+                    <td key={c.head} className={c.num === true ? "num" : c.wide === true ? "wide" : undefined}>
+                      {c.cell(r, first)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+            {visible.length === 0 && (
+              <tr>
+                <td colSpan={columns.length} className="quiet">
+                  Nothing matches
+                </td>
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {!small && <Pager label={label} of={pages ?? own} />}
     </div>
   );
 }
@@ -249,6 +354,37 @@ export function Confirm({ title, action, busy, error, onConfirm, onClose, childr
         </button>
       </div>
     </Dialog>
+  );
+}
+
+interface FinderProps {
+  label: string;
+  placeholder?: string;
+  value: string;
+  onChange: (v: string) => void;
+}
+/** A filter that is applied while typing, once the typing pauses. */
+export function Finder({ label, placeholder, value, onChange }: FinderProps) {
+  const [text, setText] = useState(value);
+  const send = useEffectEvent(onChange);
+  useEffect(() => {
+    if (text.trim() === value) return;
+    const id = setTimeout(() => send(text.trim()), 250);
+    return () => clearTimeout(id);
+  }, [text, value]);
+  return (
+    <Field label={label}>
+      {(id) => (
+        <input
+          id={id}
+          type="search"
+          placeholder={placeholder}
+          value={text}
+          spellCheck={false}
+          onChange={(e) => setText(e.target.value)}
+        />
+      )}
+    </Field>
   );
 }
 

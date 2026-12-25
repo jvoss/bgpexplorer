@@ -91,7 +91,7 @@ export function Lines({ label, times, series, unit }: LinesProps) {
             </g>
           ))}
           {n > 1 &&
-            (W < 480 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => {
+            (W < 480 || n < 9 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => {
               const i = Math.round(f * (n - 1));
               return (
                 <text key={f} x={x(i)} y={H - 6} textAnchor={f === 0 ? "start" : f === 1 ? "end" : "middle"}>

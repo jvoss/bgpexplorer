@@ -90,7 +90,6 @@ export function Anomalies() {
   const list = useQuery({
     queryKey: ["anomalies", status, kind],
     queryFn: () => call(client.GET("/api/v1/anomalies", { params: { query: query({ status, kind, limit: 100 }) } })),
-    refetchInterval: 10_000,
     placeholderData: keepPreviousData,
   });
   return (

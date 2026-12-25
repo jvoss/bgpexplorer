@@ -1,53 +1,33 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, Outlet, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { call, client, without } from "../lib/api";
-import { isDestination } from "../lib/bgp";
-import { fromInput, stamp, toInput } from "../lib/format";
+import { fromInput, plural, short, stamp, toInput } from "../lib/format";
+import { LiveProvider, useLive } from "../lib/live";
+import { overviewQuery } from "../lib/queries";
+import { asSearch } from "../lib/scope";
 import { meQuery } from "../lib/session";
+import { Notice, Status } from "./base";
+import { Icon, type IconName } from "./Icon";
+import { Mascot } from "./Mascot";
+import { SearchBox } from "./SearchBox";
 
-const SECTIONS = [
-  ["/changes", "Changes"],
-  ["/vrfs", "VRFs"],
-  ["/route-targets", "Route targets"],
-  ["/network", "Network"],
-  ["/analytics", "Analytics"],
-  ["/anomalies", "Anomalies"],
-  ["/alerts", "Alerts"],
-] as const;
-
-export function SearchBox({ initial, focus = false }: { initial: string; focus?: boolean }) {
-  const [text, setText] = useState(initial);
-  const navigate = useNavigate();
-  const at = useSearch({ strict: false }).at;
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    const q = text.trim();
-    const time = at === undefined ? {} : { at };
-    if (q === "") return;
-    if (isDestination(q)) void navigate({ to: "/reach", search: { address: q, ...time } });
-    else void navigate({ to: "/search", search: { q, ...time } });
-  };
-  return (
-    <form className="search" role="search" onSubmit={submit}>
-      <input
-        type="search"
-        aria-label="Search routes"
-        placeholder="Address, prefix, AS65000, MAC, community, rt:65000:100"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        // The home page exists to be typed into.
-        // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus={focus}
-        spellCheck={false}
-        autoCapitalize="off"
-      />
-      <button type="submit" className="primary">
-        Search
-      </button>
-    </form>
-  );
-}
+const SECTIONS: [to: string, name: string, icon: IconName][][] = [
+  [
+    ["/", "Search", "search"],
+    ["/changes", "Changes", "changes"],
+    ["/vrfs", "VRFs", "vrf"],
+    ["/route-targets", "Route targets", "target"],
+  ],
+  [
+    ["/network", "Network", "network"],
+    ["/peering", "Peering", "plug"],
+    ["/analytics", "Analytics", "chart"],
+    ["/anomalies", "Anomalies", "warning"],
+    ["/alerts", "Alerts", "bell"],
+  ],
+  [["/reference", "API reference", "code"]],
+];
 
 function TimeControl({ at }: { at: string | undefined }) {
   const navigate = useNavigate();
@@ -62,91 +42,167 @@ function TimeControl({ at }: { at: string | undefined }) {
     const v = new FormData(e.currentTarget).get("time");
     if (typeof v === "string") go(fromInput(v));
   };
-  if (at !== undefined && !open) {
+  if (open) {
     return (
-      <div className="time">
-        <button type="button" onClick={() => setOpen(true)}>
-          Viewing {stamp(at)}
+      <form className="time" onSubmit={submit}>
+        <label>
+          UTC time
+          <input type="datetime-local" name="time" step="1" required defaultValue={toInput(at ?? hourAgo)} />
+        </label>
+        <button type="submit" className="primary">
+          Go
         </button>
+        <button type="button" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </form>
+    );
+  }
+  return (
+    <div className="time">
+      <button type="button" onClick={() => setOpen(true)}>
+        <Icon name="clock" />
+        {at === undefined ? "Go back in time" : `Viewing ${stamp(at)}`}
+      </button>
+      {at !== undefined && (
         <button type="button" className="primary" onClick={() => go(undefined)}>
           Return to live
         </button>
-      </div>
-    );
-  }
-  if (!open) {
+      )}
+    </div>
+  );
+}
+
+function Pulse() {
+  const { state, rate } = useLive();
+  if (state !== "live") {
     return (
-      <div className="time">
-        <button type="button" onClick={() => setOpen(true)}>
-          Go back in time
-        </button>
+      <div className="pulse">
+        <Status tone="warning">{state === "late" ? "Reconnecting" : "Paused"}</Status>
+        <p className="hint">{state === "late" ? "This page may be out of date" : "Resumes when you come back"}</p>
       </div>
     );
   }
   return (
-    <form className="time" onSubmit={submit}>
-      <label>
-        UTC time
-        <input type="datetime-local" name="time" step="1" required defaultValue={toInput(at ?? hourAgo)} />
-      </label>
-      <button type="submit" className="primary">
-        Go
-      </button>
-      <button type="button" onClick={() => setOpen(false)}>
-        Cancel
-      </button>
-    </form>
+    <div className="pulse">
+      <Status tone="good">Live</Status>
+      <p className="hint">{rate === 0 ? "No route is changing" : `${short(Math.ceil(rate))} route changes a second`}</p>
+    </div>
   );
 }
 
-function Account() {
+function Rail({ onLeave }: { onLeave: () => void }) {
   const me = useQuery(meQuery);
+  const overview = useQuery(overviewQuery);
   const queries = useQueryClient();
+  const anomalies = (overview.data?.open_anomalies ?? []).reduce((n, a) => n + a.count, 0);
+  const badges: Record<string, [number, string]> = {
+    "/anomalies": [anomalies, plural(anomalies, "open anomaly", "open anomalies")],
+    "/network": [overview.data?.peers_down ?? 0, `${plural(overview.data?.peers_down ?? 0, "session")} down`],
+  };
   const signOut = async () => {
     await call(client.POST("/api/v1/auth/logout"));
     queries.clear();
     await queries.resetQueries({ queryKey: ["me"] });
   };
   return (
-    <div className="account">
-      <Link to="/settings">{me.data?.name ?? "Account"}</Link>
-      <button type="button" onClick={() => void signOut()}>
-        Sign out
-      </button>
+    <div className="rail">
+      <Link to="/" className="brand" onClick={onLeave}>
+        <Mascot size={36} />
+        BGP Explorer
+      </Link>
+      <nav aria-label="Sections">
+        {SECTIONS.map((group) => (
+          <ul key={group[0]?.[0]}>
+            {group.map(([to, name, icon]) => {
+              const [n, what] = badges[to] ?? [0, ""];
+              return (
+                <li key={to}>
+                  <Link
+                    to={to}
+                    activeOptions={{ exact: to === "/" }}
+                    activeProps={{ "aria-current": "page" }}
+                    onClick={onLeave}
+                  >
+                    <Icon name={icon} />
+                    {name}
+                    {n > 0 && (
+                      <span className="badge">
+                        <span aria-hidden="true">{short(n)}</span>
+                        <span className="sr">, {what}</span>
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+      </nav>
+      <div className="rail-foot">
+        <Pulse />
+        <div className="account">
+          <Link to="/settings" activeProps={{ "aria-current": "page" }} onClick={onLeave}>
+            <Icon name="person" />
+            {me.data?.name ?? "Account"}
+          </Link>
+          <button type="button" aria-label="Sign out" title="Sign out" onClick={() => void signOut()}>
+            <Icon name="leave" />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
 
+/** Pages whose content can be moved through time. */
+const TIMED = ["/reach", "/search"];
+
 export function Shell() {
-  const search = useSearch({ strict: false });
-  const timed =
-    search.address !== undefined || search.nlri !== undefined || search.q !== undefined || search.at !== undefined;
-  const text = search.address ?? search.q ?? search.nlri ?? "";
+  const s = useSearch({ strict: false });
+  const path = useLocation({ select: (l) => l.pathname });
+  const [menu, setMenu] = useState(false);
+  const overview = useQuery(overviewQuery);
+  const text = path === "/reach" ? (s.address === undefined ? (s.nlri ?? "") : asSearch(s)) : (s.q ?? "");
   return (
-    <>
+    <LiveProvider watch={s.address ?? s.nlri ?? ""}>
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <header className={search.at === undefined ? "top" : "top past"}>
-        <div className="masthead">
-          <Link to="/" className="brand">
-            BGP Explorer
-          </Link>
-          <SearchBox key={text} initial={text} />
-          {timed && search.from === undefined && <TimeControl at={search.at} />}
-          <Account />
+      <div className={menu ? "app menu-open" : "app"}>
+        <Rail onLeave={() => setMenu(false)} />
+        <button
+          type="button"
+          className="shade"
+          aria-label="Close menu"
+          tabIndex={menu ? 0 : -1}
+          onClick={() => setMenu(false)}
+        />
+        <div className="page" id="page" data-scroll-restoration-id="page">
+          <header className={s.at === undefined ? "top" : "top past"}>
+            <button
+              type="button"
+              className="menu"
+              aria-label="Menu"
+              aria-expanded={menu}
+              onClick={() => setMenu(!menu)}
+            >
+              <Icon name="menu" />
+            </button>
+            {path !== "/" && <SearchBox key={text} initial={text} />}
+            {TIMED.includes(path) && <TimeControl at={s.at} />}
+          </header>
+          {overview.data?.degraded.includes("routes") === true && (
+            <Notice tone="warning">
+              The route database is not answering, so routes cannot be shown right now. Collectors keep recording, and
+              this page recovers by itself.
+            </Notice>
+          )}
+          <main id="main" tabIndex={-1}>
+            <Outlet />
+          </main>
         </div>
-        <nav aria-label="Sections">
-          {SECTIONS.map(([to, name]) => (
-            <Link key={to} to={to} activeProps={{ "aria-current": "page" }}>
-              {name}
-            </Link>
-          ))}
-        </nav>
-      </header>
-      <main id="main" tabIndex={-1}>
-        <Outlet />
-      </main>
-    </>
+      </div>
+    </LiveProvider>
   );
 }

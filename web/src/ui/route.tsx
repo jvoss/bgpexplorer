@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import type { Destination, Peer, Route, VRF } from "../lib/api";
-import { communityHelp, evpnType, familyName, ORIGINS, RIBS, RPKI, viewName } from "../lib/bgp";
+import { useQuery } from "@tanstack/react-query";
+import { call, client, type Peer, type Route } from "../lib/api";
+import { communityHelp, evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { stamp } from "../lib/format";
-import { Status } from "./base";
+import { peersQuery } from "../lib/queries";
 
 /** Links to the view of how every router reaches a route. */
 export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" | "rd">; at?: string | undefined }) {
@@ -18,7 +19,7 @@ export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" 
         ...(at === undefined ? {} : { at }),
       }}
     >
-      {route.nlri}
+      {routeName(route.nlri)}
     </Link>
   );
 }
@@ -48,13 +49,6 @@ export function ASPath({ route }: { route: Pick<Route, "as_path" | "as_path_asns
   );
 }
 
-interface AnatomyProps {
-  route: Route;
-  detail?: Destination | undefined;
-  peers: Peer[];
-  vrfs: VRF[];
-}
-
 function Fact({ name, children, help }: { name: string; children: ReactNode; help?: ReactNode }) {
   return (
     <div className="fact">
@@ -79,25 +73,33 @@ export function nextHopOwner(hop: string, peers: Peer[]): string | undefined {
   return neighbor === undefined ? undefined : `AS${neighbor.asn}, neighbor of ${neighbor.router_name}`;
 }
 
-function usedBy(rt: string, vrfs: VRF[]): string {
-  const names = (key: "import_targets" | "export_targets") =>
-    vrfs.filter((v) => v[key].includes(rt)).map((v) => v.name);
-  const imports = names("import_targets");
-  const exports = names("export_targets");
-  if (imports.length + exports.length === 0) return "not in the VRF catalog";
-  return [
-    exports.length > 0 ? `exported by ${exports.join(", ")}` : "",
-    imports.length > 0 ? `imported by ${imports.join(", ")}` : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
+/** A route target and the VRFs that use it. */
+function Target({ rt }: { rt: string }) {
+  const found = useQuery({
+    queryKey: ["target", rt],
+    queryFn: () => call(client.GET("/api/v1/route-targets", { params: { query: { q: rt, limit: 5 } } })),
+  });
+  const t = found.data?.items.find((x) => x.route_target === rt);
+  const names = (verb: string, list: { name: string }[]) =>
+    list.length === 0
+      ? ""
+      : `${verb} by ${list
+          .slice(0, 4)
+          .map((v) => v.name)
+          .join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}`;
+  const used = [names("exported", t?.exported_by ?? []), names("imported", t?.imported_by ?? [])].filter(Boolean);
+  return (
+    <li>
+      <Find q={`rt:${rt}`}>{rt}</Find>{" "}
+      {t !== undefined && <span className="hint">{used.join(", ") || "not in the VRF catalog"}</span>}
+    </li>
+  );
 }
 
 /** Explains every attribute of one route, and how it reached the collector. */
-export function Anatomy({ route: r, detail, peers, vrfs }: AnatomyProps) {
-  const owner = nextHopOwner(r.next_hop, peers);
-  const origin = detail?.origins.find((o) => o.asn === r.origin_as);
-  const rpki = origin === undefined ? undefined : RPKI[origin.state];
+export function Anatomy({ route: r }: { route: Route }) {
+  const peers = useQuery(peersQuery);
+  const owner = nextHopOwner(r.next_hop, peers.data?.items ?? []);
   const direct = r.source === "bgp";
   const extended = r.ext_communities.filter((c) => !c.startsWith("rt:"));
   return (
@@ -147,11 +149,7 @@ export function Anatomy({ route: r, detail, peers, vrfs }: AnatomyProps) {
           <Fact name="AS path" help={r.as_path_length > 0 ? `Length ${r.as_path_length}` : undefined}>
             <ASPath route={r} />
           </Fact>
-          {r.origin_as !== undefined && (
-            <Fact name="Origin AS">
-              AS{r.origin_as} {rpki !== undefined && <Status tone={rpki.tone}>{rpki.name}</Status>}
-            </Fact>
-          )}
+          {r.origin_as !== undefined && <Fact name="Origin AS">AS{r.origin_as}</Fact>}
           <Fact name="Origin" help={ORIGINS[r.origin]}>
             {r.origin}
           </Fact>
@@ -191,9 +189,7 @@ export function Anatomy({ route: r, detail, peers, vrfs }: AnatomyProps) {
             <Fact name="Route targets">
               <ul>
                 {r.route_targets.map((t) => (
-                  <li key={t}>
-                    <Find q={`rt:${t}`}>{t}</Find> <span className="hint">{usedBy(t, vrfs)}</span>
-                  </li>
+                  <Target key={t} rt={t} />
                 ))}
               </ul>
             </Fact>

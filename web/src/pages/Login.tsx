@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
 import { ApiError, call, client } from "../lib/api";
+import { Mascot } from "../ui/Mascot";
 import { errorText, Notice, TextField } from "../ui/base";
 
 export function Login() {
@@ -19,6 +20,7 @@ export function Login() {
   return (
     <main className="login">
       <form onSubmit={submit}>
+        <Mascot size={72} />
         <h1>BGP Explorer</h1>
         <p>Sign in to see how your routers route.</p>
         {login.error !== null && (

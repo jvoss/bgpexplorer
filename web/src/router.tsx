@@ -6,6 +6,7 @@ import { Anomalies } from "./pages/Anomalies";
 import { Changes } from "./pages/Changes";
 import { Home } from "./pages/Home";
 import { Network } from "./pages/Network";
+import { Peering } from "./pages/Peering";
 import { Reach } from "./pages/Reach";
 import { Reference } from "./pages/Reference";
 import { Search } from "./pages/Search";
@@ -13,7 +14,7 @@ import { Settings } from "./pages/Settings";
 import { Targets } from "./pages/Targets";
 import { VRFDetail } from "./pages/VRFDetail";
 import { VRFs } from "./pages/VRFs";
-import { Empty } from "./ui/base";
+import { Empty, errorText } from "./ui/base";
 
 type Raw = Record<string, unknown>;
 
@@ -25,6 +26,18 @@ function texts<K extends string>(raw: Raw, ...keys: K[]): Partial<Record<K, stri
     if ((typeof v === "string" && v !== "") || typeof v === "number") out[k] = String(v);
   }
   return out;
+}
+
+/** Shown when one page fails. The rest of the site goes on working. */
+export function Broken({ error, reset }: { error: unknown; reset: () => void }) {
+  return (
+    <Empty title="This page could not be shown">
+      <p>{errorText(error)}</p>
+      <button type="button" onClick={reset}>
+        Try again
+      </button>
+    </Empty>
+  );
 }
 
 const root = createRootRoute({
@@ -41,24 +54,25 @@ const reach = createRoute({
   ...at,
   path: "/reach",
   component: Reach,
-  validateSearch: (r: Raw) => texts(r, "address", "vrf", "family", "nlri", "rd", "router", "at"),
+  validateSearch: (r: Raw) => texts(r, "address", "vrf", "family", "nlri", "rd", "location", "router", "at"),
 });
 const search = createRoute({
   ...at,
   path: "/search",
   component: Search,
-  validateSearch: (r: Raw) => texts(r, "q", "family", "at"),
+  validateSearch: (r: Raw) => texts(r, "q", "by", "at"),
 });
 const changes = createRoute({
   ...at,
   path: "/changes",
   component: Changes,
-  validateSearch: (r: Raw) => texts(r, "q", "family", "from", "to"),
+  validateSearch: (r: Raw) => texts(r, "q", "from", "to"),
 });
-const vrfs = createRoute({ ...at, path: "/vrfs", component: VRFs });
+const vrfs = createRoute({ ...at, path: "/vrfs", component: VRFs, validateSearch: (r: Raw) => texts(r, "find") });
 const vrf = createRoute({ ...at, path: "/vrfs/$id", component: VRFDetail });
 const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
 const network = createRoute({ ...at, path: "/network", component: Network });
+const peering = createRoute({ ...at, path: "/peering", component: Peering });
 const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
 const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
 const alerts = createRoute({ ...at, path: "/alerts", component: Alerts });
@@ -74,6 +88,7 @@ export const routeTree = root.addChildren([
   vrf,
   targets,
   network,
+  peering,
   analytics,
   anomalies,
   alerts,
@@ -91,7 +106,15 @@ export const stringifySearch = (o: Raw): string => {
 };
 
 export const makeRouter = () =>
-  createRouter({ routeTree, parseSearch, stringifySearch, scrollRestoration: true, defaultPreload: false });
+  createRouter({
+    routeTree,
+    parseSearch,
+    stringifySearch,
+    scrollRestoration: true,
+    scrollToTopSelectors: ["#page"],
+    defaultPreload: false,
+    defaultErrorComponent: Broken,
+  });
 
 declare module "@tanstack/react-router" {
   interface Register {

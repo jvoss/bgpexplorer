@@ -1,4 +1,4 @@
-import type { Exit, Route, View } from "./api";
+import type { Exit, Place, Route, View } from "./api";
 
 export const FAMILIES: Record<string, string> = {
   "ipv4-unicast": "IPv4 unicast",
@@ -41,6 +41,15 @@ const EVPN_TYPES: Record<number, string> = {
   4: "Ethernet segment",
   5: "IP prefix",
 };
+/** Writes EVPN routes for IP prefixes and hosts the way people say them. */
+export function routeName(nlri: string): string {
+  const prefix = /^\[5\]:\[\d+\]:\[(\d+)\]:\[(.+)\]$/.exec(nlri);
+  if (prefix !== null) return `${prefix[2] ?? ""}/${prefix[1] ?? ""}`;
+  const host = /^\[2\]:\[\d+\]:\[48\]:\[([^\]]+)\](?::\[\d+\]:\[(.+)\])?$/.exec(nlri);
+  if (host === null) return nlri;
+  return host[2] === undefined ? (host[1] ?? nlri) : `${host[2]} (${host[1] ?? ""})`;
+}
+
 export const evpnType = (t: number): string => EVPN_TYPES[t] ?? `EVPN type ${t}`;
 
 const COMMUNITIES: Record<string, string> = {
@@ -158,27 +167,33 @@ export function follow(v: Pick<View, "trail" | "exit">): string {
 }
 
 /** Sums up how the routers behave in one sentence. */
-export function summarize(exits: { exit: Exit; routers: string[] }[]): string {
+export function summarize(exits: Place[]): string {
   const first = exits[0];
   if (first === undefined) return "No router has shown a route to this destination.";
-  const total = exits.reduce((n, g) => n + g.routers.length, 0);
-  const routes = exits.filter((g) => g.exit.kind !== "no-route");
+  const total = exits.reduce((n, e) => n + e.routers, 0);
+  const routes = exits.filter((e) => e.kind !== "no-route");
   if (routes.length === 0) return "No router has a route to this destination.";
   if (exits.length === 1) {
     const all = total === 1 ? "The only router with a view" : `All ${total} routers`;
     const one = total === 1;
-    switch (first.exit.kind) {
+    switch (first.kind) {
       case "neighbor":
-        return `${all} ${one ? "leaves" : "leave"} through ${first.exit.router ?? "one router"} to ${exitName(first.exit)}.`;
+        return `${all} ${one ? "leaves" : "leave"} through ${first.router ?? "one router"} to ${exitName(first)}.`;
       case "local":
-        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first.exit)}.`;
+        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first)}.`;
       case "loop":
         return `${all} ${one ? "is" : "are"} caught in a forwarding loop.`;
       default:
-        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first.exit)}, which no peered router owns.`;
+        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first)}, which no peered router owns.`;
     }
   }
-  return `${total} routers use ${exits.length} different exits.`;
+  const missing = total - routes.reduce((n, e) => n + e.routers, 0);
+  const lead = routes[0] ?? first;
+  const main =
+    routes.length === 1
+      ? `${lead.routers} of ${total} routers reach it through ${exitName(lead)}`
+      : `${total - missing} routers use ${routes.length} different exits. ${exitName(lead)} at ${lead.router ?? "an unknown router"} is the most common`;
+  return missing === 0 ? `${main}.` : `${main}, and ${missing === 1 ? "one router has" : `${missing} have`} no route.`;
 }
 
 const COMPARED: [keyof Route, string][] = [

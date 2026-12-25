@@ -1,11 +1,12 @@
 import react from "@vitejs/plugin-react";
+import { loadEnv } from "vite";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   // The server embeds this folder. Keep .gitkeep, so that Go builds without it.
   build: { outDir: "../internal/webui/dist", emptyOutDir: true, assetsInlineLimit: 0 },
-  server: { proxy: { "/api": "http://127.0.0.1:8080" } },
+  server: { proxy: { "/api": loadEnv(mode, ".", "BGPX_")["BGPX_API"] ?? "http://127.0.0.1:8080" } },
   publicDir: "public",
   test: {
     environment: "jsdom",
@@ -18,4 +19,4 @@ export default defineConfig({
       thresholds: { lines: 85, statements: 85, functions: 85, branches: 85 },
     },
   },
-});
+}));

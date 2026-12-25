@@ -4,16 +4,20 @@ import { useState } from "react";
 import { call, client } from "../lib/api";
 import { familyName } from "../lib/bgp";
 import { ago, count, plural } from "../lib/format";
+import { peersQuery } from "../lib/queries";
+import { term } from "../lib/scope";
 import { useCan } from "../lib/session";
-import { Confirm, Empty, Load, Table } from "../ui/base";
+import { Confirm, Empty, Finder, Load, Table } from "../ui/base";
 import { Find, nextHopOwner } from "../ui/route";
+import { ByDestination } from "./Search";
 import { VRFForm } from "./VRFs";
 
 function Names({ of }: { of: { id: number; name: string; customer?: string }[] }) {
+  const [shown, setShown] = useState(15);
   if (of.length === 0) return <p className="hint">No other VRF.</p>;
   return (
     <ul className="plain">
-      {of.map((v) => (
+      {of.slice(0, shown).map((v) => (
         <li key={v.id}>
           <Link to="/vrfs/$id" params={{ id: String(v.id) }}>
             {v.name}
@@ -21,6 +25,13 @@ function Names({ of }: { of: { id: number; name: string; customer?: string }[] }
           <span className="hint">{v.customer}</span>
         </li>
       ))}
+      {of.length > shown && (
+        <li>
+          <button type="button" onClick={() => setShown(Infinity)}>
+            Show {of.length - shown} more
+          </button>
+        </li>
+      )}
     </ul>
   );
 }
@@ -29,6 +40,7 @@ export function VRFDetail() {
   const { id } = useParams({ from: "/vrfs/$id" });
   const path = { id: Number(id) };
   const [open, setOpen] = useState<"edit" | "delete">();
+  const [find, setFind] = useState("");
   const operator = useCan("operator");
   const navigate = useNavigate();
   const queries = useQueryClient();
@@ -36,7 +48,7 @@ export function VRFDetail() {
     queryKey: ["vrf", id],
     queryFn: () => call(client.GET("/api/v1/vrfs/{id}", { params: { path } })),
   });
-  const peers = useQuery({ queryKey: ["peers"], queryFn: () => call(client.GET("/api/v1/peers")) });
+  const peers = useQuery(peersQuery);
   const remove = useMutation({
     mutationFn: () => call(client.DELETE("/api/v1/vrfs/{id}", { params: { path } })),
     onSuccess: async () => {
@@ -76,11 +88,19 @@ export function VRFDetail() {
               It disappears from the catalog. Collected routes stay.
             </Confirm>
           )}
-          <p className="verdict">
-            <Find q={`vrf:"${v.name}"`}>
-              {plural(totals.destinations, "destination")} over {plural(totals.paths, "path")}
-            </Find>
-          </p>
+          <section>
+            <h2>
+              Routes{" "}
+              <span className="quiet">{`${plural(totals.destinations, "destination")}, ${plural(totals.paths, "path")}`}</span>
+            </h2>
+            <Finder
+              label="Find in this VRF"
+              placeholder="10.10.3.7, within:10.0.0.0/8, origin:65000, location:Berlin"
+              value={find}
+              onChange={setFind}
+            />
+            <ByDestination key={find} q={`${term("vrf", v.name)} ${find}`.trim()} at={undefined} />
+          </section>
           <section>
             <h2>Routers that export into it</h2>
             {members.length === 0 ? (

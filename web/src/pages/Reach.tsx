@@ -1,303 +1,415 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { call, client, query, without, type Destination, type Perspective, type Route, type View } from "../lib/api";
-import { BASIS, differences, follow, familyName, RPKI, summarize, viewName } from "../lib/bgp";
-import { ago, stamp } from "../lib/format";
-import { Empty, Load, Notice, SelectField, Status, Table } from "../ui/base";
-import { Anatomy, ASPath } from "../ui/route";
-import { Scrubber } from "../ui/Scrubber";
+import { useCallback, useState } from "react";
+import { call, client, type Fleet, type Moment, query, type Summary, without } from "../lib/api";
+import { exitHelp, exitName, familyName, RPKI, summarize, routeName } from "../lib/bgp";
+import { ago, count, plural, stamp } from "../lib/format";
+import { timed } from "../lib/live";
+import { Empty, Load, Status, Table } from "../ui/base";
+import { useExitColors } from "../ui/exits";
+import { FleetMap } from "../ui/FleetMap";
+import { type Destination, Inspector } from "../ui/Inspector";
+import { Find, RouteLink, ASPath } from "../ui/route";
 import { Strands } from "../ui/Strands";
+import { type Span, Timeline } from "../ui/Timeline";
 
-const LIVE = 5_000;
+/** Up to this many routers get a strand and a name each. */
+const FEW = 12;
 
 export function Reach() {
-  const { address, vrf, family, nlri, rd, router, at } = useSearch({ from: "/reach" });
-  const navigate = useNavigate({ from: "/reach" });
-  const target = address === undefined ? { family, nlri, rd } : { address, vrf };
+  const { address, vrf, family, nlri, rd, location, router, at } = useSearch({ from: "/reach" });
+  const target: Destination = address === undefined ? { family, nlri, rd } : { address, vrf };
   const known = address !== undefined || nlri !== undefined;
   const reach = useQuery({
-    queryKey: ["reach", target, at],
-    queryFn: () => call(client.GET("/api/v1/routes/routers", { params: { query: query({ ...target, at }) } })),
+    queryKey: ["reach", target, location, at],
+    queryFn: () =>
+      call(client.GET("/api/v1/routes/routers", { params: { query: query({ ...target, location, at }) } })),
     placeholderData: keepPreviousData,
-    refetchInterval: at === undefined ? LIVE : false,
     enabled: known,
+    ...timed(at),
   });
-  const vrfs = useQuery({ queryKey: ["vrfs"], queryFn: () => call(client.GET("/api/v1/vrfs")) });
   if (!known) return <Empty title="Search for an address or a prefix to start" />;
-  const select = (r: string) =>
-    void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
+  const table = vrf !== undefined ? `in VRF ${vrf}` : family !== undefined ? familyName(family) : "in the global table";
   return (
     <>
       <div className="head">
-        <h1 className="addr destination">{address ?? nlri}</h1>
-        {family !== undefined && (
-          <p>
-            {familyName(family)}
-            {rd !== undefined && `, distinguisher ${rd}`}
-          </p>
-        )}
-        {address !== undefined && (vrfs.data?.items.length ?? 0) > 0 && (
-          <SelectField
-            label="Routing table"
-            value={vrf ?? ""}
-            options={[["", "Global"], ...(vrfs.data?.items ?? []).map((v) => [v.name, `VRF ${v.name}`] as const)]}
-            onChange={(v) =>
-              void navigate({
-                search: v === "" ? { address, ...(at && { at }) } : { address, vrf: v, ...(at && { at }) },
-              })
-            }
-          />
-        )}
+        <h1 className="addr destination">{address ?? routeName(nlri ?? "")}</h1>
+        <p>
+          {table}
+          {rd !== undefined && `, distinguisher ${rd}`}
+          {location !== undefined && `, from ${location}`}
+        </p>
       </div>
-      <Load of={reach}>
-        {(p) => (
-          <Answer
-            of={p}
-            router={router}
-            at={at}
-            select={select}
-            vrfs={vrfs.data?.items ?? []}
-            text={address ?? nlri ?? ""}
-          />
-        )}
-      </Load>
+      <Load of={reach}>{(f) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} />}</Load>
+      {address !== undefined && vrf === undefined && <InVPNs address={address} at={at} />}
     </>
   );
 }
 
-interface AnswerProps {
-  of: Perspective;
+function Answer({
+  of,
+  target,
+  router,
+  at,
+}: {
+  of: Fleet;
+  target: Destination;
   router: string | undefined;
   at: string | undefined;
-  select: (r: string) => void;
-  vrfs: Parameters<typeof Anatomy>[0]["vrfs"];
-  text: string;
-}
-
-function Answer({ of, router, at, select, vrfs, text }: AnswerProps) {
-  const chosen = of.routers.find((r) => r.router === router);
-  const view =
-    chosen ??
-    of.routers.find((r) => r.router === of.exits[0]?.routers[0] && r.selected.length > 0) ??
-    of.routers.find((r) => r.selected.length > 0);
-  const route = view?.selected[0];
-  const routed = of.exits.some((g) => g.exit.kind !== "no-route");
+}) {
+  const navigate = useNavigate({ from: "/reach" });
+  const color = useExitColors(of.exits);
+  const [exit, setExit] = useState<number>();
+  const routed = of.exits.some((e) => e.kind !== "no-route");
+  const origin = of.paths[0]?.route;
+  const shown =
+    of.routers.find((r) => r.router === router) ??
+    of.routers.find((r) => r.odd !== undefined && r.basis !== "none") ??
+    of.routers.find((r) => r.basis === "loc-rib") ??
+    of.routers.find((r) => r.basis !== "none");
+  const select = (r: string) =>
+    void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
+  const odd = of.routers.filter((r) => r.odd !== undefined).length;
+  const map = { of, color, selected: shown?.router, onSelect: select };
   return (
     <>
       <p className="verdict">{summarize(of.exits)}</p>
-      {!routed && (
-        <Empty title={at === undefined ? "Nothing to draw" : "Nothing to draw at that time"}>
-          <p>
-            The destination may be in a VPN.{" "}
-            <Link to="/search" search={query({ q: text, at })}>
-              Search every table for {text}
-            </Link>
-          </p>
-        </Empty>
+      <Matched of={of} asked={target.address} />
+      {odd > 0 && (
+        <p>
+          <Status tone="warning">
+            {odd === 1 ? "One router does not do what the others do" : `${odd} routers do not do what the others do`}
+          </Status>
+        </p>
       )}
-      {routed && <Strands of={of} selected={chosen?.router} shown={view?.router} onSelect={select} />}
-      {route !== undefined && <History route={route} at={at} />}
-      {view !== undefined && routed && <Decision view={view} />}
-      {route !== undefined && view !== undefined && <Details route={route} view={view} at={at} vrfs={vrfs} />}
+      <History route={origin} at={at} />
+      {routed && (
+        <div className="split">
+          <div>
+            {of.routers.length <= FEW ? <Strands {...map} /> : <FleetMap {...map} exit={exit} onExit={setExit} />}
+          </div>
+          {shown !== undefined && <Inspector target={target} router={shown.router} at={at} />}
+        </div>
+      )}
+      {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
+      {routed && <Routers of={of} color={color} exit={exit} selected={shown?.router} onSelect={select} />}
+      {routed && origin !== undefined && <Paths of={of} color={color} at={at} />}
     </>
   );
 }
 
-function Decision({ view }: { view: View }) {
-  const basis = BASIS[view.basis];
-  // Over plain BGP a router shows its choice, not what it chose from.
-  const received = view.candidates.length > 1 || view.candidates.some((c) => c.route.source === "bmp");
+/** Which prefixes the routers matched, when that is not simply the one asked for. */
+export function Matched({ of, asked }: { of: Fleet; asked: string | undefined }) {
+  const groups = [...Map.groupBy(of.routers, (r) => r.prefix ?? "")]
+    .filter(([p]) => p !== "")
+    .toSorted((a, b) => b[1].length - a[1].length);
+  const [first] = groups;
+  if (asked === undefined || first === undefined || (groups.length === 1 && first[0] === asked)) return null;
+  if (groups.length === 1) {
+    const last = first[0].endsWith("/0");
+    return (
+      <p>
+        {last ? (
+          <Status tone="info">
+            Nothing more specific is known than the default route <span className="addr">{first[0]}</span>
+          </Status>
+        ) : (
+          <>
+            Matched by <span className="addr">{first[0]}</span>
+          </>
+        )}
+      </p>
+    );
+  }
+  return (
+    <p>
+      <Status tone="warning">
+        Routers match different prefixes:{" "}
+        {groups
+          .slice(0, 4)
+          .map(([p, rs]) => `${p} on ${count(rs.length)}`)
+          .join(", ")}
+        {groups.length > 4 && ` and ${count(groups.length - 4)} more`}
+      </Status>
+    </p>
+  );
+}
+
+interface RoutersProps {
+  of: Fleet;
+  color: ReturnType<typeof useExitColors>;
+  exit: number | undefined;
+  selected: string | undefined;
+  onSelect: (router: string) => void;
+}
+
+function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
+  const [text, setText] = useState("");
+  const [odd, setOdd] = useState(false);
+  const rows = of.routers.filter(
+    (r) =>
+      (!odd || r.odd !== undefined) &&
+      (exit === undefined || r.exit === exit) &&
+      `${r.router} ${r.location}`.toLowerCase().includes(text.trim().toLowerCase()),
+  );
+  const place = (r: Summary) => {
+    const e = of.exits[r.exit];
+    return e === undefined ? (
+      ""
+    ) : (
+      <span title={exitHelp(e)}>
+        <span className="swatch" style={{ background: color(e) }} />
+        {exitName(e)}
+      </span>
+    );
+  };
   return (
     <section>
-      <h2>How {view.router} decides</h2>
-      <p>
-        {basis.help}. {follow(view)}
-      </p>
-      {!view.up && <Notice tone="warning">The session with this router is down. This is the last known state.</Notice>}
-      {received && (
-        <Table
-          label={`Paths ${view.router} received`}
-          rows={view.candidates}
-          id={(c) => c.route.id}
-          selected={(c) => c.selected}
+      <div className="head">
+        <h2>Routers</h2>
+        <p>{rows.length === of.routers.length ? "" : `${rows.length} of ${of.routers.length}`}</p>
+        <div className="actions">
+          <label className="check">
+            <input type="checkbox" checked={odd} onChange={(e) => setOdd(e.target.checked)} />
+            Only the ones that stand out
+          </label>
+          <input
+            type="search"
+            aria-label="Filter routers"
+            placeholder="Router or location"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </div>
+      </div>
+      {rows.length === 0 ? (
+        <Empty title={odd ? "Every router does what its neighbors do" : "No router has that name"} />
+      ) : (
+        <Table<Summary>
+          label="Routers"
+          rows={rows}
+          id={(r) => r.router}
+          selected={(r) => r.router === selected}
           columns={[
             {
-              head: "Verdict",
-              cell: (c) =>
-                c.selected ? (
-                  <Status tone="good">In use</Status>
+              head: "Router",
+              cell: (r) => (
+                <button type="button" className="link" onClick={() => onSelect(r.router)}>
+                  {r.router}
+                </button>
+              ),
+            },
+            { head: "Location", sort: (r) => r.location, cell: (r) => r.location },
+            { head: "Leaves through", cell: place },
+            { head: "By way of", cell: (r) => r.via.join(", ") },
+            { head: "Matching route", cell: (r) => r.prefix },
+            {
+              head: "Stands out",
+              wide: true,
+              cell: (r) =>
+                r.odd !== undefined ? (
+                  <Status tone="warning">{r.odd}</Status>
+                ) : r.up ? (
+                  ""
                 ) : (
-                  <span>{c.verdict.best ? "Best received" : "Not used"}</span>
+                  <Status tone="serious">Session down</Status>
                 ),
             },
-            { head: "From", cell: (c) => `AS${c.route.peer_as} ${c.route.peer_address}` },
-            { head: "Why", wide: true, cell: (c) => (c.selected && c.verdict.best ? "Best path" : c.verdict.reason) },
-            { head: "Local pref", num: true, cell: (c) => c.route.local_pref ?? "" },
-            { head: "MED", num: true, cell: (c) => c.route.med ?? "" },
-            { head: "AS path", wide: true, cell: (c) => <ASPath route={c.route} /> },
+            { head: "Changed", cell: (r) => (r.path < 0 ? "" : ago(r.changed_at)) },
           ]}
         />
       )}
-      {received && !view.candidates.some((c) => c.selected) && view.selected.length > 0 && (
-        <p className="hint">The path in use was learned from inside the network, not from these neighbors.</p>
-      )}
-      {!received && view.basis === "advertised" && (
-        <p className="hint">
-          Only the chosen path is visible. Turn on BMP on this router to see the paths it turned down.
-        </p>
-      )}
-      {view.advertised_to.length > 0 && <p>Passed on to {view.advertised_to.join(", ")}.</p>}
     </section>
   );
 }
 
-function Details({
-  route,
-  view,
-  at,
-  vrfs,
-}: {
-  route: Route;
-  view: View;
-  at: string | undefined;
-  vrfs: AnswerProps["vrfs"];
-}) {
-  const key = { family: route.family, nlri: route.nlri, rd: route.rd, at };
+function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at: string | undefined }) {
+  const route = of.paths[0]?.route;
+  const key = { family: route?.family ?? "", nlri: route?.nlri ?? "", rd: route?.rd, at };
   const detail = useQuery({
     queryKey: ["detail", key],
     queryFn: () =>
       call(
         client.GET("/api/v1/routes/detail", {
-          params: { query: { ...query(key), family: route.family, nlri: route.nlri } },
+          params: { query: { ...query(key), family: key.family, nlri: key.nlri } },
         }),
       ),
     placeholderData: keepPreviousData,
+    ...timed(at),
   });
-  const peers = useQuery({ queryKey: ["peers"], queryFn: () => call(client.GET("/api/v1/peers")) });
-  return (
-    <>
-      <section>
-        <h2>
-          The route on {view.router} <span className="addr">{route.nlri}</span>
-        </h2>
-        <Anatomy route={route} detail={detail.data} peers={peers.data?.items ?? []} vrfs={vrfs} />
-      </section>
-      <Load of={detail}>{(d) => <Paths of={d} />}</Load>
-    </>
-  );
-}
-
-function Paths({ of }: { of: Destination }) {
   return (
     <section>
-      <h2>Every recorded path</h2>
-      {of.origins.length > 0 && (
-        <ul className="inline">
-          {of.origins.map((o) => {
-            const state = RPKI[o.state] ?? { name: o.state, tone: "neutral" as const };
-            return (
-              <li key={o.asn}>
-                AS{o.asn} <Status tone={state.tone}>{state.name}</Status>
-                {o.roas.map((r) => (
-                  <span key={`${r.prefix}-${r.asn}-${r.max_length}`} className="hint">
-                    {" "}
-                    AS{r.asn} may announce {r.prefix} up to /{r.max_length}
-                  </span>
-                ))}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <div className="head">
+        <h2>Paths in use</h2>
+        <p>{plural(of.paths.length, "different path")}</p>
+      </div>
+      {(detail.data?.origins ?? []).map((o) => {
+        const state = RPKI[o.state] ?? { name: o.state, tone: "neutral" as const };
+        return (
+          <p key={o.asn}>
+            Originated by AS{o.asn}. <Status tone={state.tone}>{state.name}</Status>
+            {o.roas.map((r) => (
+              <span key={`${r.prefix}-${r.asn}-${r.max_length}`} className="hint">
+                {" "}
+                AS{r.asn} may announce {r.prefix} up to /{r.max_length}
+              </span>
+            ))}
+          </p>
+        );
+      })}
       <Table
-        label="Every recorded path"
+        label="Paths in use"
         rows={of.paths}
         id={(p) => p.route.id}
         columns={[
-          { head: "Router", cell: (p) => p.route.router_name },
-          { head: "Seen in", cell: (p) => viewName(p.route) },
+          { head: "Routers", num: true, cell: (p) => p.routers },
           {
-            head: "From",
-            cell: (p) => (p.route.source === "bmp" && p.route.rib !== "loc-rib" ? `AS${p.route.peer_as}` : ""),
+            head: "Leaves through",
+            cell: (p) =>
+              p.exits.map((i) => {
+                const e = of.exits[i];
+                return e === undefined ? null : (
+                  <span key={i} className="exit-tag">
+                    <span className="swatch" style={{ background: color(e) }} />
+                    {exitName(e)}
+                  </span>
+                );
+              }),
           },
-          { head: "Next hop", cell: (p) => <span className="addr">{p.route.next_hop}</span> },
+          { head: "Destination", cell: (p) => routeName(p.route.nlri) },
           { head: "AS path", wide: true, cell: (p) => <ASPath route={p.route} /> },
           { head: "Local pref", num: true, cell: (p) => p.route.local_pref ?? "" },
-          { head: "Changed", cell: (p) => ago(p.route.changed_at) },
+          { head: "MED", num: true, cell: (p) => p.route.med ?? "" },
+          { head: "Communities", wide: true, cell: (p) => p.route.communities.join(" ") },
         ]}
       />
     </section>
   );
 }
 
-function History({ route, at }: { route: Route; at: string | undefined }) {
+function History({ route, at }: { route: Fleet["paths"][number]["route"] | undefined; at: string | undefined }) {
   const navigate = useNavigate({ from: "/reach" });
-  const { family, nlri, rd } = route;
-  const events = useQuery({
-    queryKey: ["history", family, nlri, rd],
-    queryFn: () => call(client.GET("/api/v1/events", { params: { query: query({ family, nlri, rd, limit: 500 }) } })),
-    refetchInterval: LIVE,
+  const [span, setSpan] = useState<Span>("3600000");
+  // The past of a route that is gone right now is still worth moving through.
+  const [last, setLast] = useState(route);
+  if (route !== undefined && (last?.nlri !== route.nlri || last.rd !== route.rd || last.family !== route.family)) {
+    setLast(route);
+  }
+  const key = last === undefined ? undefined : { family: last.family, nlri: last.nlri, rd: last.rd };
+  const history = useQuery({
+    queryKey: ["history", key, span],
+    queryFn: () =>
+      call(
+        client.GET("/api/v1/routes/history", {
+          params: {
+            query: { ...query({ ...key, marks: 180 }), from: new Date(Date.now() - Number(span)).toISOString() },
+          },
+        }),
+      ),
+    enabled: key !== undefined,
     placeholderData: keepPreviousData,
   });
-  const go = (t: string | undefined) =>
-    void navigate({
-      search: (s) => (t === undefined ? without(s, "at") : { ...s, at: t }),
-      replace: true,
-      resetScroll: false,
-    });
+  const go = useCallback(
+    (t: string | undefined) =>
+      void navigate({
+        search: (s) => (t === undefined ? without(s, "at") : { ...s, at: t }),
+        replace: true,
+        resetScroll: false,
+      }),
+    [navigate],
+  );
+  if (key === undefined) return null;
+  const moments = history.data?.moments ?? [];
   return (
-    <section>
-      <h2>History</h2>
-      <Load of={events}>
-        {(e) => {
-          const list = e.items.filter((r) => r.kind !== "keyframe");
-          return (
-            <>
-              <Scrubber events={list} at={at} onChange={go} />
-              <Versions events={list} go={go} />
-            </>
-          );
-        }}
-      </Load>
+    <section aria-label="History">
+      <Timeline
+        marks={history.data?.marks ?? []}
+        moments={moments}
+        span={span}
+        onSpan={setSpan}
+        at={at}
+        onChange={go}
+      />
+      {moments.length > 0 && (
+        <details>
+          <summary>List the changes</summary>
+          <Changes of={moments} go={go} />
+        </details>
+      )}
     </section>
   );
 }
 
-/** Describes each change against the state just before it in the same view. */
-export function describe(events: Route[]): { event: Route; what: string }[] {
-  return events.map((event, i) => {
-    const before = events.slice(i + 1).find((e) => e.peer_id === event.peer_id && e.path_id === event.path_id);
-    if (event.kind === "withdraw") return { event, what: "Withdrawn" };
-    if (before === undefined) return { event, what: "First seen" };
-    if (before.kind === "withdraw") return { event, what: "Announced again" };
-    const diff = differences(before, event);
-    if (diff.length === 0) return { event, what: "Announced again, unchanged" };
-    return { event, what: diff.map((d) => `${d.name} from ${d.from} to ${d.to}`).join(". ") };
-  });
+function Changes({ of, go }: { of: Moment[]; go: (t: string) => void }) {
+  return (
+    <Table<Moment>
+      label="Changes"
+      rows={of}
+      id={(m) => `${m.time}${m.kind}${m.as_path}${m.next_hops.join()}`}
+      columns={[
+        {
+          head: "Time",
+          cell: (m) => (
+            <button type="button" className="link" onClick={() => go(m.time)}>
+              {stamp(m.time)}
+            </button>
+          ),
+        },
+        {
+          head: "Change",
+          cell: (m) =>
+            m.kind === "withdraw" ? <Status tone="serious">Withdrawn</Status> : <Status tone="info">Announced</Status>,
+        },
+        { head: "Routers", cell: (m) => named(m) },
+        { head: "AS path", wide: true, cell: (m) => m.as_path },
+        { head: "Next hop", wide: true, cell: (m) => m.next_hops.join(", ") },
+      ]}
+    />
+  );
 }
 
-function Versions({ events, go }: { events: Route[]; go: (t: string) => void }) {
+const named = (m: Moment): string => {
+  const rest = m.routers - m.router_names.length;
   return (
-    <details>
-      <summary>List the changes</summary>
+    m.router_names.slice(0, 3).join(", ") +
+    (m.router_names.length > 3 || rest > 0 ? ` and ${m.routers - Math.min(3, m.router_names.length)} more` : "")
+  );
+};
+
+/** The same address inside customer networks, where it can mean something else. */
+function InVPNs({ address, at }: { address: string; at: string | undefined }) {
+  const q = `table:vpn ${address}`;
+  const found = useQuery({
+    queryKey: ["vpns", q, at],
+    queryFn: () => call(client.GET("/api/v1/routes/destinations", { params: { query: query({ q, at, limit: 8 }) } })),
+    ...timed(at),
+  });
+  const items = found.data?.items ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section>
+      <div className="head">
+        <h2>The same address inside VPNs</h2>
+        <Link to="/search" search={query({ q, at })}>
+          Show all
+        </Link>
+      </div>
       <Table
-        label="Changes"
-        rows={describe(events).slice(0, 100)}
-        id={(d) => d.event.id}
+        label="Inside VPNs"
+        rows={items}
+        id={(d) => `${d.family}${d.rd ?? ""}${d.nlri}`}
         columns={[
+          { head: "Destination", cell: (d) => <RouteLink route={d} at={at} /> },
+          { head: "Distinguisher", cell: (d) => d.rd },
           {
-            head: "Time",
-            cell: ({ event }) => (
-              <button type="button" className="link" onClick={() => go(event.time)}>
-                {stamp(event.time)}
-              </button>
-            ),
+            head: "Route targets",
+            wide: true,
+            cell: (d) => d.route_targets.map((t) => <Find key={t} q={`rt:${t}`}>{`${t} `}</Find>),
           },
-          { head: "Router", cell: ({ event }) => event.router_name },
-          { head: "Seen in", cell: ({ event }) => viewName(event) },
-          { head: "What changed", wide: true, cell: ({ what }) => what },
+          { head: "Routers", num: true, cell: (d) => d.routers },
+          { head: "Changed", cell: (d) => ago(d.changed_at) },
         ]}
       />
-    </details>
+    </section>
   );
 }

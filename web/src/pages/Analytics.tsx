@@ -79,13 +79,11 @@ export function Analytics() {
   const churn = useQuery({
     queryKey: ["churn", range, family],
     queryFn: () => call(client.GET("/api/v1/analytics/churn", { params: params() })),
-    refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
   const sizes = useQuery({
     queryKey: ["sizes", range, family],
     queryFn: () => call(client.GET("/api/v1/analytics/sizes", { params: params() })),
-    refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
   const flapping = useQuery({

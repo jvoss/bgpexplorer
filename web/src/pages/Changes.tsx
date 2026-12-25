@@ -2,13 +2,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { call, client, query, without } from "../lib/api";
-import { FAMILIES, familyName, viewName } from "../lib/bgp";
+import { familyName, viewName } from "../lib/bgp";
 import { clock, fromInput, plural, stamp, toInput } from "../lib/format";
-import { Choice, Empty, Load, SelectField, Status, Table } from "../ui/base";
+import { Choice, Empty, Load, Status, Table } from "../ui/base";
 import { ASPath, RouteLink } from "../ui/route";
 
 export function Changes() {
-  const { q = "", family = "", from, to } = useSearch({ from: "/changes" });
+  const { q = "", from, to } = useSearch({ from: "/changes" });
   const navigate = useNavigate({ from: "/changes" });
   const [text, setText] = useState(q);
   const compare = from !== undefined;
@@ -45,29 +45,23 @@ export function Changes() {
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="within:10.0.0.0/8, AS65000, router:pe1"
+            placeholder="within:10.0.0.0/8, AS65000, vrf:RED, location:Berlin"
             spellCheck={false}
           />
         </div>
-        <SelectField
-          label="Family"
-          value={family}
-          options={[["", "All families"], ...Object.entries(FAMILIES)]}
-          onChange={(v) => void navigate({ search: (s) => query({ ...s, family: v }) })}
-        />
         <button type="submit">Filter</button>
       </form>
-      {compare ? <Compare q={q} family={family} from={from} to={to} /> : <Live q={q} family={family} />}
+      {compare ? <Compare q={q} from={from} to={to} /> : <Live q={q} />}
     </>
   );
 }
 
-function Live({ q, family }: { q: string; family: string }) {
+function Live({ q }: { q: string }) {
   const [paused, setPaused] = useState(false);
   const events = useQuery({
-    queryKey: ["events", q, family],
-    queryFn: () => call(client.GET("/api/v1/events", { params: { query: query({ q, family, limit: 200 }) } })),
-    refetchInterval: paused ? false : 2_000,
+    queryKey: ["events", q],
+    queryFn: () => call(client.GET("/api/v1/events", { params: { query: query({ q, limit: 200 }) } })),
+    enabled: !paused,
     placeholderData: keepPreviousData,
   });
   return (
@@ -121,12 +115,11 @@ const CHANGE = {
   changed: { name: "Changed", tone: "warning" },
 } as const;
 
-function Compare({ q, family, from, to }: { q: string; family: string; from: string; to: string | undefined }) {
+function Compare({ q, from, to }: { q: string; from: string; to: string | undefined }) {
   const navigate = useNavigate({ from: "/changes" });
   const diff = useQuery({
-    queryKey: ["diff", q, family, from, to],
-    queryFn: () =>
-      call(client.GET("/api/v1/diff", { params: { query: { ...query({ q, family, to, limit: 500 }), from } } })),
+    queryKey: ["diff", q, from, to],
+    queryFn: () => call(client.GET("/api/v1/diff", { params: { query: { ...query({ q, to, limit: 500 }), from } } })),
     placeholderData: keepPreviousData,
   });
   const submit = (e: SubmitEvent<HTMLFormElement>) => {

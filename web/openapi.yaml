@@ -302,6 +302,15 @@ components:
     Collector:
       additionalProperties: false
       properties:
+        config_problem:
+          type: string
+        config_state:
+          description: Whether the collector uses the neighbors and locations set here
+          enum:
+            - applied
+            - pending
+            - failed
+          type: string
         connected:
           type: boolean
         connected_at:
@@ -326,6 +335,7 @@ components:
         - connected_at
         - last_seen
         - connected
+        - config_state
       type: object
     Coverage:
       additionalProperties: false
@@ -734,6 +744,30 @@ components:
         - prefix
         - next_hop
       type: object
+    Import-locationsRequest:
+      additionalProperties: false
+      properties:
+        locations:
+          items:
+            $ref: "#/components/schemas/LocationInput"
+          maxItems: 10000
+          minItems: 1
+          type: array
+      required:
+        - locations
+      type: object
+    Import-neighborsRequest:
+      additionalProperties: false
+      properties:
+        neighbors:
+          items:
+            $ref: "#/components/schemas/NeighborInput"
+          maxItems: 5000
+          minItems: 1
+          type: array
+      required:
+        - neighbors
+      type: object
     ImportInBody:
       additionalProperties: false
       properties:
@@ -865,6 +899,36 @@ components:
       required:
         - items
       type: object
+    ListLocation:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Location"
+          type: array
+      required:
+        - items
+      type: object
+    ListNeighbor:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Neighbor"
+          type: array
+      required:
+        - items
+      type: object
+    ListNeighborInfo:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/NeighborInfo"
+          type: array
+      required:
+        - items
+      type: object
     ListPeerEvent:
       additionalProperties: false
       properties:
@@ -905,6 +969,16 @@ components:
       required:
         - items
       type: object
+    ListSuggestion:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Suggestion"
+          type: array
+      required:
+        - items
+      type: object
     ListUser:
       additionalProperties: false
       properties:
@@ -914,6 +988,44 @@ components:
           type: array
       required:
         - items
+      type: object
+    Location:
+      additionalProperties: false
+      properties:
+        id:
+          format: int64
+          type: integer
+        name:
+          type: string
+        ranges:
+          items:
+            type: string
+          type: array
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - name
+        - ranges
+        - updated_at
+      type: object
+    LocationInput:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        ranges:
+          description: Addresses that the routers there connect from, such as 10.1.0.0/16. The most specific range decides
+          items:
+            type: string
+          maxItems: 1000
+          type: array
+      required:
+        - name
+        - ranges
       type: object
     LoginInBody:
       additionalProperties: false
@@ -1054,6 +1166,280 @@ components:
         - routers
         - router_names
         - changes
+      type: object
+    Neighbor:
+      additionalProperties: false
+      properties:
+        add_path:
+          type: boolean
+        address:
+          type: string
+        addresses:
+          description: Loopbacks and other next hops of the router
+          items:
+            type: string
+          type: array
+        asn:
+          description: 0 accepts any
+          format: int64
+          type: integer
+        collectors:
+          description: Empty means all of them
+          items:
+            type: string
+          type: array
+        connect:
+          description: The collector opens the session
+          type: boolean
+        description:
+          type: string
+        dynamic:
+          description: The address is a range, and any router in it may connect
+          type: boolean
+        enabled:
+          type: boolean
+        families:
+          description: Empty means all of them
+          items:
+            type: string
+          type: array
+        has_password:
+          type: boolean
+        hold_time:
+          description: Seconds, 0 for the default
+          format: int64
+          type: integer
+        id:
+          format: int64
+          type: integer
+        local_asn:
+          description: 0 uses the one of the collector
+          format: int64
+          type: integer
+        location:
+          type: string
+        name:
+          type: string
+        port:
+          format: int64
+          type: integer
+        protocol:
+          enum:
+            - bgp
+            - bmp
+          type: string
+        ttl_security:
+          description: Hops, 0 for off
+          format: int64
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - protocol
+        - name
+        - description
+        - address
+        - dynamic
+        - location
+        - collectors
+        - enabled
+        - asn
+        - local_asn
+        - has_password
+        - families
+        - addresses
+        - add_path
+        - hold_time
+        - connect
+        - port
+        - ttl_security
+        - updated_at
+      type: object
+    NeighborInfo:
+      additionalProperties: false
+      properties:
+        add_path:
+          type: boolean
+        address:
+          type: string
+        addresses:
+          description: Loopbacks and other next hops of the router
+          items:
+            type: string
+          type: array
+        asn:
+          description: 0 accepts any
+          format: int64
+          type: integer
+        collectors:
+          description: Empty means all of them
+          items:
+            type: string
+          type: array
+        connect:
+          description: The collector opens the session
+          type: boolean
+        description:
+          type: string
+        dynamic:
+          description: The address is a range, and any router in it may connect
+          type: boolean
+        enabled:
+          type: boolean
+        families:
+          description: Empty means all of them
+          items:
+            type: string
+          type: array
+        has_password:
+          type: boolean
+        hold_time:
+          description: Seconds, 0 for the default
+          format: int64
+          type: integer
+        id:
+          format: int64
+          type: integer
+        local_asn:
+          description: 0 uses the one of the collector
+          format: int64
+          type: integer
+        location:
+          type: string
+        name:
+          type: string
+        port:
+          format: int64
+          type: integer
+        protocol:
+          enum:
+            - bgp
+            - bmp
+          type: string
+        routers:
+          description: Routers that have connected under this entry
+          format: int64
+          type: integer
+        routers_up:
+          format: int64
+          type: integer
+        ttl_security:
+          description: Hops, 0 for off
+          format: int64
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - routers
+        - routers_up
+        - id
+        - protocol
+        - name
+        - description
+        - address
+        - dynamic
+        - location
+        - collectors
+        - enabled
+        - asn
+        - local_asn
+        - has_password
+        - families
+        - addresses
+        - add_path
+        - hold_time
+        - connect
+        - port
+        - ttl_security
+        - updated_at
+      type: object
+    NeighborInput:
+      additionalProperties: false
+      properties:
+        add_path:
+          type: boolean
+        address:
+          description: An address, or a range such as 10.1.0.0/16 that any router may connect from. The most specific entry applies
+          maxLength: 64
+          minLength: 1
+          type: string
+        addresses:
+          description: Loopbacks and other next hops of the router
+          items:
+            type: string
+          maxItems: 50
+          type: array
+        asn:
+          description: 0 accepts any
+          format: int32
+          minimum: 0
+          type: integer
+        collectors:
+          description: Collectors that accept it. Empty means all of them
+          items:
+            type: string
+          maxItems: 200
+          type: array
+        connect:
+          description: The collector opens the session. Not for ranges
+          type: boolean
+        description:
+          maxLength: 500
+          type: string
+        enabled:
+          description: Defaults to true
+          type: boolean
+        families:
+          description: Empty means all of them
+          items:
+            type: string
+          maxItems: 20
+          type: array
+        hold_time:
+          description: Seconds, 0 for the default
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        local_asn:
+          description: 0 uses the collector's
+          format: int32
+          minimum: 0
+          type: integer
+        location:
+          description: Left empty, the locations' ranges decide
+          maxLength: 100
+          type: string
+        name:
+          description: Routers in a range name themselves, by the hostname capability or BMP
+          maxLength: 100
+          type: string
+        password:
+          description: TCP MD5. Never shown again. Left out, it stays as it is; empty removes it
+          maxLength: 80
+          type: string
+        port:
+          format: int64
+          maximum: 65535
+          minimum: 0
+          type: integer
+        protocol:
+          default: bgp
+          enum:
+            - bgp
+            - bmp
+          type: string
+        ttl_security:
+          description: Hops, 0 for off
+          format: int64
+          maximum: 254
+          minimum: 0
+          type: integer
+      required:
+        - address
       type: object
     NewDestination:
       additionalProperties: false
@@ -1267,6 +1653,9 @@ components:
         local_asn:
           format: int64
           type: integer
+        location:
+          description: "Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges"
+          type: string
         rib:
           type: string
         router:
@@ -1282,9 +1671,6 @@ components:
           type: object
         since:
           format: date-time
-          type: string
-        site:
-          description: From the collector configuration
           type: string
         source:
           enum:
@@ -1662,6 +2048,31 @@ components:
         - family
         - routes
       type: object
+    Suggestion:
+      additionalProperties: false
+      properties:
+        hint:
+          type: string
+        kind:
+          enum:
+            - key
+            - table
+            - family
+            - vrf
+            - location
+            - router
+          type: string
+        name:
+          type: string
+        term:
+          description: Replaces the word. Ends in a colon when a value has to follow
+          type: string
+      required:
+        - term
+        - kind
+        - name
+        - hint
+      type: object
     Summary:
       additionalProperties: false
       properties:
@@ -1679,6 +2090,9 @@ components:
           description: Index into exits
           format: int64
           type: integer
+        location:
+          description: From the collector configuration, or else the start of the router's name
+          type: string
         odd:
           description: Why this router stands out, when it does
           type: string
@@ -1694,9 +2108,6 @@ components:
           type: string
         router:
           type: string
-        site:
-          description: From the collector configuration, or else the start of the router's name
-          type: string
         up:
           type: boolean
         via:
@@ -1706,7 +2117,7 @@ components:
           type: array
       required:
         - router
-        - site
+        - location
         - up
         - basis
         - exit
@@ -1828,7 +2239,7 @@ components:
           format: int64
           type: integer
         topics:
-          description: "What changed: routes, network, anomalies, vrfs, alerts, health, or resync when changes may have been missed"
+          description: "What changed: routes, network, anomalies, vrfs, alerts, peering, health, or resync when changes may have been missed"
           items:
             type: string
           type: array
@@ -2031,6 +2442,8 @@ components:
           type: array
         exit:
           $ref: "#/components/schemas/Exit"
+        location:
+          type: string
         prefix:
           description: Most specific route this router has
           type: string
@@ -2042,8 +2455,6 @@ components:
           items:
             $ref: "#/components/schemas/Route"
           type: array
-        site:
-          type: string
         trail:
           description: Routers from this one to the exit
           items:
@@ -3519,12 +3930,12 @@ paths:
       description: Requires the viewer role.
       operationId: diff
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -3609,12 +4020,12 @@ paths:
       description: Requires the viewer role.
       operationId: events
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -3725,6 +4136,508 @@ paths:
       summary: Route changes, newest first
       tags:
         - Routes
+  /api/v1/locations:
+    get:
+      description: Requires the viewer role.
+      operationId: locations
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListLocation"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List locations and the addresses their routers connect from
+      tags:
+        - Peering
+    post:
+      description: Requires the operator role.
+      operationId: create-location
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocationInput"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add a location
+      tags:
+        - Peering
+  /api/v1/locations/import:
+    post:
+      description: Requires the operator role.
+      operationId: import-locations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Import-locationsRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add or replace many locations by name, all or nothing
+      tags:
+        - Peering
+  /api/v1/locations/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-location
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete a location. Sessions stay up
+      tags:
+        - Peering
+    put:
+      description: Requires the operator role.
+      operationId: update-location
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocationInput"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a location. Sessions stay up
+      tags:
+        - Peering
+  /api/v1/neighbors:
+    get:
+      description: Requires the viewer role.
+      operationId: neighbors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListNeighborInfo"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List the routers and ranges that collectors accept
+      tags:
+        - Peering
+    post:
+      description: Requires the operator role.
+      operationId: create-neighbor
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NeighborInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Neighbor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Accept a router, or any router in a range
+      tags:
+        - Peering
+  /api/v1/neighbors/import:
+    post:
+      description: Requires the operator role.
+      operationId: import-neighbors
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Import-neighborsRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListNeighbor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add or replace many neighbors by address, all or nothing
+      tags:
+        - Peering
+  /api/v1/neighbors/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-neighbor
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Stop accepting a neighbor, which ends its sessions
+      tags:
+        - Peering
+    put:
+      description: Requires the operator role.
+      operationId: update-neighbor
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NeighborInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Neighbor"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a neighbor. Only its own sessions can be affected
+      tags:
+        - Peering
   /api/v1/overview:
     get:
       description: Requires the viewer role.
@@ -3957,12 +4870,12 @@ paths:
       description: Requires the viewer role.
       operationId: search-routes
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -4055,12 +4968,12 @@ paths:
       description: Requires the viewer role.
       operationId: count-routes
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -4134,12 +5047,12 @@ paths:
       description: Requires the viewer role.
       operationId: search-destinations
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -4302,12 +5215,12 @@ paths:
       description: Requires the viewer role.
       operationId: route-history
       parameters:
-        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+        - description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
           explode: false
           in: query
           name: q
           schema:
-            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:"^65001". All terms must match
+            description: Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:"^65001". All terms must match
             examples:
               - within:10.0.0.0/8 rt:65000:100
             maxLength: 1000
@@ -4513,6 +5426,14 @@ paths:
             description: Look in this VRF of the catalog instead of the global table
             maxLength: 100
             type: string
+        - description: Only the routers at this location
+          explode: false
+          in: query
+          name: location
+          schema:
+            description: Only the routers at this location
+            maxLength: 100
+            type: string
         - description: "With nlri: compare one exact route instead of an address"
           explode: false
           in: query
@@ -4612,6 +5533,14 @@ paths:
             description: Look in this VRF of the catalog instead of the global table
             maxLength: 100
             type: string
+        - description: Only the routers at this location
+          explode: false
+          in: query
+          name: location
+          schema:
+            description: Only the routers at this location
+            maxLength: 100
+            type: string
         - description: "With nlri: compare one exact route instead of an address"
           explode: false
           in: query
@@ -4679,6 +5608,73 @@ paths:
         - key: []
         - session: []
       summary: How the routers reach a destination, and where the traffic leaves
+      tags:
+        - Routes
+  /api/v1/search/suggestions:
+    get:
+      description: Requires the viewer role.
+      operationId: suggest
+      parameters:
+        - description: The word being typed, such as vrf:AC. Empty lists the search keys
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: The word being typed, such as vrf:AC. Empty lists the search keys
+            maxLength: 200
+            type: string
+        - description: For each kind
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 6
+            description: For each kind
+            format: int64
+            maximum: 50
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSuggestion"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Complete the word being typed into a search
       tags:
         - Routes
   /api/v1/stream:

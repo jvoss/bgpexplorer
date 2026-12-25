@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/recursive/mono.css";
+import "@fontsource-variable/mona-sans/wdth.css";
+import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 import { App, makeClient } from "./App";
 import { makeRouter } from "./router";
