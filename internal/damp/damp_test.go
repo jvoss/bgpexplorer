@@ -16,7 +16,9 @@ func TestGate(t *testing.T) {
 	a, b := netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2")
 	var got []time.Duration
 	for range 9 {
+		now = now.Add(time.Minute)
 		got = append(got, g.Ended(a, time.Second, false))
+		assert.Zero(t, g.Ended(a, time.Second, false), "its other connections end with it")
 	}
 	assert.Equal(t, []time.Duration{0, 0, 0, 30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}, got)
 	assert.Equal(t, 5*time.Minute, g.Wait(a))

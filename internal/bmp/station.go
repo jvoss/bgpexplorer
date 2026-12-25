@@ -146,7 +146,7 @@ func (s *Station) admit(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if wait := s.gate.Wait(addr); wait > 0 || s.count(addr) >= maxSessions {
-		s.log.Debug("refused a router that keeps reconnecting", "router", addr, "for", wait)
+		s.log.Debug("refused a router that keeps reconnecting", "router", addr, "for", wait.String())
 		_ = conn.Close()
 		return
 	}
@@ -160,7 +160,7 @@ func (s *Station) admit(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		if ctx.Err() == nil {
 			if wait := s.gate.Ended(addr, time.Since(began), false); wait > 0 {
-				s.log.Warn("router keeps reconnecting, refusing it for a while", "router", addr, "for", wait)
+				s.log.Warn("router keeps reconnecting, refusing it for a while", "router", addr, "for", wait.String())
 			}
 		}
 		s.mu.Lock()

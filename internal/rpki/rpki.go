@@ -127,7 +127,9 @@ func (v *Validator) Validate(p netip.Prefix, origin uint32) (State, []ROA) {
 // data stays in use when a refresh fails.
 func (v *Validator) Refresh(ctx context.Context, source string, every time.Duration, log *slog.Logger) {
 	for {
+		wait := every
 		if err := v.loadFrom(ctx, source); err != nil {
+			wait = min(every, time.Minute)
 			log.Warn("could not refresh RPKI data", "error", err)
 		} else {
 			n, _ := v.Status()
@@ -136,7 +138,7 @@ func (v *Validator) Refresh(ctx context.Context, source string, every time.Durat
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(every):
+		case <-time.After(wait):
 		}
 	}
 }

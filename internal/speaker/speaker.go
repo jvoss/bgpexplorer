@@ -283,7 +283,7 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 	}
 	sess := newSession(s.cfg, n, addr, conn, s.handler, s.log)
 	if wait := s.gate.Wait(addr); wait > 0 {
-		s.log.Debug("refused a router that keeps resetting its session", "peer", addr, "for", wait)
+		s.log.Debug("refused a router that keeps resetting its session", "peer", addr, "for", wait.String())
 		sess.refuse(bgp.BGP_ERROR_SUB_CONNECTION_REJECTED)
 		return nil
 	}
@@ -332,6 +332,6 @@ func (s *Speaker) settle(sess *session) {
 		return // It cost nothing, or we ended it.
 	}
 	if wait := s.gate.Ended(sess.addr, time.Since(sess.began), sess.overLimit); wait > 0 {
-		s.log.Warn("router keeps resetting its session, refusing it for a while", "peer", sess.addr, "name", sess.neighbor.Name, "for", wait)
+		s.log.Warn("router keeps resetting its session, refusing it for a while", "peer", sess.addr, "name", sess.neighbor.Name, "for", wait.String())
 	}
 }

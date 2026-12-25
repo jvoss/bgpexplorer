@@ -17,9 +17,10 @@ const (
 )
 
 type record struct {
-	short int
-	until time.Time
-	last  time.Time
+	short   int
+	until   time.Time
+	counted time.Time
+	last    time.Time
 }
 
 // Gate remembers how the sessions of each address ended.
@@ -68,6 +69,10 @@ func (g *Gate) Ended(a netip.Addr, lasted time.Duration, hopeless bool) time.Dur
 		g.seen[a] = r
 	}
 	r.last = now
+	if !hopeless && now.Add(-lasted).Before(r.counted) {
+		return 0 // It was up during the last reset, so it ended with it.
+	}
+	r.counted = now
 	r.short++
 	wait := time.Duration(0)
 	if n := r.short - free; n > 0 {
