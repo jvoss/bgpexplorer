@@ -11,7 +11,7 @@
 | `internal/metastore` | All PostgreSQL queries |
 | `internal/perspective`, `bestpath` | How routers reach a destination |
 | `internal/detect`, `monitor`, `alert`, `jobs` | Anomalies, conditions, notifications |
-| `internal/api` | HTTP operations |
+| `internal/api` | HTTP operations, and the MCP tools for agents, which call them |
 | `internal/sources`, `netbox`, `rpki` | Data from outside |
 | `internal/sim`, `deploy/dev` | The lab |
 | `web/` | The interface: React, TypeScript, Vite |

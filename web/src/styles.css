@@ -357,7 +357,7 @@ main section {
   min-width: 0;
 }
 section > * + *,
-section > div:not(.columns, .multiples, .anatomy, .actions, .head, .listing) > * + * {
+section > div:not(.columns, .multiples, .anatomy, .actions, .head, .listing, .choice) > * + * {
   margin-top: 0.75rem;
 }
 main > div:not(.columns, .multiples) > section + section,
