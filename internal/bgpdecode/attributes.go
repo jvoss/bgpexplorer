@@ -136,13 +136,6 @@ func marshalOther(a bgp.PathAttributeInterface) string {
 	return string(b)
 }
 
-func formatOther(a bgp.PathAttributeInterface) string {
-	if u, ok := a.(*bgp.PathAttributeUnknown); ok {
-		return fmt.Sprintf("type %d: 0x%s", uint8(u.GetType()), hex.EncodeToString(u.Value))
-	}
-	return fmt.Sprintf("type %d: %s", uint8(a.GetType()), marshalOther(a))
-}
-
 // asSegment is one AS_PATH segment, independent of its wire encoding.
 type asSegment struct {
 	typ  uint8

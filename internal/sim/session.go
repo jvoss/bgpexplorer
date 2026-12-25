@@ -37,6 +37,7 @@ type Attrs struct {
 	Ext        []bgp.ExtendedCommunityInterface
 	Originator netip.Addr
 	PMSI       *bgp.PathAttributePmsiTunnel
+	Other      []bgp.PathAttributeInterface
 }
 
 // Table is what a router announces. Keys name destinations; Get returns the
@@ -251,6 +252,7 @@ func update(f bgp.Family, a *Attrs, nlri []bgp.PathNLRI) *bgp.BGPMessage {
 	if len(a.Ext) > 0 {
 		attrs = append(attrs, bgp.NewPathAttributeExtendedCommunities(a.Ext))
 	}
+	attrs = append(attrs, a.Other...)
 	if a.PMSI != nil {
 		attrs = append(attrs, a.PMSI)
 	}

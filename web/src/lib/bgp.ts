@@ -98,11 +98,12 @@ export const KINDS: Record<string, { name: string; help: string }> = {
   "duplicate-ip": { name: "Duplicate IP", help: "Several MAC addresses claim one IP address" },
   "customer-leak": { name: "Customer leak", help: "One distinguisher exports route targets of different customers" },
   "unknown-route-target": { name: "Unknown route target", help: "No VRF in the catalog uses this route target" },
+  monitor: { name: "Your monitors", help: "A condition from the Monitors page" },
   "egress-shift": { name: "Egress shift", help: "Routers moved most of their routes to another egress router at once" },
   "egress-down": { name: "Egress down", help: "Routers still use a next hop on a router whose sessions are gone" },
   "location-outlier": {
-    name: "Odd one out",
-    help: "A router leaves through another egress than the others at its location, like after a forgotten metric",
+    name: "Unusual exit location",
+    help: "A router sends most traffic out at another location than the others next to it. For networks that want one exit for each location",
   },
   "session-down": { name: "Session down", help: "A monitored session ended" },
   "session-flapping": { name: "Session flapping", help: "A session keeps resetting" },
@@ -259,6 +260,15 @@ const COMPARED: [keyof Route, string][] = [
   ["mac_mobility", "MAC mobility"],
   ["originator_id", "Originator"],
   ["cluster_list", "Cluster list"],
+  ["aggregator", "Aggregator"],
+  ["atomic_aggregate", "Atomic aggregate"],
+  ["aigp", "AIGP"],
+  ["encapsulation", "Encapsulation"],
+  ["router_mac", "Router MAC"],
+  ["gateway", "Gateway"],
+  ["pmsi_tunnel", "Multicast tunnel"],
+  ["prefix_sid", "Prefix SID"],
+  ["other_attributes", "Other attributes"],
 ];
 
 export interface Difference {
@@ -267,7 +277,10 @@ export interface Difference {
   to: string;
 }
 
-const text = (v: Route[keyof Route]): string => (Array.isArray(v) ? v.join(" ") : String(v ?? "")) || "none";
+const text = (v: Route[keyof Route]): string =>
+  (Array.isArray(v)
+    ? v.map((x) => (typeof x === "object" ? `${x.name ?? `type ${x.type}`} ${x.raw}` : String(x))).join(" ")
+    : String(v ?? "")) || "none";
 
 /** Lists the attributes that differ between two versions of a route. */
 export function differences(a: Route, b: Route): Difference[] {

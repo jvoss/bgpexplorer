@@ -10,6 +10,16 @@ export const kindsQuery = {
   queryFn: () => call(client.GET("/api/v1/anomalies/kinds")),
 } as const;
 
+export const monitorsQuery = {
+  queryKey: ["monitors"],
+  queryFn: () => call(client.GET("/api/v1/monitors")),
+} as const;
+
+export const sourcesQuery = {
+  queryKey: ["sources"],
+  queryFn: () => call(client.GET("/api/v1/sources")),
+} as const;
+
 export const collectorsQuery = {
   queryKey: ["collectors"],
   queryFn: () => call(client.GET("/api/v1/collectors")),

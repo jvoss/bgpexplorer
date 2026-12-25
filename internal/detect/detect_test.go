@@ -213,11 +213,12 @@ func (l *lab) router(name string, i int, location, hop string, n int, up bool) {
 func TestInternalRouting(t *testing.T) {
 	l := newLab(t)
 	l.cfg.MinRoutes = 3
+	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindOutlier, true, "admin"))
 	d := detect.New(l.Store, l.meta, l.rpki, l.cfg, quiet)
 	const edge1, edge2 = "10.255.1.1", "10.255.1.2"
-	l.router("edge1", 1, "", edge1, 4, true)
-	l.router("edge2", 2, "", edge2, 4, true)
-	for i := 3; i < 7; i++ {
+	l.router("edge1", 1, "Frankfurt", edge1, 4, true)
+	l.router("edge2", 2, "Amsterdam", edge2, 4, true)
+	for i := 3; i < 8; i++ {
 		hop := edge1
 		if i == 6 {
 			hop = edge2
@@ -237,7 +238,7 @@ func TestInternalRouting(t *testing.T) {
 	}
 	now := time.Now()
 	got := kinds(now)
-	assert.Equal(t, []string{"ber6 leaves through edge2, while others at Berlin use edge1"}, got[detect.KindOutlier], "routers without a location are not compared")
+	assert.Equal(t, []string{"ber6 sends most traffic out at Amsterdam, while others at Berlin use Frankfurt"}, got[detect.KindOutlier], "routers without a location are not compared")
 	assert.Empty(t, got[detect.KindEgressShift])
 	assert.Empty(t, got[detect.KindEgressDown])
 
@@ -248,7 +249,7 @@ func TestInternalRouting(t *testing.T) {
 	assert.Empty(t, kinds(now.Add(time.Minute))[detect.KindEgressShift], "whole tables are read every few minutes only")
 	got = kinds(now.Add(6 * time.Minute))
 	assert.Equal(t, []string{"3 routers moved most routes from edge1 to edge2"}, got[detect.KindEgressShift])
-	assert.Equal(t, []string{"3 routers still send traffic to edge1, whose sessions are down"}, got[detect.KindEgressDown])
+	assert.Equal(t, []string{"5 routers still send traffic to edge1, whose sessions are down"}, got[detect.KindEgressDown])
 
 	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindEgressDown, false, "me"))
 	assert.Empty(t, kinds(now.Add(12 * time.Minute))[detect.KindEgressDown], "turned off, it stays quiet")

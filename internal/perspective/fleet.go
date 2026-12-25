@@ -13,7 +13,7 @@ import (
 // Summary is one router's answer in brief. A fleet has hundreds of them.
 type Summary struct {
 	Router    string    `json:"router"`
-	Location  string    `json:"location" doc:"From the collector configuration, or else the start of the router's name"`
+	Location  string    `json:"location" doc:"Empty when nobody said where it stands"`
 	Up        bool      `json:"up"`
 	Basis     Basis     `json:"basis" enum:"loc-rib,advertised,estimated,none"`
 	Prefix    string    `json:"prefix,omitempty"`
@@ -22,7 +22,7 @@ type Summary struct {
 	Via       []string  `json:"via" doc:"Routers passed on the way to the exit, which comes last"`
 	Paths     int       `json:"paths" doc:"Paths in use. More than one means multipath"`
 	ChangedAt time.Time `json:"changed_at"`
-	Odd       string    `json:"odd,omitempty" doc:"Why this router stands out, when it does"`
+	Trouble   string    `json:"trouble,omitempty" doc:"What is wrong at this router, when something is"`
 }
 
 // Place is where traffic leaves, and how much of the fleet uses it.
@@ -93,7 +93,7 @@ func (r *Result) Fleet() Fleet {
 		f.Routers = append(f.Routers, s)
 	}
 	f.sortPaths()
-	f.markOdd()
+	f.findTrouble()
 	return f
 }
 
@@ -115,54 +115,29 @@ func (f *Fleet) sortPaths() {
 	}
 }
 
-// A few routers have no usual behavior to stand out from.
-const (
-	minLocation = 3
-	minFleet    = 8
-)
+// In a small fleet, one router without a route says little.
+const minFleet = 8
 
-// markOdd finds routers that differ from what nearly all their neighbors do:
-// those at the same location for the exit, and the whole fleet for having a route.
-func (f *Fleet) markOdd() {
-	type tally struct {
-		n     int
-		exits map[int]int
-	}
-	sites := map[string]*tally{}
+// findTrouble marks routers whose traffic goes nowhere. Routers that merely
+// choose other exits are not marked: with many upstreams that is the design.
+func (f *Fleet) findTrouble() {
 	routed := 0
 	for i := range f.Routers {
-		r := &f.Routers[i]
-		if r.Basis == NoRoute {
-			continue
+		if f.Routers[i].Basis != NoRoute {
+			routed++
 		}
-		routed++
-		t := sites[r.Location]
-		if t == nil {
-			t = &tally{exits: map[int]int{}}
-			sites[r.Location] = t
-		}
-		t.n++
-		t.exits[r.Exit]++
 	}
 	for i := range f.Routers {
 		r := &f.Routers[i]
-		kind := f.Exits[r.Exit].Kind
-		t := sites[r.Location]
-		switch {
+		switch kind := f.Exits[r.Exit].Kind; {
 		case kind == ExitLoop:
-			r.Odd = "Traffic loops"
+			r.Trouble = "Traffic loops"
 		case r.Basis == NoRoute:
 			if len(f.Routers) >= minFleet && routed*10 >= len(f.Routers)*9 {
-				r.Odd = fmt.Sprintf("No route, while %d of %d routers have one", routed, len(f.Routers))
+				r.Trouble = fmt.Sprintf("No route, while %d of %d routers have one", routed, len(f.Routers))
 			}
 		case kind == ExitNoRoute:
-			r.Odd = "Traffic is sent to a router without a route"
-		case r.Location != "" && t.n >= minLocation:
-			for e, n := range t.exits {
-				if e != r.Exit && n*3 >= t.n*2 {
-					r.Odd = fmt.Sprintf("%d of %d routers at %s use another exit", n, t.n, r.Location)
-				}
-			}
+			r.Trouble = "Traffic is sent to a router without a route"
 		}
 	}
 }

@@ -123,7 +123,7 @@ function describe(r: Summary, f: Fleet, as: Label): string {
     e === undefined ? "" : exitName(e, as),
     BASIS[r.basis].name.toLowerCase(),
     r.up ? "" : "session down",
-    r.odd ?? "",
+    r.trouble ?? "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -156,7 +156,9 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
                   <button
                     key={r.router}
                     type="button"
-                    className={["cell-router", r.basis, r.up ? "" : "down", r.odd === undefined ? "" : "odd"].join(" ")}
+                    className={["cell-router", r.basis, r.up ? "" : "down", r.trouble === undefined ? "" : "odd"].join(
+                      " ",
+                    )}
                     style={{ "--strand": paint(at(r.exit)) } as CSSProperties}
                     aria-pressed={selected === r.router}
                     aria-label={describe(r, of, as)}

@@ -906,8 +906,38 @@ components:
     Hop:
       additionalProperties: false
       properties:
+        as_path:
+          description: AS path of the route it uses
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        basis:
+          description: How the choice of this router is known. None means that only the hop before names it
+          enum:
+            - loc-rib
+            - advertised
+            - estimated
+            - none
+          type: string
+        encapsulation:
+          type: string
+        labels:
+          description: MPLS labels or VNI that the traffic carries to the next hop
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        location:
+          type: string
         next_hop:
           type: string
+        paths:
+          description: Paths in use. More than one means the traffic is shared, and the trail follows the first
+          format: int64
+          type: integer
         prefix:
           description: Route the router matches, which can differ from hop to hop
           type: string
@@ -915,8 +945,12 @@ components:
           type: string
       required:
         - router
+        - basis
         - prefix
         - next_hop
+        - labels
+        - as_path
+        - paths
       type: object
     Import-as-namesRequest:
       additionalProperties: false
@@ -2046,6 +2080,34 @@ components:
         - state
         - roas
       type: object
+    OtherAttribute:
+      additionalProperties: false
+      properties:
+        flags:
+          description: optional, transitive, partial
+          items:
+            type: string
+          type: array
+        name:
+          description: Empty when the type is not known
+          type: string
+        raw:
+          description: The value in hexadecimal
+          type: string
+        type:
+          description: Attribute type code
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        value:
+          description: What it says, when that is understood
+          type: string
+      required:
+        - type
+        - flags
+        - raw
+      type: object
     OutsideMark:
       additionalProperties: false
       properties:
@@ -2618,8 +2680,9 @@ components:
         originator_id:
           type: string
         other_attributes:
+          description: Attributes without a field of their own, explained as far as possible
           items:
-            type: string
+            $ref: "#/components/schemas/OtherAttribute"
           type: array
         path_id:
           format: int32
@@ -2917,10 +2980,7 @@ components:
           format: int64
           type: integer
         location:
-          description: From the collector configuration, or else the start of the router's name
-          type: string
-        odd:
-          description: Why this router stands out, when it does
+          description: Empty when nobody said where it stands
           type: string
         path:
           description: Index into paths, or -1
@@ -2933,6 +2993,9 @@ components:
         prefix:
           type: string
         router:
+          type: string
+        trouble:
+          description: What is wrong at this router, when something is
           type: string
         up:
           type: boolean

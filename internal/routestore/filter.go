@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -45,11 +47,44 @@ type Filter struct {
 	Communities  []string // All must be present, of any kind.
 	RouteTargets []string // Any may be present.
 	ExcludeRDs   []string
+	Numbers      []Comparison
+	Texts        map[string]string // By column: one of TextColumns.
+	Present      []string          // Attributes the route must have: keys of Presence.
+	Raw          []RawAttribute
 
 	// Skip leaves out views that another collector already covers.
 	Skip []View
 
 	At time.Time // Zero means now.
+}
+
+// Comparison restricts a number, such as the MED.
+type Comparison struct {
+	Column string // One of NumberColumns.
+	Op     string // =, <, >, <= or >=.
+	Value  uint64
+}
+
+// RawAttribute asks for an attribute by its type code, and optionally for bytes
+// in its value.
+type RawAttribute struct {
+	Type uint8
+	Hex  string
+}
+
+// NumberColumns can be compared.
+var NumberColumns = map[string]string{"med": "med", "localpref": "local_pref", "aigp": "aigp", "pathlen": "as_path_length", "mobility": "mac_mobility"}
+
+// TextColumns can be searched for a value.
+var TextColumns = map[string]string{"aggregator": "aggregator", "originator": "originator_id", "encap": "encapsulation", "rmac": "router_mac", "code": "origin", "gw": "gateway"}
+
+// Presence tells for each attribute with a field of its own how to see that a
+// route has it.
+var Presence = map[string]string{
+	"med": "isNotNull(med)", "localpref": "isNotNull(local_pref)", "aigp": "isNotNull(aigp)", "atomic": "atomic_aggregate = 1", "aggregator": "aggregator != ''",
+	"community": "notEmpty(communities)", "large": "notEmpty(large_communities)", "ext": "notEmpty(ext_communities)", "originator": "originator_id != ''",
+	"cluster": "notEmpty(cluster_list)", "pmsi": "pmsi_tunnel != ''", "sid": "prefix_sid != ''", "encap": "encapsulation != ''", "mobility": "isNotNull(mac_mobility)",
+	"set": "position(as_path_text, '{') > 0", "other": "notEmpty(other_attributes)",
 }
 
 // View names what one collector records of one peer.
@@ -130,6 +165,19 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 	if len(f.RouteTargets) > 0 {
 		has("hasAny(route_targets, [" + q.list(f.RouteTargets) + "])")
+	}
+	for _, c := range f.Numbers {
+		has("ifNull(" + NumberColumns[c.Column] + " " + c.Op + " " + q.u64(c.Value) + ", 0)")
+	}
+	for _, k := range slices.Sorted(maps.Keys(f.Texts)) {
+		// An aggregator is an AS number and an address; either one finds it.
+		has("has(splitByChar(' ', lower(toString(" + TextColumns[k] + "))), " + q.str(f.Texts[k]) + ")")
+	}
+	for _, p := range f.Present {
+		has(Presence[p])
+	}
+	for _, r := range f.Raw {
+		has(fmt.Sprintf("arrayExists(x -> startsWith(x, %s) AND position(x, %s, position(x, ': 0x') + 4) > 0, other_attributes)", q.str(fmt.Sprintf("type %d [", r.Type)), q.str(r.Hex)))
 	}
 	return key, content
 }

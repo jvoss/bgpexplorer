@@ -41,13 +41,13 @@ func TestFleet(t *testing.T) {
 	assert.Equal(t, 200, f.Exits[0].Routers)
 	require.Len(t, f.Paths, 2, "four hundred routers share two paths")
 	assert.Equal(t, []int{200, 199}, []int{f.Paths[0].Routers, f.Paths[1].Routers})
-	odd := map[string]string{}
+	trouble := map[string]string{}
 	for i := range f.Routers {
-		if r := f.Routers[i]; r.Odd != "" {
-			odd[r.Router] = r.Odd
+		if r := f.Routers[i]; r.Trouble != "" {
+			trouble[r.Router] = r.Trouble
 		}
 	}
-	assert.Equal(t, map[string]string{"sf-edge7": "19 of 20 routers at sf use another exit", "sg-edge3": "No route, while 399 of 400 routers have one"}, odd)
+	assert.Equal(t, map[string]string{"sg-edge3": "No route, while 399 of 400 routers have one"}, trouble)
 	r := f.Routers[1]
 	assert.Equal(t, "sa", r.Location)
 	assert.Equal(t, []string{"sa-edge0"}, r.Via)
@@ -71,7 +71,7 @@ func TestLocationIsOptional(t *testing.T) {
 	require.Len(t, f.Routers, 21, "every router is there")
 	for _, r := range f.Routers[:20] {
 		assert.Empty(t, r.Location, "nothing is made up from the name")
-		assert.Empty(t, r.Odd, "routers without a location have no neighbors to differ from")
+		assert.Empty(t, r.Trouble, "routers without a location have no neighbors to differ from")
 	}
 	res.At("berlin")
 	assert.Len(t, res.Routers, 1)
@@ -84,8 +84,8 @@ func TestOddTraffic(t *testing.T) {
 		route("b", "10.0.0.2", "8.8.8.0/24", "10.0.0.1", []uint32{1, 2}),
 	}, peers)
 	f := res.Fleet()
-	assert.Equal(t, "Traffic loops", f.Routers[0].Odd)
-	assert.Empty(t, f.Routers[2].Odd, "three routers have no usual behavior")
+	assert.Equal(t, "Traffic loops", f.Routers[0].Trouble)
+	assert.Empty(t, f.Routers[2].Trouble, "three routers have no usual behavior")
 }
 
 // Two collectors may see one router under different addresses.
@@ -97,4 +97,28 @@ func TestCopiesAreNotMultipath(t *testing.T) {
 	assert.Len(t, res.Routers[0].Selected, 1)
 	assert.Len(t, res.Routers[0].Candidates, 1)
 	assert.Equal(t, []string{"c1", "c2"}, res.Routers[0].Collectors)
+}
+
+// Several upstreams at one site share the traffic on purpose.
+func TestManyUpstreamsAreNoProblem(t *testing.T) {
+	var peers []metastore.Peer
+	var routes []routestore.Route
+	for n := range 12 {
+		name, addr := fmt.Sprintf("fra-edge%d", n), fmt.Sprintf("10.1.%d.1", n)
+		p := peer(name, addr)
+		p.Location = "Frankfurt"
+		peers = append(peers, p)
+		// One uses its own tier 1, the others the first router's.
+		exit, asn := "10.1.0.1", uint32(1299)
+		if n == 7 {
+			exit, asn = addr, 3356
+		}
+		routes = append(routes, route(name, addr, "8.8.8.0/24", exit, []uint32{asn, 15169}))
+	}
+	res := perspective.Build(routes, peers)
+	f := res.Fleet()
+	require.Len(t, f.Exits, 2)
+	for i := range f.Routers {
+		assert.Empty(t, f.Routers[i].Trouble)
+	}
 }

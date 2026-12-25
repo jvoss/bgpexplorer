@@ -12,6 +12,8 @@ import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
 import { AS, Find, RouteLink, ASPath } from "../ui/route";
+import { Outside } from "../ui/Outside";
+import { Trace } from "../ui/Trace";
 import { Strands } from "../ui/Strands";
 import { type Span, Timeline } from "../ui/Timeline";
 
@@ -43,6 +45,14 @@ export function Reach() {
         </p>
       </div>
       <Load of={reach}>{(f) => <Answer key={address ?? nlri} of={f} target={target} router={router} at={at} />}</Load>
+      {vrf === undefined && rd === undefined && (family === undefined || family.endsWith("-unicast")) && (
+        <Outside
+          resource={address ?? nlri ?? ""}
+          origins={
+            at === undefined ? [...new Set((reach.data?.paths ?? []).flatMap((p) => p.route.origin_as ?? []))] : []
+          }
+        />
+      )}
       {address !== undefined && vrf === undefined && <InVPNs address={address} at={at} />}
     </>
   );
@@ -69,21 +79,21 @@ function Answer({
   const origin = of.paths[0]?.route;
   const shown =
     of.routers.find((r) => r.router === router) ??
-    of.routers.find((r) => r.odd !== undefined && r.basis !== "none") ??
+    of.routers.find((r) => r.trouble !== undefined && r.basis !== "none") ??
     of.routers.find((r) => r.basis === "loc-rib") ??
     of.routers.find((r) => r.basis !== "none");
   const select = (r: string) =>
     void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
-  const odd = of.routers.filter((r) => r.odd !== undefined).length;
+  const trouble = of.routers.filter((r) => r.trouble !== undefined).length;
   const map = { of: shownAs, color, selected: shown?.router, onSelect: select };
   return (
     <>
       <p className="verdict">{summarize(of.exits, as)}</p>
       <Matched of={of} asked={target.address} />
-      {odd > 0 && (
+      {trouble > 0 && (
         <p>
           <Status tone="warning">
-            {odd === 1 ? "One router does not do what the others do" : `${odd} routers do not do what the others do`}
+            {plural(trouble, "router")} cannot deliver, or has no route while nearly all do
           </Status>
         </p>
       )}
@@ -110,6 +120,7 @@ function Answer({
           {shown !== undefined && <Inspector target={target} router={shown.router} at={at} />}
         </div>
       )}
+      {routed && shown !== undefined && <Trace target={target} router={shown.router} at={at} onSelect={select} />}
       {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
       {routed && <Routers of={shownAs} color={color} exit={exit} selected={shown?.router} onSelect={select} />}
       {routed && origin !== undefined && <Paths of={shownAs} color={color} at={at} />}
@@ -167,7 +178,7 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
   const [odd, setOdd] = useState(false);
   const rows = of.routers.filter(
     (r) =>
-      (!odd || r.odd !== undefined) &&
+      (!odd || r.trouble !== undefined) &&
       (exit === undefined || r.exit === exit) &&
       `${r.router} ${r.location}`.toLowerCase().includes(text.trim().toLowerCase()),
   );
@@ -191,7 +202,7 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
         <div className="actions">
           <label className="check">
             <input type="checkbox" checked={odd} onChange={(e) => setOdd(e.target.checked)} />
-            Only the ones that stand out
+            Only problems
           </label>
           <input
             type="search"
@@ -203,7 +214,7 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
         </div>
       </div>
       {rows.length === 0 ? (
-        <Empty title={odd ? "Every router does what its neighbors do" : "No router has that name"} />
+        <Empty title={odd ? "No router has a problem" : "No router has that name"} />
       ) : (
         <Table<Summary>
           label="Routers"
@@ -224,11 +235,11 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
             { head: "By way of", cell: (r) => r.via.join(", ") },
             { head: "Matching route", cell: (r) => r.prefix },
             {
-              head: "Stands out",
+              head: "Note",
               wide: true,
               cell: (r) =>
-                r.odd !== undefined ? (
-                  <Status tone="warning">{r.odd}</Status>
+                r.trouble !== undefined ? (
+                  <Status tone="warning">{r.trouble}</Status>
                 ) : r.up ? (
                   ""
                 ) : (

@@ -54,9 +54,15 @@ type Candidate struct {
 
 // Hop is one router on the way.
 type Hop struct {
-	Router  string `json:"router"`
-	Prefix  string `json:"prefix" doc:"Route the router matches, which can differ from hop to hop"`
-	NextHop string `json:"next_hop"`
+	Router        string   `json:"router"`
+	Location      string   `json:"location,omitempty"`
+	Basis         Basis    `json:"basis" enum:"loc-rib,advertised,estimated,none" doc:"How the choice of this router is known. None means that only the hop before names it"`
+	Prefix        string   `json:"prefix" doc:"Route the router matches, which can differ from hop to hop"`
+	NextHop       string   `json:"next_hop"`
+	Labels        []uint32 `json:"labels" doc:"MPLS labels or VNI that the traffic carries to the next hop"`
+	Encapsulation string   `json:"encapsulation,omitempty"`
+	ASPath        []uint32 `json:"as_path" doc:"AS path of the route it uses"`
+	Paths         int      `json:"paths" doc:"Paths in use. More than one means the traffic is shared, and the trail follows the first"`
 }
 
 // View is one router's answer.
@@ -302,7 +308,7 @@ func (n *node) follow(owners map[string]*node) {
 			return
 		}
 		r := &at.Selected[0]
-		n.Trail = append(n.Trail, Hop{at.Router, at.Prefix, r.NextHop})
+		n.Trail = append(n.Trail, Hop{at.Router, at.Location, at.Basis, at.Prefix, r.NextHop, nonNil(r.Labels), r.Encapsulation, nonNil(r.ASPathASNs), len(at.Selected)})
 		seen[at] = true
 		next, known := owners[plain(r.NextHop)]
 		switch {
@@ -317,11 +323,18 @@ func (n *node) follow(owners map[string]*node) {
 			// and an edge router may only tell its reflectors. Its silence is
 			// not proof, but the next hop is.
 			n.Exit = leave(next, r, true)
-			n.Trail = append(n.Trail, Hop{Router: next.Router})
+			n.Trail = append(n.Trail, Hop{Router: next.Router, Location: next.Location, Basis: NoRoute, Labels: []uint32{}, ASPath: nonNil(r.ASPathASNs)})
 			return
 		}
 		at = next
 	}
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // learn reads how the chosen path spread inside the AS. Reflectors add

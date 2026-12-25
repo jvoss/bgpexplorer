@@ -628,6 +628,164 @@ input[role="switch"]:disabled {
   opacity: 0.6;
   cursor: default;
 }
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+}
+.try {
+  display: grid;
+  gap: 0.375rem;
+  justify-items: start;
+}
+.templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 0.75rem;
+  list-style: none;
+  padding: 0;
+}
+.templates button {
+  display: grid;
+  gap: 0.25rem;
+  align-content: start;
+  width: 100%;
+  height: 100%;
+  padding: 0.875rem 1rem;
+  text-align: start;
+  white-space: normal;
+}
+.fresh {
+  animation: fresh 4s ease-out;
+}
+@keyframes fresh {
+  from {
+    background: color-mix(in srgb, var(--series-1) 40%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh {
+    animation: none;
+    font-weight: 600;
+  }
+}
+/* The way of a packet: stations joined by legs, solid inside the network and dashed outside. */
+.trace {
+  --dot: 14px;
+  display: flex;
+  overflow-x: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0 0.75rem;
+}
+.trace li {
+  position: relative;
+  flex: none;
+  padding-top: calc(var(--dot) + 0.625rem);
+}
+.trace .station {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.125rem;
+  max-width: 15rem;
+}
+.trace .station::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--dot);
+  height: var(--dot);
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--strand-1);
+}
+.trace .station.assumed::before,
+.trace .station.outside::before {
+  background: var(--panel);
+  border: 3px solid var(--strand-1);
+}
+.trace .station.end::before {
+  border-radius: 3px;
+}
+.trace .station.trouble::before {
+  border-radius: 3px;
+  background: var(--critical-mark);
+}
+/* The line runs above the whole station and leg, up to the next dot. */
+.trace .station::after,
+.trace .leg::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--dot) / 2 - 1px);
+  left: 0;
+  right: 0;
+  border-top: 2px solid var(--strand-1);
+}
+.trace .station::after {
+  left: calc(var(--dot) + 3px);
+}
+.trace .leg::after {
+  right: 3px;
+}
+.trace .outside::after,
+.trace .border::after,
+.trace .outside ~ .leg::after {
+  border-top-style: dashed;
+}
+.trace li:last-child::after {
+  display: none;
+}
+.trace .leg {
+  flex: 1 0 auto;
+  min-width: 3.5rem;
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+  padding-inline: 1rem;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+@media (width < 700px) {
+  .trace {
+    flex-direction: column;
+  }
+  .trace li,
+  .trace .leg {
+    padding: 0 0 0.75rem calc(var(--dot) + 0.75rem);
+    min-height: 1rem;
+  }
+  .trace .station::before {
+    top: 0.25rem;
+  }
+  .trace .station::after,
+  .trace .leg::after {
+    border-top: 0;
+    border-left: 2px solid var(--strand-1);
+    left: calc(var(--dot) / 2 - 1px);
+    right: auto;
+    top: 0;
+    bottom: 0;
+  }
+  .trace .station::after {
+    left: calc(var(--dot) / 2 - 1px);
+    top: calc(var(--dot) + 0.375rem);
+  }
+  .trace .outside::after,
+  .trace .border::after,
+  .trace .outside ~ .leg::after {
+    border-left-style: dashed;
+  }
+}
+.tree {
+  list-style: none;
+  margin: 0;
+  padding-inline-start: 0.75rem;
+}
+.raw {
+  overflow-wrap: anywhere;
+}
 .upload {
   display: grid;
   gap: 0.375rem;

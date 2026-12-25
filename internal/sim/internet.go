@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -199,6 +200,17 @@ func (w *Internet) attrs(c choice, external bool) *Attrs {
 		Large: []*bgp.LargeCommunity{{ASN: ASN, LocalData1: 1, LocalData2: uint32(c.site + 1)}}} //nolint:gosec // a handful of sites
 	if external {
 		a.NextHop = x.neighbor
+	}
+	// Some networks send what most tools do not show: only-to-customer, an
+	// aggregator, and an attribute that nobody knows.
+	const optional = bgp.BGP_ATTR_FLAG_OPTIONAL | bgp.BGP_ATTR_FLAG_TRANSITIVE
+	switch {
+	case len(c.path) > 0 && c.exit == 1:
+		a.Other = append(a.Other, bgp.NewPathAttributeUnknown(optional, 35, binary.BigEndian.AppendUint32(nil, c.path[0])))
+	case len(c.path) > 2 && c.path[len(c.path)-1]%7 == 0:
+		a.Other = append(a.Other, bgp.NewPathAttributeUnknown(optional|bgp.BGP_ATTR_FLAG_PARTIAL, 99, []byte("bgpx")))
+	case len(c.path) > 2 && c.path[len(c.path)-1]%5 == 0:
+		a.Other = append(a.Other, must(bgp.NewPathAttributeAggregator(c.path[len(c.path)-1], netip.AddrFrom4([4]byte{192, 0, 2, 1}))))
 	}
 	w.cache[k] = a
 	return a

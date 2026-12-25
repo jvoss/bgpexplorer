@@ -114,7 +114,10 @@ export function Egress() {
     <>
       <div className="head">
         <h1>Egress</h1>
-        <p>Which of your routers the others send traffic to, as a share of the destinations in their tables.</p>
+        <p>
+          Where traffic leaves your network. Each column is a router of yours, and the numbers say what share of its
+          destinations a row sends out through it.
+        </p>
       </div>
       <div className="filters">
         <SelectField

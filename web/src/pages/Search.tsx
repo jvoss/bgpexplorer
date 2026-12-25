@@ -24,6 +24,11 @@ const HELP: [string, string][] = [
   ["table:evpn 10.60.1.0/24", "IP prefix in EVPN"],
   ["type:5 vni:50001", "EVPN route type and VNI. Type 5 carries IP prefixes"],
   ["00:50:56:aa:bb:cc", "MAC address"],
+  ["med:>100 localpref:200", "Compare numbers. Also pathlen, aigp and mobility"],
+  ["attr:otc", "Routes with an attribute: med, atomic, cluster, pmsi, sid, tunnel and more"],
+  ["attr:other", "Routes with an attribute that has no field of its own"],
+  ["attr:99=dead", "Attribute by type number, with bytes its value contains"],
+  ["aggregator:65000", "Also originator, encap, rmac, gw and code:igp"],
 ];
 
 export function SearchHelp() {

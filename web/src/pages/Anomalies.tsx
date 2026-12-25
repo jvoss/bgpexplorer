@@ -11,7 +11,11 @@ import { RouteLink } from "../ui/route";
 export const tone = (severity: string): Tone =>
   severity === "critical" ? "critical" : severity === "warning" ? "warning" : "info";
 
-const SEVERITY: Record<Anomaly["severity"], string> = { critical: "Critical", warning: "Warning", info: "Notice" };
+export const SEVERITY: Record<Anomaly["severity"], string> = {
+  critical: "Critical",
+  warning: "Warning",
+  info: "Notice",
+};
 const label = (k: string): string => (k[0]?.toUpperCase() ?? "") + k.slice(1).replaceAll("_", " ");
 
 const show = (v: unknown): string => {

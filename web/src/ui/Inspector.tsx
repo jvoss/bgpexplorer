@@ -1,7 +1,7 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { call, client, query, type View } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
-import { BASIS, exitHelp, exitName, follow } from "../lib/bgp";
+import { BASIS, follow } from "../lib/bgp";
 import { ago } from "../lib/format";
 import { timed } from "../lib/live";
 import { Load, Notice, Status } from "./base";
@@ -15,15 +15,19 @@ export interface Destination {
   rd?: string | undefined;
 }
 
-/** Everything one router knows about the destination, and why it chose as it did. */
-export function Inspector({ target, router, at }: { target: Destination; router: string; at: string | undefined }) {
-  const view = useQuery({
+/** Shared by all parts of a page that look at the same router. */
+export const routerQuery = (target: Destination, router: string, at: string | undefined) =>
+  queryOptions({
     queryKey: ["router", target, router, at],
     queryFn: () =>
       call(client.GET("/api/v1/routes/router", { params: { query: { ...query({ ...target, at }), router } } })),
     placeholderData: keepPreviousData,
     ...timed(at),
   });
+
+/** Everything one router knows about the destination, and why it chose as it did. */
+export function Inspector({ target, router, at }: { target: Destination; router: string; at: string | undefined }) {
+  const view = useQuery(routerQuery(target, router, at));
   return (
     <aside className="inspector" aria-label={`Router ${router}`}>
       <Load of={view}>{(v) => <Decision view={v} />}</Load>
@@ -31,41 +35,14 @@ export function Inspector({ target, router, at }: { target: Destination; router:
   );
 }
 
-/** The way through our own network: hop by hop for traffic, and back for how the route spread. */
-function Inside({ view }: { view: View }) {
-  const as = useASLabels([view.exit.neighbor_as ?? 0]);
-  if (view.trail.length < 2 && view.learned_via.length === 0) return null;
-  const last = view.trail.at(-1);
+/** How the route itself spread to this router, which is the way back from where traffic goes. */
+function Spread({ via }: { via: string[] }) {
+  if (via.length === 0) return null;
   return (
-    <section>
-      <h3>Inside the network</h3>
-      {view.trail.length > 1 && (
-        <ol className="origin-chain">
-          {view.trail.map((h) => (
-            <li key={h.router}>
-              <strong>{h.router}</strong>
-              {h.next_hop !== "" && (
-                <p className="hint">
-                  Matches {h.prefix}, sends it to {h.next_hop}
-                </p>
-              )}
-            </li>
-          ))}
-          <li>
-            <strong>{view.exit.kind === "local" ? "Destination" : exitName(view.exit, as)}</strong>
-            <p className="hint">
-              {view.exit.kind === "local" ? `behind ${last?.router ?? ""}` : exitHelp(view.exit, as)}
-            </p>
-          </li>
-        </ol>
-      )}
-      {view.learned_via.length > 0 && (
-        <p>
-          The route itself came from {view.learned_via.join(", which had it from ")}
-          {view.learned_via.length > 1 && ", over iBGP reflection"}.
-        </p>
-      )}
-    </section>
+    <p>
+      The route came from {via.join(", which had it from ")}
+      {via.length > 1 && ", over iBGP reflection"}.
+    </p>
   );
 }
 
@@ -111,7 +88,7 @@ function Decision({ view }: { view: View }) {
       {route !== undefined && (
         <>
           <p className="hint">Changed {ago(route.changed_at)}</p>
-          <Inside view={view} />
+          <Spread via={view.learned_via} />
           <Anatomy route={route} />
         </>
       )}

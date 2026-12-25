@@ -73,7 +73,7 @@ func TestFilters(t *testing.T) {
 	s := testdb.Routes(t)
 	f := &feeder{t: t, s: s}
 	now := time.Now().Add(-time.Minute)
-	f.put(now, peerA, "ipv4-unicast", "", "0.0.0.0/0", false)
+	f.put(now, peerA, "ipv4-unicast", "", "0.0.0.0/0", false, func(_ *pb.Route, a *pb.Attributes) { a.Other = []string{"type 99 [c0]: 0xdead"} })
 	f.put(now, peerA, "ipv4-unicast", "", "10.0.0.0/8", false)
 	f.put(now, peerA, "ipv4-unicast", "", "10.1.0.0/16", false, path("65001 65009", 2, 65001, 65009))
 	f.put(now, peerA, "ipv4-unicast", "", "10.1.2.0/24", false, func(_ *pb.Route, a *pb.Attributes) {
@@ -109,6 +109,14 @@ func TestFilters(t *testing.T) {
 		"route targets":  {routestore.Filter{Families: []string{"vpnv4"}, RouteTargets: []string{"65000:300", "65000:100"}}, []string{"10.1.0.0/16", "10.1.2.0/24"}},
 		"rd":             {routestore.Filter{RD: "65000:2"}, []string{"10.1.2.0/24"}},
 		"exclude rd":     {routestore.Filter{Families: []string{"vpnv4"}, ExcludeRDs: []string{"65000:2"}}, []string{"10.1.0.0/16"}},
+		"med compared":   {routestore.Filter{Numbers: []routestore.Comparison{{Column: "med", Op: "<", Value: 5}}}, []string{"10.1.2.0/24"}},
+		"path length":    {routestore.Filter{Numbers: []routestore.Comparison{{Column: "pathlen", Op: ">", Value: 50}}}, []string{}},
+		"encapsulation":  {routestore.Filter{Texts: map[string]string{"encap": "vxlan"}}, []string{"[2]:[0]:[48]:[00:50:56:00:00:01]:[32]:[10.1.2.3]"}},
+		"has med":        {routestore.Filter{Present: []string{"med", "large"}}, []string{"10.1.2.0/24"}},
+		"raw attribute":  {routestore.Filter{Raw: []routestore.RawAttribute{{Type: 99}}}, []string{"0.0.0.0/0"}},
+		"raw value":      {routestore.Filter{Raw: []routestore.RawAttribute{{Type: 99, Hex: "ad"}}}, []string{"0.0.0.0/0"}},
+		"raw other":      {routestore.Filter{Raw: []routestore.RawAttribute{{Type: 99, Hex: "c0"}}}, []string{}},
+		"raw other type": {routestore.Filter{Raw: []routestore.RawAttribute{{Type: 9}}}, []string{}},
 		"origin":         {routestore.Filter{OriginAS: u32(65009)}, []string{"10.1.0.0/16"}},
 		"asn in path":    {routestore.Filter{ASNs: []uint32{65001, 65009}}, []string{"10.1.0.0/16"}},
 		"path regex":     {routestore.Filter{ASPath: "^65001 65009$"}, []string{"10.1.0.0/16"}},
@@ -465,4 +473,21 @@ func TestSessionResetsAreNotFlapping(t *testing.T) {
 	fl, err := s.Flappers(ctx, at.Add(-time.Minute), 3, 10)
 	require.NoError(t, err)
 	assert.Empty(t, fl, "the session flaps, not the route")
+}
+
+// Every attribute that can be asked for has to be a valid condition.
+func TestPresenceConditions(t *testing.T) {
+	s := testdb.Routes(t)
+	for name := range routestore.Presence {
+		_, _, err := s.Routes(t.Context(), &routestore.Filter{Present: []string{name}}, "", 1)
+		require.NoError(t, err, name)
+	}
+	for name := range routestore.NumberColumns {
+		_, _, err := s.Routes(t.Context(), &routestore.Filter{Numbers: []routestore.Comparison{{Column: name, Op: ">", Value: 1}}}, "", 1)
+		require.NoError(t, err, name)
+	}
+	for name := range routestore.TextColumns {
+		_, _, err := s.Routes(t.Context(), &routestore.Filter{Texts: map[string]string{name: "10.0.0.1"}}, "", 1)
+		require.NoError(t, err, name)
+	}
 }

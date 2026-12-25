@@ -134,30 +134,51 @@ func downs(p *pass, family string, rows []perspective.EgressRow, up map[string]b
 // outliers finds routers whose main egress differs from that of the others at
 // their location, which is what a forgotten metric looks like. Routers without
 // a location have nobody to be compared with.
+// outliers is off unless somebody turns it on. It compares places, not routers: several edge routers and upstreams at
+// one site share the traffic on purpose.
 func (d *Detector) outliers(p *pass, family string, rows []perspective.EgressRow) {
-	places := map[string][]*perspective.EgressRow{}
+	where := map[string]string{}
 	for i := range rows {
-		if r := &rows[i]; r.Location != "" && r.Destinations >= d.cfg.MinRoutes && len(r.Uses) > 0 {
-			places[r.Location] = append(places[r.Location], r)
+		where[rows[i].Router] = rows[i].Location
+	}
+	type habit struct{ router, at string }
+	places := map[string][]habit{}
+	for i := range rows {
+		r := &rows[i]
+		if r.Location == "" || r.Destinations < d.cfg.MinRoutes {
+			continue
+		}
+		// Most of the table has to leave at one place to call it a habit.
+		shares, border := map[string]uint64{}, false
+		for _, u := range r.Uses {
+			border = border || u.Egress == r.Router
+			if at := where[u.Egress]; at != "" {
+				shares[at] += u.Destinations
+			}
+		}
+		for at, n := range shares {
+			// A border router uses its own upstreams. That is its purpose.
+			if !border && n*2 > r.Destinations {
+				places[r.Location] = append(places[r.Location], habit{r.Router, at})
+			}
 		}
 	}
-	for place, rs := range places {
-		if len(rs) < atLocation {
+	for place, hs := range places {
+		if len(hs) < atLocation {
 			continue
 		}
 		n := map[string]int{}
-		for _, r := range rs {
-			n[r.Uses[0].Egress]++
+		for _, h := range hs {
+			n[h.at]++
 		}
-		for _, r := range rs {
+		for _, h := range hs {
 			for usual, k := range n {
-				// Edge routers prefer themselves. That is their purpose.
-				if usual == r.Uses[0].Egress || k*3 < len(rs)*2 || r.Uses[0].Egress == r.Router {
+				if usual == h.at || k*5 < len(hs)*4 {
 					continue
 				}
-				p.add(metastore.Anomaly{Kind: KindOutlier, Severity: Warning, Family: family,
-					Title: fmt.Sprintf("%s leaves through %s, while others at %s use %s", r.Router, r.Uses[0].Egress, place, usual)},
-					map[string]any{"router": r.Router, "location": place, "egress": r.Uses[0].Egress, "usual_egress": usual, "others": k}, family, r.Router)
+				p.add(metastore.Anomaly{Kind: KindOutlier, Severity: Info, Family: family,
+					Title: fmt.Sprintf("%s sends most traffic out at %s, while others at %s use %s", h.router, h.at, place, usual)},
+					map[string]any{"router": h.router, "location": place, "leaves_at": h.at, "usual": usual, "others": k}, family, h.router)
 			}
 		}
 	}

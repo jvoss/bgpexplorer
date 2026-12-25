@@ -116,7 +116,7 @@ func TestAllAttributes(t *testing.T) {
 	assert.Equal(t, []string{"10.0.0.2", "10.0.0.3"}, a.GetClusterList())
 	assert.Equal(t, uint64(1234), a.GetAigp())
 	assert.True(t, a.GetMacSticky())
-	assert.Equal(t, []string{"type 99: 0xdead"}, a.GetOther())
+	assert.Equal(t, []string{"type 99 [c0]: 0xdead"}, a.GetOther())
 	assert.NotZero(t, a.GetHash())
 }
 

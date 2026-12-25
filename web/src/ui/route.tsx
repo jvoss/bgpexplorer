@@ -6,6 +6,8 @@ import { brief, useASLabels, useASName } from "../lib/asnames";
 import { communityHelp, evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
+import { term } from "../lib/scope";
+import { Table } from "./base";
 
 /** Links to the view of how every router reaches a route. */
 export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" | "rd">; at?: string | undefined }) {
@@ -244,37 +246,135 @@ export function Anatomy({ route: r }: { route: Route }) {
               {r.encapsulation !== undefined && <span className="hint"> {r.encapsulation}</span>}
             </Fact>
           )}
-          {optional(r).map(([name, value, help]) => (
+          {optional(r).map(({ name, value, help }) => (
             <Fact key={name} name={name} help={help}>
               {value}
             </Fact>
           ))}
         </dl>
       </section>
+      <Others list={r.other_attributes} />
     </div>
   );
 }
 
-function optional(r: Route): [string, string, string?][] {
-  const all: [string, string | number | undefined, string?][] = [
-    ["MAC address", r.mac],
-    ["Ethernet segment", r.esi, "Links that lead to the same multihomed device"],
-    ["Ethernet tag", r.ethernet_tag],
-    ["Gateway", r.gateway],
-    ["MAC mobility", r.mac_mobility, "Counts how often the MAC address has moved"],
-    ["Sticky MAC", r.mac_sticky === undefined ? undefined : "Yes", "The address may not move"],
-    ["Router MAC", r.router_mac, "Inner destination for routed VXLAN traffic"],
-    ["Multicast tunnel", r.pmsi_tunnel],
-    ["Prefix SID", r.prefix_sid],
-    ["Originator", r.originator_id, "Router that injected the route before reflection"],
-    ["Cluster list", r.cluster_list.join(", ") || undefined, "Route reflectors passed on the way"],
-    ["Aggregator", r.aggregator],
-    ["Atomic aggregate", r.atomic_aggregate === undefined ? undefined : "Yes", "Part of the AS path was dropped"],
-    ["AIGP", r.aigp],
-    ["Path ID", r.path_id, "Tells ADD-PATH paths apart"],
-    ["Other attributes", r.other_attributes.join(", ") || undefined, "Not decoded"],
+interface More {
+  name: string;
+  value: ReactNode;
+  help?: string;
+}
+
+function optional(r: Route): More[] {
+  /** Links to the routes with the same value. */
+  const same = (key: string, value: string | number | undefined, show = String(value)) =>
+    value === undefined || value === "" ? undefined : <Find q={term(key, String(value))}>{show}</Find>;
+  const all: { name: string; value: ReactNode; help?: string }[] = [
+    { name: "MAC address", value: same("mac", r.mac) },
+    { name: "Ethernet segment", value: same("esi", r.esi), help: "Links that lead to the same multihomed device" },
+    { name: "Ethernet tag", value: r.ethernet_tag },
+    { name: "Gateway", value: same("gw", r.gateway) },
+    {
+      name: "MAC mobility",
+      value: same("mobility", r.mac_mobility),
+      help: "Counts how often the MAC address has moved",
+    },
+    {
+      name: "Sticky MAC",
+      value: r.mac_sticky === undefined ? undefined : "Yes",
+      help: "The address may not move",
+    },
+    { name: "Router MAC", value: same("rmac", r.router_mac), help: "Inner destination for routed VXLAN traffic" },
+    { name: "Multicast tunnel", value: r.pmsi_tunnel },
+    { name: "Prefix SID", value: r.prefix_sid === undefined ? undefined : <Decoded text={r.prefix_sid} /> },
+    {
+      name: "Originator",
+      value: same("originator", r.originator_id),
+      help: "Router that injected the route before reflection",
+    },
+    {
+      name: "Cluster list",
+      value: r.cluster_list.join(", "),
+      help: "Route reflectors passed on the way",
+    },
+    {
+      name: "Aggregator",
+      value: same("aggregator", r.aggregator?.split(" ")[0], r.aggregator),
+      help: "AS and router that combined several routes into this one",
+    },
+    {
+      name: "Atomic aggregate",
+      value: r.atomic_aggregate === undefined ? undefined : <Find q="attr:atomic">Yes</Find>,
+      help: "Part of the AS path was dropped",
+    },
+    { name: "AIGP", value: same("aigp", r.aigp), help: "Metric added up across several networks" },
+    { name: "Path ID", value: r.path_id, help: "Tells ADD-PATH paths apart" },
   ];
-  return all.flatMap(([n, v, h]) =>
-    v === undefined || v === "" ? [] : [h === undefined ? [n, String(v)] : [n, String(v), h]],
+  return all.filter((m) => m.value !== undefined && m.value !== "");
+}
+
+/** Shows what a decoder wrote as JSON as a plain list, and any other text as it is. */
+function Decoded({ text }: { text: string }) {
+  let value: unknown = text;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Plain words.
+  }
+  return <Tree of={value} />;
+}
+
+function Tree({ of }: { of: unknown }): ReactNode {
+  if (Array.isArray(of))
+    return of.map((v: unknown, i) => (
+      <div key={i}>
+        <Tree of={v} />
+      </div>
+    ));
+  if (typeof of === "object" && of !== null)
+    return (
+      <ul className="tree">
+        {Object.entries(of as Record<string, unknown>).map(([k, v]) => (
+          <li key={k}>
+            <span className="hint">{k.replaceAll("_", " ")}</span> <Tree of={v} />
+          </li>
+        ))}
+      </ul>
+    );
+  return typeof of === "string" ? of : JSON.stringify(of);
+}
+
+/** Attributes without a field of their own: explained when possible, and always as they came. */
+function Others({ list }: { list: Route["other_attributes"] }) {
+  if (list.length === 0) return null;
+  return (
+    <section>
+      <h2>Other attributes</h2>
+      <Table
+        label="Other attributes"
+        rows={list}
+        id={(o) => `${o.type} ${o.raw}`}
+        columns={[
+          { head: "Type", cell: (o) => <Find q={`attr:${o.type}`}>{o.type}</Find> },
+          { head: "Name", cell: (o) => o.name ?? <span className="quiet">Not known</span> },
+          {
+            head: "Meaning",
+            wide: true,
+            cell: (o) =>
+              o.value === undefined ? <span className="quiet">Not decoded</span> : <Decoded text={o.value} />,
+          },
+          { head: "Flags", cell: (o) => o.flags.join(", ") },
+          {
+            head: "Raw value",
+            wide: true,
+            cell: (o) => (
+              <span className="addr raw">
+                {o.raw === "" ? "Empty" : (o.raw.match(/.{1,2}/g) ?? []).join(" ")}
+                {o.raw !== "" && <span className="hint"> {o.raw.length / 2} bytes</span>}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </section>
   );
 }

@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 )
 
 // Route is one path for one destination, as one peer announced it.
@@ -42,30 +44,31 @@ type Route struct {
 	Gateway     string   `ch:"gateway" json:"gateway,omitempty"`
 	Labels      []uint32 `ch:"labels" json:"labels" doc:"MPLS labels, or VNIs when encapsulation is an overlay"`
 
-	Origin           string   `ch:"origin" json:"origin"`
-	ASPath           string   `ch:"as_path" json:"as_path"`
-	ASPathASNs       []uint32 `ch:"as_path_asns" json:"as_path_asns"`
-	ASPathLength     uint16   `ch:"as_path_length" json:"as_path_length"`
-	OriginAS         uint32   `ch:"origin_as" json:"origin_as,omitempty"`
-	NextHop          string   `ch:"next_hop" json:"next_hop"`
-	MED              *uint32  `ch:"med" json:"med,omitempty"`
-	LocalPref        *uint32  `ch:"local_pref" json:"local_pref,omitempty"`
-	AtomicAggregate  uint8    `ch:"atomic_aggregate" json:"atomic_aggregate,omitempty"`
-	Aggregator       string   `ch:"aggregator" json:"aggregator,omitempty"`
-	Communities      []string `ch:"communities" json:"communities"`
-	LargeCommunities []string `ch:"large_communities" json:"large_communities"`
-	ExtCommunities   []string `ch:"ext_communities" json:"ext_communities"`
-	RouteTargets     []string `ch:"route_targets" json:"route_targets"`
-	OriginatorID     string   `ch:"originator_id" json:"originator_id,omitempty"`
-	ClusterList      []string `ch:"cluster_list" json:"cluster_list"`
-	AIGP             *uint64  `ch:"aigp" json:"aigp,omitempty"`
-	PMSITunnel       string   `ch:"pmsi_tunnel" json:"pmsi_tunnel,omitempty"`
-	PrefixSID        string   `ch:"prefix_sid" json:"prefix_sid,omitempty"`
-	Encapsulation    string   `ch:"encapsulation" json:"encapsulation,omitempty"`
-	RouterMAC        string   `ch:"router_mac" json:"router_mac,omitempty"`
-	MACMobility      *uint32  `ch:"mac_mobility" json:"mac_mobility,omitempty"`
-	MACSticky        uint8    `ch:"mac_sticky" json:"mac_sticky,omitempty"`
-	OtherAttributes  []string `ch:"other_attributes" json:"other_attributes"`
+	Origin           string                     `ch:"origin" json:"origin"`
+	ASPath           string                     `ch:"as_path" json:"as_path"`
+	ASPathASNs       []uint32                   `ch:"as_path_asns" json:"as_path_asns"`
+	ASPathLength     uint16                     `ch:"as_path_length" json:"as_path_length"`
+	OriginAS         uint32                     `ch:"origin_as" json:"origin_as,omitempty"`
+	NextHop          string                     `ch:"next_hop" json:"next_hop"`
+	MED              *uint32                    `ch:"med" json:"med,omitempty"`
+	LocalPref        *uint32                    `ch:"local_pref" json:"local_pref,omitempty"`
+	AtomicAggregate  uint8                      `ch:"atomic_aggregate" json:"atomic_aggregate,omitempty"`
+	Aggregator       string                     `ch:"aggregator" json:"aggregator,omitempty"`
+	Communities      []string                   `ch:"communities" json:"communities"`
+	LargeCommunities []string                   `ch:"large_communities" json:"large_communities"`
+	ExtCommunities   []string                   `ch:"ext_communities" json:"ext_communities"`
+	RouteTargets     []string                   `ch:"route_targets" json:"route_targets"`
+	OriginatorID     string                     `ch:"originator_id" json:"originator_id,omitempty"`
+	ClusterList      []string                   `ch:"cluster_list" json:"cluster_list"`
+	AIGP             *uint64                    `ch:"aigp" json:"aigp,omitempty"`
+	PMSITunnel       string                     `ch:"pmsi_tunnel" json:"pmsi_tunnel,omitempty"`
+	PrefixSID        string                     `ch:"prefix_sid" json:"prefix_sid,omitempty"`
+	Encapsulation    string                     `ch:"encapsulation" json:"encapsulation,omitempty"`
+	RouterMAC        string                     `ch:"router_mac" json:"router_mac,omitempty"`
+	MACMobility      *uint32                    `ch:"mac_mobility" json:"mac_mobility,omitempty"`
+	MACSticky        uint8                      `ch:"mac_sticky" json:"mac_sticky,omitempty"`
+	RawAttributes    []string                   `ch:"other_attributes" json:"-"`
+	OtherAttributes  []bgpdecode.OtherAttribute `ch:"-" json:"other_attributes" doc:"Attributes without a field of their own, explained as far as possible"`
 }
 
 const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collector, source, router, router_name,
@@ -91,7 +94,10 @@ func finish(rs []Route) {
 		r.ExtCommunities = nonNil(r.ExtCommunities)
 		r.RouteTargets = nonNil(r.RouteTargets)
 		r.ClusterList = nonNil(r.ClusterList)
-		r.OtherAttributes = nonNil(r.OtherAttributes)
+		r.OtherAttributes = make([]bgpdecode.OtherAttribute, len(r.RawAttributes))
+		for j, a := range r.RawAttributes {
+			r.OtherAttributes[j] = bgpdecode.Describe(a)
+		}
 	}
 }
 

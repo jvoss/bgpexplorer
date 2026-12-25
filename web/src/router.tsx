@@ -7,7 +7,10 @@ import { ASNames } from "./pages/ASNames";
 import { Changes } from "./pages/Changes";
 import { Egress } from "./pages/Egress";
 import { Home } from "./pages/Home";
+import { MonitorDetail } from "./pages/MonitorDetail";
+import { Monitors } from "./pages/Monitors";
 import { Network } from "./pages/Network";
+import { OutsideSources } from "./pages/OutsideSources";
 import { Peering } from "./pages/Peering";
 import { Reach } from "./pages/Reach";
 import { Reference } from "./pages/Reference";
@@ -79,6 +82,9 @@ const egress = createRoute({ ...at, path: "/egress", component: Egress });
 const asNames = createRoute({ ...at, path: "/as-names", component: ASNames });
 const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
 const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
+const monitors = createRoute({ ...at, path: "/monitors", component: Monitors });
+const monitor = createRoute({ ...at, path: "/monitors/$id", component: MonitorDetail });
+const sources = createRoute({ ...at, path: "/sources", component: OutsideSources });
 const alerts = createRoute({ ...at, path: "/alerts", component: Alerts });
 const settings = createRoute({ ...at, path: "/settings", component: Settings });
 const reference = createRoute({ ...at, path: "/reference", component: Reference });
@@ -97,6 +103,9 @@ export const routeTree = root.addChildren([
   asNames,
   analytics,
   anomalies,
+  monitors,
+  monitor,
+  sources,
   alerts,
   settings,
   reference,

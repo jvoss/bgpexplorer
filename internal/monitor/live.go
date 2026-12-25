@@ -188,6 +188,9 @@ func (r *Runner) Heard(ctx context.Context, us []sources.PublicUpdate) error {
 	if err := r.routes.SaveOutside(ctx, us); err != nil {
 		r.log.Warn("could not store public route changes", "error", err)
 	}
+	if err := r.meta.Notify(ctx, `{"topic":"public"}`); err != nil {
+		r.log.Warn("could not announce public route changes", "error", err)
+	}
 	ms, err := r.meta.Monitors(ctx)
 	if err != nil {
 		return err

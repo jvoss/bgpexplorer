@@ -1,0 +1,117 @@
+-- History is stored like video: changes, and now and then a snapshot of the
+-- whole table. State at time T is the last snapshot before T with the later
+-- changes applied. When several collectors watch one router, only one copy is
+-- kept here.
+CREATE TABLE IF NOT EXISTS route_events (
+    -- When the server stored the row. Alert rules follow this, not seq, so that
+    -- changes a collector held back during an outage are not missed.
+    inserted_at      DateTime64(6, 'UTC') DEFAULT now64(6) CODEC(Delta, ZSTD(1)),
+    INDEX idx_inserted inserted_at TYPE minmax GRANULARITY 4,
+    INDEX idx_seq seq TYPE minmax GRANULARITY 1,
+{{columns}}
+)
+ENGINE = MergeTree
+PARTITION BY toDate(fromUnixTimestamp64Nano(toInt64(seq), 'UTC'))
+ORDER BY (family, prefix_addr, prefix_len, nlri, rd, collector, peer_id, path_id, seq)
+SETTINGS non_replicated_deduplication_window = 10000, ttl_only_drop_parts = 1, default_compression_codec = 'ZSTD(3)';
+
+-- Snapshots. Full ones are cut daily, and thinned to weekly ones with age.
+-- Partial ones hold the routes of one peer, from when its collector took over
+-- recording a router from another collector.
+CREATE TABLE IF NOT EXISTS route_snapshots (
+    taken            DateTime64(6, 'UTC') CODEC(Delta, ZSTD(1)),
+    full             UInt8,
+{{columns}}
+)
+ENGINE = MergeTree
+PARTITION BY (full, toDate(taken))
+ORDER BY (family, prefix_addr, prefix_len, nlri, rd, collector, peer_id, path_id)
+SETTINGS ttl_only_drop_parts = 1, default_compression_codec = 'ZSTD(3)';
+
+-- The live table, with every collector's copy. A withdrawal is a newer row
+-- with withdrawn = 1.
+CREATE TABLE IF NOT EXISTS rib (
+{{columns}}
+)
+ENGINE = ReplacingMergeTree(seq, withdrawn)
+PARTITION BY family
+ORDER BY (family, prefix_addr, prefix_len, nlri, rd, collector, peer_id, path_id)
+SETTINGS allow_experimental_replacing_merge_with_cleanup = 1, default_compression_codec = 'ZSTD(1)';
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS rib_mv TO rib AS
+SELECT * EXCEPT inserted_at FROM route_events;
+
+-- Full snapshots that are complete.
+CREATE TABLE IF NOT EXISTS keyframes (
+    ts   DateTime64(6, 'UTC'),
+    rows UInt64
+) ENGINE = MergeTree ORDER BY ts;
+
+CREATE TABLE IF NOT EXISTS churn_1m (
+    minute    DateTime('UTC') CODEC(Delta, ZSTD(1)),
+    collector LowCardinality(String),
+    peer_id   LowCardinality(String),
+    family    LowCardinality(String),
+    announces UInt64,
+    withdraws UInt64
+)
+ENGINE = SummingMergeTree
+PARTITION BY toYYYYMM(minute)
+ORDER BY (minute, collector, peer_id, family);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS churn_1m_mv TO churn_1m AS
+SELECT toStartOfMinute(changed_at) AS minute, collector, peer_id, family,
+       countIf(withdrawn = 0) AS announces, countIf(withdrawn = 1) AS withdraws
+FROM route_events
+GROUP BY minute, collector, peer_id, family;
+
+-- Which AS originated a prefix, and since when. Baseline for hijack detection.
+CREATE TABLE IF NOT EXISTS prefix_origins (
+    family      LowCardinality(String),
+    prefix_addr IPv6,
+    prefix_len  UInt8,
+    origin_as   UInt32,
+    first_seen  SimpleAggregateFunction(min, DateTime64(6, 'UTC')),
+    last_seen   SimpleAggregateFunction(max, DateTime64(6, 'UTC'))
+)
+ENGINE = AggregatingMergeTree
+ORDER BY (family, prefix_addr, prefix_len, origin_as);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS prefix_origins_mv TO prefix_origins AS
+SELECT family, prefix_addr, prefix_len, origin_as, min(changed_at) AS first_seen, max(changed_at) AS last_seen
+FROM route_events
+WHERE withdrawn = 0 AND origin_as != 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
+GROUP BY family, prefix_addr, prefix_len, origin_as;
+
+-- Table sizes, sampled every minute.
+CREATE TABLE IF NOT EXISTS rib_counts (
+    ts        DateTime('UTC') CODEC(Delta, ZSTD(1)),
+    collector LowCardinality(String),
+    peer_id   LowCardinality(String),
+    family    LowCardinality(String),
+    routes    UInt64,
+    standby   UInt8 -- Another collector speaks for this view.
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(ts)
+ORDER BY (ts, collector, peer_id, family);
+
+-- What monitors measured, for comparison with the past and for charts.
+CREATE TABLE IF NOT EXISTS monitor_values (
+    monitor Int64,
+    ts      DateTime('UTC') CODEC(DoubleDelta, ZSTD),
+    subject LowCardinality(String),
+    value   Float64 CODEC(Gorilla, ZSTD)
+) ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (monitor, subject, ts);
+
+-- What public vantage points said about the prefixes that monitors follow.
+CREATE TABLE IF NOT EXISTS outside_updates (
+    ts          DateTime64(3, 'UTC') CODEC(Delta, ZSTD),
+    prefix_addr IPv6,
+    prefix_len  UInt8,
+    withdrawn   UInt8,
+    collector   LowCardinality(String),
+    peer        LowCardinality(String),
+    peer_as     UInt32,
+    path        Array(UInt32) CODEC(ZSTD)
+) ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (prefix_addr, prefix_len, ts);

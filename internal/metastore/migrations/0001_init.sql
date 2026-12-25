@@ -1,0 +1,335 @@
+CREATE TABLE users (
+    id            bigserial PRIMARY KEY,
+    username      text NOT NULL UNIQUE CHECK (username = lower(username)),
+    password_hash text NOT NULL,
+    role          text NOT NULL CHECK (role IN ('viewer', 'operator', 'admin')),
+    disabled      boolean NOT NULL DEFAULT false,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    last_login_at timestamptz
+);
+
+-- Only hashes of tokens are stored, so a copy of this table opens nothing.
+CREATE TABLE sessions (
+    token_hash bytea PRIMARY KEY,
+    user_id    bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_seen  timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX sessions_user ON sessions (user_id);
+
+CREATE TABLE api_keys (
+    id           bigserial PRIMARY KEY,
+    name         text NOT NULL,
+    hint         text NOT NULL,
+    key_hash     bytea NOT NULL UNIQUE,
+    role         text NOT NULL CHECK (role IN ('viewer', 'operator')),
+    created_by   text NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    expires_at   timestamptz NOT NULL,
+    last_used_at timestamptz,
+    revoked_at   timestamptz
+);
+
+CREATE TABLE vrfs (
+    id          bigserial PRIMARY KEY,
+    name        text NOT NULL UNIQUE,
+    description text NOT NULL DEFAULT '',
+    customer    text NOT NULL DEFAULT '',
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX vrfs_name ON vrfs (lower(name));
+
+CREATE TABLE vrf_targets (
+    vrf_id    bigint NOT NULL REFERENCES vrfs ON DELETE CASCADE,
+    rt        text NOT NULL,
+    direction text NOT NULL CHECK (direction IN ('import', 'export')),
+    PRIMARY KEY (vrf_id, direction, rt)
+);
+CREATE INDEX vrf_targets_rt ON vrf_targets (rt);
+
+CREATE TABLE collectors (
+    id           text PRIMARY KEY,
+    location     text NOT NULL DEFAULT '',
+    version      text NOT NULL DEFAULT '',
+    remote_addr  text NOT NULL DEFAULT '',
+    boot_id      bigint NOT NULL,
+    connected_at timestamptz NOT NULL DEFAULT now(),
+    last_seen    timestamptz NOT NULL DEFAULT now(),
+    connected    boolean NOT NULL DEFAULT true,
+    -- Revisions of the managed configuration: last sent, and last put to use.
+    config_sent    text NOT NULL DEFAULT '',
+    config_applied text NOT NULL DEFAULT '',
+    config_problem text NOT NULL DEFAULT ''
+);
+
+-- Routers that collectors accept. An address may be a range, whose routers
+-- then need no entry of their own.
+CREATE TABLE neighbors (
+    id           bigserial PRIMARY KEY,
+    protocol     text NOT NULL CHECK (protocol IN ('bgp', 'bmp')),
+    name         text NOT NULL,
+    description  text NOT NULL,
+    address      text NOT NULL,
+    location     text NOT NULL,
+    collectors   text[] NOT NULL, -- Empty means all of them.
+    enabled      boolean NOT NULL,
+    asn          bigint NOT NULL,
+    local_asn    bigint NOT NULL,
+    password     bytea, -- Encrypted.
+    families     text[] NOT NULL,
+    addresses    text[] NOT NULL,
+    add_path     boolean NOT NULL,
+    hold_time    int NOT NULL,
+    connect      boolean NOT NULL,
+    port         int NOT NULL,
+    ttl_security int NOT NULL,
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX neighbors_address ON neighbors (address);
+
+-- Where routers stand, by the address they connect from.
+CREATE TABLE locations (
+    id         bigserial PRIMARY KEY,
+    name       text NOT NULL UNIQUE,
+    ranges     text[] NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- What the operator calls an AS, or a range of them. The narrowest one applies.
+CREATE TABLE as_names (
+    id          bigserial PRIMARY KEY,
+    first       bigint NOT NULL,
+    last        bigint NOT NULL,
+    name        text NOT NULL,
+    description text NOT NULL,
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    CHECK (first <= last),
+    UNIQUE (first, last)
+);
+
+-- The public list, replaced as a whole.
+CREATE TABLE public_as_names (
+    asn  bigint PRIMARY KEY,
+    name text NOT NULL
+);
+CREATE TABLE public_as_names_load (
+    one       boolean PRIMARY KEY DEFAULT true CHECK (one),
+    loaded_at timestamptz NOT NULL
+);
+
+CREATE TABLE peers (
+    collector   text NOT NULL REFERENCES collectors ON DELETE CASCADE,
+    id          text NOT NULL,
+    source      text NOT NULL,
+    router      text NOT NULL,
+    router_name text NOT NULL,
+    address     text NOT NULL,
+    asn         bigint NOT NULL,
+    local_asn   bigint NOT NULL,
+    bgp_id      text NOT NULL,
+    vrf_rd      text NOT NULL,
+    rib         text NOT NULL,
+    families    text[] NOT NULL,
+    addresses   text[] NOT NULL DEFAULT '{}',
+    location    text NOT NULL DEFAULT '',
+    -- What is watched, whichever collector does it.
+    view        text NOT NULL,
+    up          boolean NOT NULL,
+    since       timestamptz NOT NULL,
+    session_id  bigint NOT NULL,
+    flaps       bigint NOT NULL DEFAULT 0,
+    down_reason text NOT NULL DEFAULT '',
+    -- False from session start until routes of earlier sessions are gone.
+    synced      boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (collector, id)
+);
+CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
+
+CREATE INDEX peers_view ON peers (view);
+
+-- Routers may peer with several collectors for redundancy, which then see the
+-- same view. The live table holds every copy, but history is written from one,
+-- the speaker, so that redundancy does not multiply storage. A row says who
+-- spoke from when on. recorded turns true once a new speaker's table has been
+-- copied into history.
+CREATE TABLE speakers (
+    view      text NOT NULL,
+    since     timestamptz NOT NULL,
+    collector text NOT NULL,
+    peer_id   text NOT NULL,
+    recorded  boolean NOT NULL,
+    PRIMARY KEY (view, since)
+);
+CREATE INDEX speakers_unrecorded ON speakers (since) WHERE NOT recorded;
+
+CREATE VIEW peer_views AS
+SELECT p.*, coalesce(s.collector, p.collector) AS speaker, count(*) FILTER (WHERE live) OVER (PARTITION BY p.view) AS live_copies
+FROM (SELECT p.*, p.up AND c.connected AND c.last_seen > now() - interval '90 seconds' AS live
+      FROM peers p JOIN collectors c ON c.id = p.collector) p
+LEFT JOIN LATERAL (SELECT collector FROM speakers s WHERE s.view = p.view ORDER BY since DESC LIMIT 1) s ON true;
+
+CREATE TABLE peer_events (
+    id        bigserial PRIMARY KEY,
+    ts        timestamptz NOT NULL,
+    collector text NOT NULL,
+    peer_id   text NOT NULL,
+    up        boolean NOT NULL,
+    reason    text NOT NULL DEFAULT '',
+    stored_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (collector, peer_id, ts, up)
+);
+
+CREATE TABLE anomalies (
+    id          bigserial PRIMARY KEY,
+    fingerprint text NOT NULL,
+    kind        text NOT NULL,
+    severity    text NOT NULL CHECK (severity IN ('critical', 'warning', 'info')),
+    title       text NOT NULL,
+    family      text NOT NULL DEFAULT '',
+    nlri        text NOT NULL DEFAULT '',
+    rd          text NOT NULL DEFAULT '',
+    collector   text NOT NULL DEFAULT '',
+    peer_id     text NOT NULL DEFAULT '',
+    details     jsonb NOT NULL DEFAULT '{}',
+    status      text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged', 'resolved')),
+    first_seen  timestamptz NOT NULL,
+    last_seen   timestamptz NOT NULL,
+    occurrences bigint NOT NULL DEFAULT 1,
+    updated_by  text NOT NULL DEFAULT '',
+    note        text NOT NULL DEFAULT ''
+);
+-- One live record per problem; a recurrence after resolution is a new one.
+CREATE UNIQUE INDEX anomalies_live ON anomalies (fingerprint) WHERE status != 'resolved';
+CREATE INDEX anomalies_recent ON anomalies (last_seen DESC, id DESC);
+
+-- What the detectors look for. A kind without a row is on.
+CREATE TABLE anomaly_kinds (
+    kind       text PRIMARY KEY,
+    enabled    boolean NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Many networks use several exits for each location on purpose.
+INSERT INTO anomaly_kinds (kind, enabled, updated_by) VALUES ('location-outlier', false, '');
+
+-- Conditions that people define. What they find becomes anomalies.
+CREATE TABLE monitors (
+    id         bigserial PRIMARY KEY,
+    name       text NOT NULL UNIQUE,
+    enabled    boolean NOT NULL,
+    kind       text NOT NULL CHECK (kind IN ('threshold', 'change', 'expect', 'public')),
+    severity   text NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+    config     jsonb NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Apart, because it changes every minute and nobody needs to hear about it.
+CREATE TABLE monitor_runs (
+    id         bigint PRIMARY KEY REFERENCES monitors ON DELETE CASCADE,
+    last_run   timestamptz,
+    last_error text NOT NULL DEFAULT ''
+);
+
+-- What may be asked of sources outside. Without a row, nothing.
+CREATE TABLE lookup_policy (
+    one           boolean PRIMARY KEY DEFAULT true CHECK (one),
+    allow_private boolean NOT NULL DEFAULT false,
+    ranges        cidr[] NOT NULL DEFAULT '{}',
+    enabled       text[] NOT NULL DEFAULT '{}',
+    updated_by    text NOT NULL,
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every status change of an anomaly, for alert rules to follow.
+CREATE TABLE anomaly_events (
+    id         bigserial PRIMARY KEY,
+    anomaly_id bigint NOT NULL REFERENCES anomalies ON DELETE CASCADE,
+    status     text NOT NULL,
+    stored_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX anomaly_events_anomaly ON anomaly_events (anomaly_id);
+CREATE FUNCTION record_anomaly_event() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO anomaly_events (anomaly_id, status) VALUES (NEW.id, NEW.status);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER anomaly_opened AFTER INSERT ON anomalies FOR EACH ROW EXECUTE FUNCTION record_anomaly_event();
+CREATE TRIGGER anomaly_changed AFTER UPDATE OF status ON anomalies FOR EACH ROW
+    WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION record_anomaly_event();
+
+CREATE TABLE alert_destinations (
+    id         bigserial PRIMARY KEY,
+    name       text NOT NULL UNIQUE,
+    kind       text NOT NULL CHECK (kind IN ('webhook', 'kafka')),
+    summary    text NOT NULL, -- Host or topic, safe to show.
+    config     bytea NOT NULL, -- Encrypted; webhook URLs often contain a token.
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE alert_rules (
+    id             bigserial PRIMARY KEY,
+    name           text NOT NULL UNIQUE,
+    enabled        boolean NOT NULL,
+    source         text NOT NULL CHECK (source IN ('anomaly', 'session', 'route')),
+    selector       jsonb NOT NULL,
+    destination_id bigint REFERENCES alert_destinations,
+    created_by     text NOT NULL,
+    -- Position in the source. It only moves after a successful delivery.
+    cursor_at      timestamptz NOT NULL DEFAULT now(),
+    cursor_id      numeric(20) NOT NULL DEFAULT 0,
+    delivered      bigint NOT NULL DEFAULT 0,
+    last_delivery  timestamptz,
+    failures       integer NOT NULL DEFAULT 0,
+    next_attempt   timestamptz NOT NULL DEFAULT now(),
+    last_error     text NOT NULL DEFAULT ''
+);
+
+-- What rules raised, for the page that shows it live.
+CREATE TABLE alert_log (
+    id          bigserial PRIMARY KEY,
+    rule_id     bigint NOT NULL,
+    rule        text NOT NULL,
+    destination text NOT NULL,
+    type        text NOT NULL,
+    status      text NOT NULL,
+    severity    text NOT NULL,
+    title       text NOT NULL,
+    ts          timestamptz NOT NULL,
+    about       text NOT NULL,
+    anomaly_id  bigint NOT NULL
+);
+CREATE INDEX alert_log_ts ON alert_log (ts);
+
+CREATE TABLE audit_log (
+    id     bigserial PRIMARY KEY,
+    ts     timestamptz NOT NULL DEFAULT now(),
+    actor  text NOT NULL,
+    action text NOT NULL,
+    target text NOT NULL DEFAULT '',
+    ip     text NOT NULL DEFAULT '',
+    detail jsonb NOT NULL DEFAULT '{}'
+);
+
+-- Tells every server that something changed, so that open pages can follow.
+CREATE FUNCTION announce_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('bgpx_live', json_build_object('topic', TG_ARGV[0])::text);
+    RETURN NULL;
+END $$;
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON peers FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON as_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_as_names_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrfs FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrf_targets FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON alert_destinations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON alert_rules FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');

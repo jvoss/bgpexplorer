@@ -1,19 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
-import { type AlertDestination, call, client, type Rule, type RuleInput } from "../lib/api";
+import { type AlertDestination, type AlertLogEntry, call, client, type Rule, type RuleInput } from "../lib/api";
 import { KINDS } from "../lib/bgp";
-import { ago, count } from "../lib/format";
+import { ago, count, plural, stamp } from "../lib/format";
+import { monitorsQuery } from "../lib/queries";
+import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
 import { Confirm, Dialog, Empty, errorText, Load, Notice, SelectField, Status, Table, TextField } from "../ui/base";
+import { SEVERITY, tone } from "./Anomalies";
 
 const SOURCES = [
-  ["anomaly", "Anomalies"],
+  ["anomaly", "Anomalies and monitors"],
   ["session", "Router sessions"],
   ["route", "Route changes"],
 ] as const;
 
 const EVENTS: Record<RuleInput["source"], string[]> = {
-  anomaly: ["opened", "acknowledged", "resolved", "reopened"],
+  anomaly: ["open", "acknowledged", "resolved"],
   session: ["up", "down"],
   route: ["announce", "withdraw"],
 };
@@ -24,6 +27,7 @@ export function describeRule(r: Pick<Rule, "source" | "selector">): string {
     s.events?.length ? s.events.join(" or ") : "every event",
     s.kinds?.length ? `kinds ${s.kinds.join(", ")}` : "",
     s.min_severity ? `at least ${s.min_severity}` : "",
+    s.monitors?.length ? `from ${plural(s.monitors.length, "monitor")}` : "",
     s.routers?.length ? `on ${s.routers.join(", ")}` : "",
     s.query ? `matching ${s.query}` : "",
   ];
@@ -43,9 +47,13 @@ function RuleForm({
 }) {
   const [name, setName] = useState(rule?.name ?? "");
   const [source, setSource] = useState<RuleInput["source"]>(rule?.source ?? "anomaly");
-  const [destination, setDestination] = useState(String(rule?.destination_id ?? destinations[0]?.id ?? ""));
+  const [destination, setDestination] = useState(
+    String(rule === undefined ? (destinations[0]?.id ?? "") : (rule.destination_id ?? "")),
+  );
   const [events, setEvents] = useState<string[]>(rule?.selector.events ?? []);
   const [kinds, setKinds] = useState<string[]>(rule?.selector.kinds ?? []);
+  const [monitors, setMonitors] = useState<number[]>(rule?.selector.monitors ?? []);
+  const known = useQuery(monitorsQuery);
   const [severity, setSeverity] = useState<string>(rule?.selector.min_severity ?? "");
   const [routers, setRouters] = useState((rule?.selector.routers ?? []).join(" "));
   const [q, setQ] = useState(rule?.selector.query ?? "");
@@ -55,11 +63,18 @@ function RuleForm({
       const selector: RuleInput["selector"] = {
         ...(events.length > 0 && { events }),
         ...(source === "anomaly" && kinds.length > 0 && { kinds }),
+        ...(source === "anomaly" && monitors.length > 0 && { monitors }),
         ...(source === "anomaly" && severity !== "" && { min_severity: severity as "info" }),
         ...(source !== "anomaly" && split(routers).length > 0 && { routers: split(routers) }),
         ...(source === "route" && { query: q }),
       };
-      const body = { name, source, destination_id: Number(destination), enabled: rule?.enabled ?? true, selector };
+      const body = {
+        name,
+        source,
+        ...(destination !== "" && { destination_id: Number(destination) }),
+        enabled: rule?.enabled ?? true,
+        selector,
+      };
       return rule === undefined
         ? call(client.POST("/api/v1/alerts/rules", { body }))
         : call(client.PUT("/api/v1/alerts/rules/{id}", { params: { path: { id: rule.id } }, body }));
@@ -110,6 +125,23 @@ function RuleForm({
               ]}
               onChange={setSeverity}
             />
+            {(known.data?.items.length ?? 0) > 0 && (
+              <fieldset className="kinds">
+                <legend>Only from these monitors (none means everything)</legend>
+                {known.data?.items.map((m) => (
+                  <label key={m.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={monitors.includes(m.id)}
+                      onChange={() =>
+                        setMonitors(monitors.includes(m.id) ? monitors.filter((x) => x !== m.id) : [...monitors, m.id])
+                      }
+                    />{" "}
+                    {m.name}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <fieldset className="kinds">
               <legend>Kinds (none means all)</legend>
               {Object.entries(KINDS).map(([k, v]) => (
@@ -141,7 +173,7 @@ function RuleForm({
         <SelectField
           label="Send to"
           value={destination}
-          options={destinations.map((d) => [String(d.id), d.name] as const)}
+          options={[["", "This page only"], ...destinations.map((d) => [String(d.id), d.name] as const)]}
           onChange={setDestination}
         />
         <div className="actions">
@@ -157,18 +189,37 @@ function RuleForm({
   );
 }
 
+type Format = keyof typeof FORMATS;
+const FORMATS = {
+  json: { name: "Webhook, JSON", url: "https://hooks.example.net/bgp", token: "Bearer token, if it needs one" },
+  slack: { name: "Slack or Mattermost", url: "https://hooks.slack.com/services/…", token: "" },
+  teams: { name: "Microsoft Teams", url: "https://….logic.azure.com/workflows/…", token: "" },
+  discord: { name: "Discord", url: "https://discord.com/api/webhooks/…", token: "" },
+  alertmanager: {
+    name: "Prometheus Alertmanager",
+    url: "https://alertmanager.example.net",
+    token: "Bearer token, if it needs one",
+  },
+  alerta: { name: "Alerta", url: "https://alerta.example.net/api", token: "API key" },
+  pagerduty: { name: "PagerDuty", url: "", token: "Integration key" },
+} as const;
+
 function DestinationForm({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"webhook" | "kafka">("webhook");
   const [url, setUrl] = useState("");
-  const [format, setFormat] = useState<"json" | "slack">("json");
+  const [format, setFormat] = useState<Format>("json");
+  const [token, setToken] = useState("");
   const [topic, setTopic] = useState("");
   const queries = useQueryClient();
   const save = useMutation({
     mutationFn: () =>
       call(
         client.POST("/api/v1/alerts/destinations", {
-          body: kind === "webhook" ? { name, kind, url, format } : { name, kind, topic },
+          body:
+            kind === "webhook"
+              ? { name, kind, format, ...(url !== "" && { url }), ...(token !== "" && { token }) }
+              : { name, kind, topic },
         }),
       ),
     onSuccess: () => queries.invalidateQueries({ queryKey: ["destinations"] }),
@@ -203,30 +254,39 @@ function DestinationForm({ onClose }: { onClose: () => void }) {
           label="Type"
           value={kind}
           options={[
-            ["webhook", "Webhook"],
+            ["webhook", "Chat, alerting tool or webhook"],
             ["kafka", "Kafka topic"],
           ]}
           onChange={setKind}
         />
         {kind === "webhook" ? (
           <>
-            <TextField
-              label="URL"
-              type="url"
-              value={url}
-              onChange={setUrl}
-              required
-              placeholder="https://hooks.example.net/bgp"
-            />
             <SelectField
-              label="Format"
+              label="Receiver"
               value={format}
-              options={[
-                ["json", "JSON events"],
-                ["slack", "Slack message"],
-              ]}
+              options={(Object.keys(FORMATS) as Format[]).map((k) => [k, FORMATS[k].name] as const)}
               onChange={setFormat}
             />
+            {FORMATS[format].url !== "" && (
+              <TextField
+                label="URL"
+                type="url"
+                value={url}
+                onChange={setUrl}
+                required
+                placeholder={FORMATS[format].url}
+              />
+            )}
+            {FORMATS[format].token !== "" && (
+              <TextField
+                label={FORMATS[format].token}
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={setToken}
+                required={format === "pagerduty"}
+              />
+            )}
           </>
         ) : (
           <TextField
@@ -340,7 +400,7 @@ function Rules({
       call(
         client.PUT("/api/v1/alerts/rules/{id}", {
           params: { path: { id } },
-          body: { name, source, selector, destination_id, enabled: !enabled },
+          body: { name, source, selector, enabled: !enabled, ...(destination_id !== undefined && { destination_id }) },
         }),
       ),
     onSuccess: refresh,
@@ -376,7 +436,7 @@ function Rules({
           { head: "Name", cell: (r) => r.name },
           { head: "Watches", cell: (r) => SOURCES.find(([s]) => s === r.source)?.[1] },
           { head: "Selects", wide: true, cell: (r) => describeRule(r) },
-          { head: "Sends to", cell: (r) => destinations.find((d) => d.id === r.destination_id)?.name },
+          { head: "Sends to", cell: (r) => destinations.find((d) => d.id === r.destination_id)?.name ?? "This page" },
           {
             head: "State",
             cell: (r) =>
@@ -423,6 +483,60 @@ function Rules({
   );
 }
 
+/** Alerts as they fire. The server pushes them, so there is nothing to reload. */
+function Log({ rules }: { rules: number }) {
+  const [opened] = useState(() => Date.now());
+  const [query, pages] = useServerPages<AlertLogEntry>(["alert-log"], (cursor, limit) =>
+    call(client.GET("/api/v1/alerts/log", { params: { query: { before: Number(cursor), limit } } })).then((l) => ({
+      items: l.items,
+      next: l.items.length === limit ? String(l.items.at(-1)?.id ?? 0) : undefined,
+    })),
+  );
+  if (rules === 0) return null;
+  return (
+    <section>
+      <h2>Live</h2>
+      <Load of={query}>
+        {(l) =>
+          l.items.length === 0 && pages.back === undefined ? (
+            <Empty title="No alert so far">
+              <p>The next one appears here by itself.</p>
+            </Empty>
+          ) : (
+            <Table<AlertLogEntry>
+              label="Alerts"
+              rows={l.items}
+              id={(a) => a.id}
+              pages={pages}
+              columns={[
+                {
+                  head: "State",
+                  cell: (a) =>
+                    a.status === "resolved" ? (
+                      <Status tone="good">Over</Status>
+                    ) : (
+                      <Status tone={tone(a.severity)}>{a.status === "event" ? "Event" : SEVERITY[a.severity]}</Status>
+                    ),
+                },
+                {
+                  head: "Alert",
+                  wide: true,
+                  cell: (a) => (
+                    <span className={new Date(a.time).getTime() > opened ? "fresh" : undefined}>{a.title}</span>
+                  ),
+                },
+                { head: "Rule", cell: (a) => a.rule },
+                { head: "Sent to", cell: (a) => a.destination ?? "This page" },
+                { head: "Time", cell: (a) => stamp(a.time) },
+              ]}
+            />
+          )
+        }
+      </Load>
+    </section>
+  );
+}
+
 export function Alerts() {
   const admin = useCan("admin");
   const operator = useCan("operator");
@@ -440,16 +554,17 @@ export function Alerts() {
     <>
       <div className="head">
         <h1>Alerts</h1>
-        <p>Rules pick events and send them to a webhook or a Kafka topic.</p>
+        <p>Rules pick what matters, show it here as it happens, and send it on.</p>
       </div>
       {form === "destination" && <DestinationForm onClose={() => setForm(undefined)} />}
       {form !== undefined && form !== "destination" && (
         <RuleForm rule={form === "rule" ? undefined : form} destinations={known} onClose={() => setForm(undefined)} />
       )}
+      <Log rules={rules.data?.items.length ?? 0} />
       <section>
         <div className="head">
           <h2>Rules</h2>
-          {operator && known.length > 0 && (
+          {operator && (
             <button type="button" className="primary" onClick={() => setForm("rule")}>
               Add rule
             </button>
@@ -459,11 +574,7 @@ export function Alerts() {
           {(l) =>
             l.items.length === 0 ? (
               <Empty title="No rule yet">
-                <p>
-                  {known.length === 0
-                    ? "Add a destination first, then a rule that sends to it."
-                    : "Add a rule to be told about events."}
-                </p>
+                <p>Add a rule to be told about events, on this page or through a destination.</p>
               </Empty>
             ) : (
               <Rules list={l.items} destinations={known} edit={setForm} />
@@ -484,7 +595,11 @@ export function Alerts() {
           {(l) =>
             l.items.length === 0 ? (
               <Empty title="No destination yet">
-                <p>{admin ? "A destination is a webhook URL or a Kafka topic." : "An administrator can add one."}</p>
+                <p>
+                  {admin
+                    ? "Send alerts to Slack, Teams, Discord, Alertmanager, Alerta, PagerDuty, Kafka or any webhook."
+                    : "An administrator can add one."}
+                </p>
               </Empty>
             ) : (
               <Destinations list={l.items} />

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
@@ -200,6 +201,70 @@ func inVRF(f *routestore.Filter, name string, vrf func(string) ([]string, error)
 	}
 	f.RouteTargets = append(f.RouteTargets, rts...)
 	return nil
+}
+
+// attributeTypes lets people search for attributes by name.
+var attributeTypes = map[string]uint8{"otc": 35, "tunnel": 23, "dpath": 36, "attrset": 128, "ls": 29, "bgpsec": 33, "bier": 41, "ext6": 25}
+
+// attribute reads attr:med, attr:otc, attr:35 or attr:35=0000fde8.
+func attribute(f *routestore.Filter, v string) error {
+	name, raw, valued := strings.Cut(strings.ToLower(v), "=")
+	if _, ok := routestore.Presence[name]; ok && !valued {
+		f.Present = append(f.Present, name)
+		return nil
+	}
+	typ, ok := attributeTypes[name]
+	if !ok {
+		n, err := strconv.ParseUint(name, 10, 8)
+		if err != nil {
+			return bad("%q is not an attribute. Use a type number such as attr:35, attr:other for all unusual ones, or one of %s.", v,
+				strings.Join(slices.Sorted(maps.Keys(routestore.Presence)), ", "))
+		}
+		typ = uint8(n)
+	}
+	raw = strings.TrimPrefix(raw, "0x")
+	if strings.Trim(raw, "0123456789abcdef") != "" {
+		return bad("The value after = must be hexadecimal, for example attr:35=0000fde8.")
+	}
+	f.Raw = append(f.Raw, routestore.RawAttribute{Type: typ, Hex: raw})
+	return nil
+}
+
+// compare reads med:100, med:>100 or med:<=100.
+func compare(column string) setter {
+	return func(f *routestore.Filter, v string) error {
+		n := strings.TrimLeft(v, "<>=")
+		op := v[:len(v)-len(n)]
+		if op == "" {
+			op = "="
+		}
+		x, err := strconv.ParseUint(n, 10, 64)
+		if err != nil || !slices.Contains([]string{"=", "<", ">", "<=", ">="}, op) {
+			return bad("%q is not a number to compare with. Use a form like %s:100 or %s:>100.", v, column, column)
+		}
+		f.Numbers = append(f.Numbers, routestore.Comparison{Column: column, Op: op, Value: x})
+		return nil
+	}
+}
+
+func equals(column string) setter {
+	return func(f *routestore.Filter, v string) error {
+		if f.Texts == nil {
+			f.Texts = map[string]string{}
+		}
+		f.Texts[column] = strings.ToLower(v)
+		return nil
+	}
+}
+
+func init() { //nolint:gochecknoinits // the setters are made from the store's list of columns
+	keys["attr"] = attribute
+	for c := range routestore.NumberColumns {
+		keys[c] = compare(c)
+	}
+	for c := range routestore.TextColumns {
+		keys[c] = equals(c)
+	}
 }
 
 type setter func(*routestore.Filter, string) error

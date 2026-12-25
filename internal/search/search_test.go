@@ -111,3 +111,16 @@ func TestLocations(t *testing.T) {
 	_, err = search.Parse("location:BROKEN", names)
 	assert.ErrorIs(t, err, errBroken)
 }
+
+func TestAttributeTerms(t *testing.T) {
+	f, err := search.Parse("attr:med attr:otc attr:99=0xDEad med:>=100 pathlen:<4 localpref:200 encap:VXLAN aggregator:AS1", search.Lookup{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"med"}, f.Present)
+	assert.Equal(t, []routestore.RawAttribute{{Type: 35}, {Type: 99, Hex: "dead"}}, f.Raw)
+	assert.Equal(t, []routestore.Comparison{{Column: "med", Op: ">=", Value: 100}, {Column: "pathlen", Op: "<", Value: 4}, {Column: "localpref", Op: "=", Value: 200}}, f.Numbers)
+	assert.Equal(t, map[string]string{"encap": "vxlan", "aggregator": "as1"}, f.Texts)
+	for _, q := range []string{"attr:nonsense", "attr:300", "attr:35=zz", "med:x", "med:=<3", "med:-1"} {
+		_, err := search.Parse(q, search.Lookup{})
+		require.Error(t, err, q)
+	}
+}

@@ -50,7 +50,10 @@ func TestRoutersDisagree(t *testing.T) {
 	}, peers)
 	v := byName(res)
 	assert.Equal(t, perspective.Exit{Kind: "neighbor", Router: "pe1", NeighborAS: 1299}, v["p1"].Exit)
-	assert.Equal(t, []perspective.Hop{{Router: "p1", Prefix: "8.8.8.0/24", NextHop: "10.0.0.1"}, {Router: "pe1", Prefix: "8.8.8.0/24", NextHop: "10.0.0.1"}}, v["p1"].Trail)
+	assert.Equal(t, []perspective.Hop{
+		{Router: "p1", Basis: perspective.Advertised, Prefix: "8.8.8.0/24", NextHop: "10.0.0.1", Labels: []uint32{}, ASPath: []uint32{1299, 15169}, Paths: 1},
+		{Router: "pe1", Basis: perspective.Advertised, Prefix: "8.8.8.0/24", NextHop: "10.0.0.1", Labels: []uint32{}, ASPath: []uint32{1299, 15169}, Paths: 1},
+	}, v["p1"].Trail)
 	assert.Equal(t, "8.0.0.0/8", v["p2"].Prefix, "each router uses its own longest match")
 	assert.Equal(t, "pe2", v["p2"].Exit.Router)
 	assert.Equal(t, perspective.Advertised, v["p1"].Basis)
