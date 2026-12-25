@@ -52,13 +52,23 @@ func (s *Store) Routes(ctx context.Context, f *Filter, after string, limit int) 
 	if err != nil {
 		return nil, "", err
 	}
-	sql := "SELECT * FROM (" + sub + ") WHERE 1"
+	page := ""
 	if after != "" {
 		c, err := decodeCursor(after)
 		if err != nil {
 			return nil, "", err
 		}
-		sql += " AND " + c.condition(q)
+		page = " AND " + c.condition(q)
+	}
+	sql := "SELECT * FROM (" + sub + ") WHERE 1" + page
+	if f.At.IsZero() && f.Match != MatchLongest {
+		// Choosing the page by key first keeps the wide columns of every other
+		// match from being read. It makes broad searches several times faster.
+		keys, err := s.state(ctx, q, f, sortKey)
+		if err != nil {
+			return nil, "", err
+		}
+		sql += fmt.Sprintf(" AND (%[1]s) IN (SELECT %[1]s FROM (%[2]s) WHERE 1%[3]s ORDER BY %[1]s LIMIT %[4]d)", sortKey, keys, page, limit+1)
 	}
 	if f.Match == MatchLongest {
 		// A VRF imports into one table whatever the family or distinguisher, so
