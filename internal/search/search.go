@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,6 +58,7 @@ func Parse(text string, vrf VRFTargets) (*routestore.Filter, error) {
 	if len(terms) > MaxTerms {
 		return nil, bad("The query has more than %d terms.", MaxTerms)
 	}
+	var tables []string
 	for _, t := range terms {
 		key, value, ok := strings.Cut(t, ":")
 		set, known := keys[strings.ToLower(key)]
@@ -76,11 +78,39 @@ func Parse(text string, vrf VRFTargets) (*routestore.Filter, error) {
 			}
 			continue
 		}
+		if strings.EqualFold(key, "table") {
+			if tables, ok = tableFamilies[strings.ToLower(value)]; !ok {
+				return nil, bad("%q is not a table. Use global, vpn or evpn.", value)
+			}
+			continue
+		}
 		if err := set(f, value); err != nil {
 			return nil, err
 		}
 	}
-	return f, nil
+	return f, limit(f, tables)
+}
+
+// tableFamilies names the kinds of tables that people think in.
+var tableFamilies = map[string][]string{
+	"global": {"ipv4-unicast", "ipv6-unicast", "ipv4-labeled", "ipv6-labeled"},
+	"vpn":    {"vpnv4", "vpnv6"},
+	"evpn":   {"l2vpn-evpn", "l2vpn-vpls"},
+}
+
+func limit(f *routestore.Filter, tables []string) error {
+	if tables == nil {
+		return nil
+	}
+	if len(f.Families) == 0 {
+		f.Families = tables
+		return nil
+	}
+	f.Families = slices.DeleteFunc(f.Families, func(v string) bool { return !slices.Contains(tables, v) })
+	if len(f.Families) == 0 {
+		return bad("That table does not hold routes of this family.")
+	}
+	return nil
 }
 
 func split(text string) ([]string, error) {
@@ -157,8 +187,10 @@ var keys = map[string]setter{
 		return nil
 	},
 	"vrf":       nil, // Handled by inVRF, which needs the catalog.
+	"table":     nil, // Handled by limit, once every family is known.
 	"nlri":      text(func(f *routestore.Filter) *string { return &f.NLRI }),
 	"collector": text(func(f *routestore.Filter) *string { return &f.Collector }),
+	"router":    text(func(f *routestore.Filter) *string { return &f.Router }),
 	"peer":      text(func(f *routestore.Filter) *string { return &f.Router }),
 	"rib":       text(func(f *routestore.Filter) *string { return &f.RIB }),
 	"nh": func(f *routestore.Filter, v string) error {

@@ -1,0 +1,95 @@
+package sim
+
+import (
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/jvoss/bgpexplorer/internal/collector"
+	"github.com/jvoss/bgpexplorer/internal/pki"
+)
+
+// Lab describes the files of a development environment.
+type Lab struct {
+	Dir    string
+	Server string // Host and port where collectors reach the server.
+	Fleet  int
+}
+
+// siteNames spells out the city codes that router names start with.
+var siteNames = map[string]string{
+	"ams": "Amsterdam", "fra": "Frankfurt", "lon": "London", "nyc": "New York", "par": "Paris", "mad": "Madrid", "mil": "Milan", "zrh": "Zurich",
+	"vie": "Vienna", "waw": "Warsaw", "prg": "Prague", "sto": "Stockholm", "cph": "Copenhagen", "dub": "Dublin", "bru": "Brussels", "ber": "Berlin",
+	"ham": "Hamburg", "muc": "Munich", "ash": "Ashburn", "chi": "Chicago", "dal": "Dallas", "mia": "Miami", "lax": "Los Angeles", "sea": "Seattle",
+	"rr1": "Route reflectors",
+}
+
+func siteName(router string) string {
+	code, _, _ := strings.Cut(router, "-")
+	return siteNames[code]
+}
+
+// Write creates certificates and the configuration of two collectors. The
+// first takes every router, the second only the redundant sessions. An
+// existing certificate authority is kept, so that Write can run again.
+func (l Lab) Write() error {
+	keys := filepath.Join(l.Dir, "pki")
+	if _, err := os.Stat(filepath.Join(keys, "ca.crt")); err != nil {
+		if err := pki.InitCA(keys); err != nil {
+			return fmt.Errorf("create certificate authority: %w", err)
+		}
+	}
+	host, _, _ := strings.Cut(l.Server, ":")
+	for name, hosts := range map[string][]string{"server": {host}, "edge-1": nil, "edge-2": nil} {
+		if err := pki.Issue(keys, name, hosts); err != nil {
+			return fmt.Errorf("issue certificate: %w", err)
+		}
+	}
+	for i, city := range []string{"Amsterdam", "Frankfurt"} {
+		if err := l.collector(i, city, keys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l Lab) collector(i int, city, keys string) error {
+	id := fmt.Sprintf("edge-%d", i+1)
+	c := collector.Config{ID: id, Location: city}
+	c.Server.Address, c.Server.CA = l.Server, filepath.Join(keys, "ca.crt")
+	c.Server.Cert, c.Server.Key = filepath.Join(keys, id+".crt"), filepath.Join(keys, id+".key")
+	c.Spool.Dir, c.Spool.MaxBytes = filepath.Join(l.Dir, "spool-"+id), 1<<30
+	c.Metrics.Listen = fmt.Sprintf("0.0.0.0:%d", 9101+i)
+	c.BGP.ASN, c.BGP.RouterID = ASN, fmt.Sprintf("10.255.0.%d", 251+i)
+	c.BGP.Listen = []string{fmt.Sprintf("0.0.0.0:%d", []int{179, 1179}[i])}
+	add := func(name string, src netip.Addr, more ...string) {
+		c.BGP.Neighbors = append(c.BGP.Neighbors, collector.Neighbor{Name: name, Site: siteName(name), Address: src.String(), ASN: ASN, Addresses: more})
+	}
+	for n, s := range sites {
+		src := netip.AddrFrom4([4]byte{127, 0, 1, byte(n + 1)})
+		add(s.name, src, fmt.Sprintf("2001:db8:ffff::aff:%d", n+1))
+		if i == 0 && n < 2 {
+			c.BMP.Routers = append(c.BMP.Routers, collector.BMPRouter{Name: s.name, Site: siteName(s.name), Address: src.String()})
+		}
+	}
+	add("rr1", ip("127.0.1.10"))
+	if i == 0 {
+		c.BMP.Listen = "0.0.0.0:11019"
+		for n := range l.Fleet {
+			name, _ := FleetRouter(n)
+			add(name, FleetSource(n))
+		}
+	}
+	b, err := yaml.Marshal(&c)
+	if err != nil {
+		return fmt.Errorf("encode collector configuration: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Dir, id+".yaml"), b, 0o600); err != nil {
+		return fmt.Errorf("write collector configuration: %w", err)
+	}
+	return nil
+}

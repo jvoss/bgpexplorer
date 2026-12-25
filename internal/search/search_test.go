@@ -77,3 +77,19 @@ func FuzzParse(f *testing.F) {
 	f.Add(`path:"^65001" vrf:RED 10.0.0.0/8`)
 	f.Fuzz(func(_ *testing.T, q string) { _, _ = search.Parse(q, vrfs) })
 }
+
+func TestTables(t *testing.T) {
+	r, err := search.Parse("router:pe1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "pe1", r.Router)
+	f, err := search.Parse("table:vpn 10.0.0.1", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"vpnv4", "vpnv6"}, f.Families)
+	f, err = search.Parse("family:vpnv6 table:VPN family:ipv4-unicast", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"vpnv6"}, f.Families)
+	_, err = search.Parse("family:vpnv6 table:global", nil)
+	require.ErrorContains(t, err, "does not hold")
+	_, err = search.Parse("table:x", nil)
+	assert.ErrorContains(t, err, "not a table")
+}

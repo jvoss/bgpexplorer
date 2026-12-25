@@ -130,3 +130,31 @@ func TestCatalog(t *testing.T) {
 	assert.Contains(t, string(b), "64500:1001")
 	assert.NotContains(t, string(b), "7777")
 }
+
+func TestFleetOfRedundantRouters(t *testing.T) {
+	a, b := &testbgp.Recorder{}, &testbgp.Recorder{}
+	first, _ := stations(t, a)
+	second, _ := stations(t, b)
+	n := sim.NewNetwork(sim.Config{BGP: first, Second: second, Prefixes: 20, Fleet: 45, VPNs: 20, Log: quiet})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { n.Run(ctx); close(done) }()
+	testbgp.Eventually(t, "the fleet", func() bool { return len(a.Ups()) == 7+45 })
+	testbgp.Eventually(t, "the redundant sessions", func() bool { return len(b.Ups()) == 7 })
+	testbgp.Eventually(t, "a customer route", func() bool {
+		for _, r := range b.All() {
+			if strings.Contains(strings.Join(r.Attrs.GetRouteTargets(), " "), "64500:100019") {
+				return true
+			}
+		}
+		return false
+	})
+	cancel()
+	<-done
+	vs := sim.Customers(1000)
+	names := map[string]bool{}
+	for i := range vs {
+		names[vs[i].Name] = true
+	}
+	assert.Len(t, names, 1000)
+}

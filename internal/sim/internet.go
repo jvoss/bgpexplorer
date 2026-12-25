@@ -165,7 +165,7 @@ type choice struct {
 
 // best decides like a router at the site: local preference, path length,
 // external over internal, then the nearest exit.
-func (w *Internet) best(d *destination, at int) (choice, bool) {
+func (w *Internet) best(d *destination, atX, atY float64) (choice, bool) {
 	var win choice
 	score := math.Inf(1)
 	for s := range sites {
@@ -174,7 +174,7 @@ func (w *Internet) best(d *destination, at int) (choice, bool) {
 			if p == nil {
 				continue
 			}
-			dist := math.Hypot(sites[s].x-sites[at].x, sites[s].y-sites[at].y) + float64(e)/10
+			dist := math.Hypot(sites[s].x-atX, sites[s].y-atY) + float64(e)/10
 			if v := -1e9*float64(x.localPref) + 1e4*float64(len(p)) + dist; v < score {
 				score, win = v, choice{s, e, p}
 			}
@@ -241,16 +241,19 @@ func (v view) Get(key int) []Route {
 }
 
 // decided calls f with a consistent view of link state.
-func (w *Internet) decided(d *destination, at int) (choice, bool) {
+func (w *Internet) decided(d *destination, x, y float64) (choice, bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	return w.best(d, at)
+	return w.best(d, x, y)
 }
 
 // Selected is what a site chose, as it tells an iBGP neighbor.
-func (w *Internet) Selected(at int) Table {
+func (w *Internet) Selected(at int) Table { return w.SelectedFrom(sites[at].x, sites[at].y) }
+
+// SelectedFrom is what a router at some place chose.
+func (w *Internet) SelectedFrom(x, y float64) Table {
 	return view{w, func(d *destination) *Attrs {
-		c, ok := w.decided(d, at)
+		c, ok := w.decided(d, x, y)
 		if !ok {
 			return nil
 		}
@@ -261,7 +264,7 @@ func (w *Internet) Selected(at int) Table {
 // LocRIB is what a site chose, with the next hop it uses.
 func (w *Internet) LocRIB(at int) Table {
 	return view{w, func(d *destination) *Attrs {
-		c, ok := w.decided(d, at)
+		c, ok := w.decided(d, sites[at].x, sites[at].y)
 		if !ok {
 			return nil
 		}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,9 @@ type Config struct {
 	Settle    time.Duration // Quiet time before the first incident.
 	Incidents time.Duration // Time between incidents; zero disables them.
 	Log       *slog.Logger
+	Second    string // Another collector that the sites and the reflector also peer with.
+	Fleet     int    // Extra routers, spread over many cities.
+	VPNs      int    // Extra customer VPNs on those routers.
 	// Speed divides the duration of incidents. Zero means one.
 	Speed float64
 }
@@ -70,6 +74,7 @@ func (b both) Get(k int) []Route {
 // address: 127.0.1.1 upward for sites, 127.0.1.10 for the reflector.
 func NewNetwork(cfg Config) *Network {
 	n := &Network{cfg: cfg, Internet: NewInternet(cfg.Prefixes), Services: NewServices()}
+	n.Services.customerRoutes(cfg.VPNs, cfg.Fleet)
 	global := []bgp.Family{bgp.RF_IPv4_UC, bgp.RF_IPv6_UC}
 	vpn := []bgp.Family{bgp.RF_IPv4_VPN, bgp.RF_IPv6_VPN}
 	services := []bgp.Family{bgp.RF_IPv4_VPN, bgp.RF_IPv6_VPN, bgp.RF_EVPN}
@@ -94,8 +99,31 @@ func NewNetwork(cfg Config) *Network {
 	}
 	rr := &Router{Name: "rr1", Source: ip("127.0.1.10"), ID: ip("10.255.0.10"), ASN: ASN, Families: services, Table: n.Services, Log: cfg.Log}
 	n.services = []*Router{rr}
+	if cfg.Second != "" {
+		n.redundant()
+	}
+	n.fleet()
 	n.run = append(n.run, func(ctx context.Context) { rr.Run(ctx, cfg.BGP, rr.BGP) })
 	return n
+}
+
+// redundant repeats the BGP sessions towards the second collector.
+func (n *Network) redundant() {
+	again := func(r *Router) *Router {
+		c := &Router{Name: r.Name, Source: r.Source, ID: r.ID, ASN: r.ASN, Families: r.Families, Table: r.Table, Log: r.Log}
+		n.run = append(n.run, func(ctx context.Context) { c.Run(ctx, n.cfg.Second, c.BGP) })
+		return c
+	}
+	for _, r := range slices.Clone(n.edges) {
+		c := again(r)
+		n.edges, n.views = append(n.edges, c), append(n.views, c)
+	}
+	n.services = append(n.services, again(n.services[0]))
+}
+
+func (n *Network) addView(r *Router) {
+	n.views = append(n.views, r)
+	n.run = append(n.run, func(ctx context.Context) { r.Run(ctx, n.cfg.BGP, r.BGP) })
 }
 
 // Run plays until the context ends.

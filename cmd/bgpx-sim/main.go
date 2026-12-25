@@ -40,11 +40,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 	flag.Float64Var(&cfg.Churn, "churn", 5, "destinations that change per second")
 	flag.DurationVar(&cfg.Settle, "settle", 12*time.Minute, "quiet time before the first incident")
 	flag.DurationVar(&cfg.Incidents, "incidents", time.Minute, "time between staged incidents, 0 for none")
+	flag.StringVar(&cfg.Second, "bgp2", "", "second collector `address` for redundant sessions")
+	flag.IntVar(&cfg.Fleet, "fleet", 0, "extra routers, from 127.0.16.0 upward")
+	flag.IntVar(&cfg.VPNs, "vpns", 0, "extra customer VPNs on those routers")
 	roas := flag.String("roas", "", "write matching RPKI data to this `file`")
 	api := flag.String("api", "", "server `URL` to load the VRF catalog into; reads SIM_USER and SIM_PASSWORD")
 	load := flag.Int("load", 0, "instead, send this many routes from each router")
 	routers := flag.Int("routers", 4, "routers in a load test")
+	lab := flag.String("lab", "", "instead, write certificates and collector configurations for a lab to this `directory`")
+	server := flag.String("server", "server:7443", "server `address` for those collectors")
 	flag.Parse()
+	if *lab != "" {
+		return sim.Lab{Dir: *lab, Server: *server, Fleet: cfg.Fleet}.Write()
+	}
 	if *load > 0 {
 		sim.Load(ctx, cfg.BGP, *routers, *load, log)
 		return nil
@@ -58,7 +66,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if *api != "" {
 		go func() {
 			for ctx.Err() == nil {
-				err := seed(ctx, strings.TrimRight(*api, "/"))
+				err := seed(ctx, strings.TrimRight(*api, "/"), cfg.VPNs)
 				if err == nil {
 					log.Info("loaded the VRF catalog")
 					return
@@ -92,7 +100,7 @@ func writeROAs(n *sim.Network, path string) error {
 	return nil
 }
 
-func seed(ctx context.Context, api string) error {
+func seed(ctx context.Context, api string, vpns int) error {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return fmt.Errorf("create cookie jar: %w", err)
@@ -129,7 +137,7 @@ func seed(ctx context.Context, api string) error {
 		Export      []string `json:"export_targets"`
 	}
 	var vrfs []vrf
-	for _, v := range sim.Catalog() {
+	for _, v := range append(sim.Catalog(), sim.Customers(vpns)...) {
 		vrfs = append(vrfs, vrf{v.Name, v.Description, v.Customer, v.Import, v.Export})
 	}
 	return post("/api/v1/vrfs/import", map[string]any{"vrfs": vrfs})
