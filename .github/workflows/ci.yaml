@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 } # With tags, for the schema check.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -28,6 +28,8 @@ jobs:
         run: |
           go run ./cmd/bgpx-server openapi | diff web/openapi.yaml -
           (cd web && npm run gen) && git diff --exit-code web/src/gen
+      - name: The schema of the last release is unchanged
+        run: scripts/schema-frozen
       - name: Shell scripts
         run: grep -lE '^#!.*bash' scripts/* | xargs shellcheck
       - name: Workflows

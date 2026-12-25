@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -370,6 +371,28 @@ func TestOpenErrors(t *testing.T) {
 	require.Error(t, s.Migrate(context.Background(), routestore.Retention{}))
 	require.NoError(t, s.Migrate(context.Background(), routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 60}), "migrations can run again")
 	require.NoError(t, s.Ping(context.Background()))
+}
+
+func TestSchemaFilesRunOnce(t *testing.T) {
+	s, ctx := testdb.Routes(t), t.Context()
+	files := fstest.MapFS{
+		"schema/columns.inc":  {Data: []byte("n UInt8")},
+		"schema/9001_one.sql": {Data: []byte("CREATE TABLE IF NOT EXISTS once ({{columns}}) ENGINE = Memory;\n-- a comment\nINSERT INTO once VALUES (1);")},
+	}
+	count := func() (n uint64) {
+		t.Helper()
+		require.NoError(t, s.Conn().QueryRow(ctx, "SELECT count() FROM once").Scan(&n))
+		return n
+	}
+	require.NoError(t, s.Apply(ctx, files))
+	require.NoError(t, s.Apply(ctx, files))
+	assert.EqualValues(t, 1, count(), "a file that was applied does not run again")
+	files["schema/9002_two.sql"] = &fstest.MapFile{Data: []byte("INSERT INTO once VALUES (2); SELECT broken;")}
+	require.ErrorContains(t, s.Apply(ctx, files), "9002_two.sql")
+	files["schema/9002_two.sql"].Data = []byte("INSERT INTO once VALUES (2)")
+	require.NoError(t, s.Apply(ctx, files), "one that failed runs again")
+	assert.EqualValues(t, 3, count())
+	require.Error(t, s.Apply(ctx, fstest.MapFS{}))
 }
 
 func TestRetention(t *testing.T) {

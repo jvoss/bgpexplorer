@@ -49,7 +49,7 @@ func migrate(ctx context.Context, c *Config, routes *routestore.Store, meta *met
 	if err := meta.Migrate(ctx); err != nil {
 		return err
 	}
-	return routes.Migrate(ctx, c.Retention)
+	return meta.Alone(ctx, func() error { return routes.Migrate(ctx, c.Retention) })
 }
 
 func open(ctx context.Context, c *Config) (*routestore.Store, *metastore.Store, error) {

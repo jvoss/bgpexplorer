@@ -91,6 +91,7 @@ generate: ## Regenerate the API description and the web client
 .PHONY: lint
 lint: ## Run every linter and type checker
 	golangci-lint run ./...
+	scripts/schema-frozen
 	scripts/node npx tsc --noEmit
 	scripts/node npm run lint
 

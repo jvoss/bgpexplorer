@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fails when a schema file that was part of a release has changed. Databases out
+# there have applied it and will not do so again, so a change needs a new file.
+# Before the first release, everything may change.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+release=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || { echo "No release yet: the schema may change."; exit 0; }
+changed=$(git diff --name-only --diff-filter=MDRT --no-renames "$release" -- internal/metastore/migrations internal/routestore/schema)
+if [ -n "$changed" ]; then
+  printf 'These files were released with %s and must stay as they are:\n%s\n' "$release" "$changed" >&2
+  echo "Undo the change, and put it into a new file with the next number." >&2
+  exit 1
+fi
+echo "The schema of $release is unchanged."

@@ -60,8 +60,12 @@ API has changed its shape, `scripts/record URL PASSWORD` records the lab again.
   migration and an entry in `USES` in `web/src/lib/live.tsx`.
 - **Settings** go into `internal/server/config.go` and `docs/SETTINGS.md`. A test
   compares the two.
-- The first release has not happened, so migrations are edited in place. After
-  it, add a new file.
+- **Schema files freeze with a release.** Until the first tag `v…`, edit them in
+  place. After it, add a file with the next number to `metastore/migrations` or
+  `routestore/schema`, and never touch a released one: `scripts/schema-frozen`
+  checks it. Each runs once. While an upgrade rolls out, the old version still
+  runs against the new schema, so add first, and remove in a later release.
+  ClickHouse has no transactions: write statements that can be repeated.
 
 ## Style
 

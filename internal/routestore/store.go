@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,30 +83,14 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
-// Migrate creates missing tables and applies the retention periods.
+// Migrate brings the tables up to date and applies the retention periods. Only
+// one process may do it at a time.
 func (s *Store) Migrate(ctx context.Context, keep Retention) error {
 	if keep.Days < 1 || keep.StatsDays < 1 || keep.DailySnapshots < 1 {
 		return errors.New("retention must be at least one day")
 	}
-	columns, err := schemaFS.ReadFile("schema/columns.inc")
-	if err != nil {
-		return fmt.Errorf("read schema: %w", err)
-	}
-	files, err := fs.Glob(schemaFS, "schema/*.sql")
-	if err != nil {
-		return fmt.Errorf("read schema: %w", err)
-	}
-	sort.Strings(files)
-	for _, f := range files {
-		b, err := schemaFS.ReadFile(f)
-		if err != nil {
-			return fmt.Errorf("read schema: %w", err)
-		}
-		for _, stmt := range statements(strings.ReplaceAll(string(b), "{{columns}}", strings.TrimSpace(string(columns)))) {
-			if err := s.conn.Exec(ctx, stmt); err != nil {
-				return fmt.Errorf("apply %s: %w", f, err)
-			}
-		}
+	if err := s.apply(ctx, schemaFS); err != nil {
+		return err
 	}
 	// The state on the first day of the period needs the snapshot before it,
 	// which can be a week older.
@@ -119,6 +104,46 @@ func (s *Store) Migrate(ctx context.Context, keep Retention) error {
 	} {
 		if err := s.conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s MODIFY TTL toDateTime(%s) + INTERVAL %d DAY", t.table, t.col, t.days)); err != nil {
 			return fmt.Errorf("set retention on %s: %w", t.table, err)
+		}
+	}
+	return nil
+}
+
+// apply runs each schema file once. ClickHouse has no transactions, so a file
+// that failed halfway runs again from its start: every statement must be one
+// that can be repeated, such as CREATE TABLE IF NOT EXISTS.
+func (s *Store) apply(ctx context.Context, from fs.FS) error {
+	if err := s.conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name String, applied_at DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY name"); err != nil {
+		return fmt.Errorf("create migration table: %w", err)
+	}
+	var done []string
+	if err := s.conn.QueryRow(ctx, "SELECT groupArray(name) FROM schema_migrations").Scan(&done); err != nil {
+		return fmt.Errorf("read applied migrations: %w", err)
+	}
+	columns, err := fs.ReadFile(from, "schema/columns.inc")
+	if err != nil {
+		return fmt.Errorf("read schema: %w", err)
+	}
+	files, err := fs.Glob(from, "schema/*.sql")
+	if err != nil {
+		return fmt.Errorf("read schema: %w", err)
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		if slices.Contains(done, f) {
+			continue
+		}
+		b, err := fs.ReadFile(from, f)
+		if err != nil {
+			return fmt.Errorf("read schema: %w", err)
+		}
+		for _, stmt := range statements(strings.ReplaceAll(string(b), "{{columns}}", strings.TrimSpace(string(columns)))) {
+			if err := s.conn.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("apply %s: %w", f, err)
+			}
+		}
+		if err := s.conn.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ({name:String})", clickhouse.Named("name", f)); err != nil {
+			return fmt.Errorf("record %s: %w", f, err)
 		}
 	}
 	return nil

@@ -37,6 +37,7 @@ var (
 // Advisory lock keys.
 const (
 	lockMigrate int64 = 0x62677078_0001
+	lockSchema  int64 = 0x62677078_0004
 	lockLeader  int64 = 0x62677078_0002
 )
 
@@ -105,6 +106,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 			}
 		}
 		return nil
+	})
+}
+
+// Alone runs f while no other process does, waiting for its turn. ClickHouse has
+// no locks, so the changes of its schema take one from here.
+func (s *Store) Alone(ctx context.Context, f func() error) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockSchema); err != nil {
+			return wrap("lock schema", err)
+		}
+		return f()
 	})
 }
 
