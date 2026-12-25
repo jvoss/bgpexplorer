@@ -74,6 +74,13 @@ bmp:
 this file, or be managed in the web interface under "Peering" and through the
 API without a restart. See [Routers](ROUTERS.md).
 
+A collector finds the server by `server.address`, and always opens the connection
+itself. A remote site only has to allow it out to that one port. Routes go up and
+peers come down over the same connection. With several servers, the address is
+that of a load balancer which passes TCP through: any of them with the role
+`ingest` can take any collector. While the connection is down, sessions stay up
+and changes wait in `spool.dir`.
+
 [deploy/collector](../deploy/collector) holds a compose file for a collector on
 a host of its own.
 
