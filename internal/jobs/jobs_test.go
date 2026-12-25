@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
@@ -35,7 +37,11 @@ func TestRunner(t *testing.T) {
 	peer("p2", old).Announce(old, "ipv4-unicast", "", "10.2.0.0/16")
 	peer("p2", old.Add(2*time.Minute)).Announce(old.Add(3*time.Minute), "ipv4-unicast", "", "10.3.0.0/16")
 
-	r := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), log), Retention: time.Hour, Log: log}
+	box, err := alert.NewBox("")
+	require.NoError(t, err)
+	sender, err := alert.NewSender(nil, alert.KafkaConfig{})
+	require.NoError(t, err)
+	r := &jobs.Runner{Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, detect.DefaultConfig(), log), Retention: time.Hour, Log: log}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(runCtx) }()
@@ -58,4 +64,21 @@ func TestRunner(t *testing.T) {
 	again, err := routes.LastKeyframe(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, first, again, "one keyframe per day")
+}
+
+func TestRunnerSurvivesOutages(t *testing.T) {
+	routes, meta := testdb.Routes(t), testdb.Meta(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	r := &jobs.Runner{Routes: routes, Meta: meta, Log: log}
+	require.NoError(t, routes.Close())
+	require.Error(t, r.Keyframe(t.Context(), time.Now()))
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "c", BootID: 1}))
+	require.NoError(t, meta.PeerUp(t.Context(), &metastore.Peer{Collector: "c", ID: "p", Families: []string{}, Since: old, SessionID: old.UnixNano()}))
+	require.Error(t, r.SweepStale(t.Context(), time.Now()))
+	meta.Close()
+	require.Error(t, r.SweepStale(t.Context(), time.Now()))
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	assert.NoError(t, r.Run(ctx), "keeps trying to lead until told to stop")
 }

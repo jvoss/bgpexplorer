@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
 )
@@ -45,6 +46,10 @@ type Config struct {
 	RPKISource    string
 	RPKIRefresh   time.Duration
 	Detect        detect.Config
+
+	SecretKey    string // Encrypts alert destinations.
+	WebhookAllow []netip.Prefix
+	Kafka        alert.KafkaConfig
 }
 
 // reader collects every problem, so that one start shows them all.
@@ -104,6 +109,19 @@ func (r *reader) list(key, def string) []string {
 	return out
 }
 
+func (r *reader) prefixes(key string) []netip.Prefix {
+	list := r.list(key, "")
+	out := make([]netip.Prefix, 0, len(list))
+	for _, p := range list {
+		x, err := netip.ParsePrefix(p)
+		if err != nil {
+			r.errs = append(r.errs, fmt.Errorf("BGPX_%s: %w", key, err))
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 // LoadConfig reads and checks the environment.
 func LoadConfig(get func(string) string) (*Config, error) {
 	r := &reader{get: get}
@@ -137,12 +155,12 @@ func LoadConfig(get func(string) string) (*Config, error) {
 	if len(c.Roles) == 0 {
 		r.errs = append(r.errs, errors.New("BGPX_ROLES must name at least one role"))
 	}
-	for _, p := range r.list("TRUSTED_PROXIES", "") {
-		x, err := netip.ParsePrefix(p)
-		if err != nil {
-			r.errs = append(r.errs, fmt.Errorf("BGPX_TRUSTED_PROXIES: %w", err))
-		}
-		c.TrustedProxies = append(c.TrustedProxies, x)
+	c.TrustedProxies = r.prefixes("TRUSTED_PROXIES")
+	c.WebhookAllow = r.prefixes("WEBHOOK_ALLOW")
+	c.SecretKey = r.str("SECRET_KEY", "")
+	c.Kafka = alert.KafkaConfig{
+		Brokers: r.list("KAFKA_BROKERS", ""), TLS: r.flag("KAFKA_TLS"),
+		Username: r.str("KAFKA_USERNAME", ""), Password: r.str("KAFKA_PASSWORD", ""), Mechanism: r.str("KAFKA_MECHANISM", ""),
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		r.errs = append(r.errs, errors.New("BGPX_TLS_CERT and BGPX_TLS_KEY belong together"))

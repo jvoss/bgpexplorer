@@ -1,0 +1,152 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/server"
+	"github.com/jvoss/bgpexplorer/internal/testdb"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestConfig(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "dsn")
+	require.NoError(t, os.WriteFile(secret, []byte("postgres://x\n"), 0o600))
+	base := map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://x", "BGPX_POSTGRES_DSN_FILE": secret, "BGPX_ROLES": "api, jobs",
+		"BGPX_TRANSIT_FREE_ASNS": "AS174,3356", "BGPX_TRUSTED_PROXIES": "10.0.0.0/8", "BGPX_WEBHOOK_ALLOW": "192.168.0.0/16"}
+	c, err := server.LoadConfig(env(base))
+	require.NoError(t, err)
+	assert.Equal(t, "postgres://x", c.Postgres)
+	assert.Equal(t, []string{"api", "jobs"}, c.Roles)
+	assert.Equal(t, []uint32{174, 3356}, c.Detect.TransitFree)
+	assert.Equal(t, 90, c.Retention)
+
+	_, err = server.LoadConfig(env(map[string]string{
+		"BGPX_ROLES": "api,ingest,cook", "BGPX_RETENTION_DAYS": "0", "BGPX_TRUSTED_PROXIES": "x", "BGPX_TLS_CERT": "x", "BGPX_ALLOW_PLAIN_HTTP": "maybe",
+		"BGPX_TRANSIT_FREE_ASNS": "x", "BGPX_POSTGRES_DSN_FILE": "/nope",
+	}))
+	for _, want := range []string{"cook", "RETENTION_DAYS", "TRUSTED_PROXIES", "belong together", "true or false", "TRANSIT_FREE", "/nope", "CLICKHOUSE_DSN is required", "POSTGRES_DSN is required", "INGEST_CA"} {
+		require.ErrorContains(t, err, want)
+	}
+	base["BGPX_ROLES"] = ","
+	_, err = server.LoadConfig(env(base))
+	assert.ErrorContains(t, err, "at least one role")
+}
+
+func free(t *testing.T) string {
+	t.Helper()
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	return l.Addr().String()
+}
+
+func run(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := server.Main(t.Context(), args, strings.NewReader(stdin), &out, quiet)
+	return out.String(), err
+}
+
+func TestCommands(t *testing.T) {
+	dir := t.TempDir()
+	_, err := run(t, "", "pki", "init", dir)
+	require.NoError(t, err)
+	_, err = run(t, "", "pki", "issue", dir, "server", "127.0.0.1")
+	require.NoError(t, err)
+	out, err := run(t, "", "openapi")
+	require.NoError(t, err)
+	assert.Contains(t, out, "/api/v1/routes/routers")
+	out, err = run(t, "", "version")
+	require.NoError(t, err)
+	assert.NotEmpty(t, out)
+	_, err = run(t, "", "help")
+	require.NoError(t, err)
+	out, err = run(t, "", "user", "create", "x")
+	require.Error(t, err)
+	assert.Contains(t, out, "Usage")
+	_, err = run(t, "", "migrate")
+	require.Error(t, err, "no settings")
+
+	t.Setenv("BGPX_CLICKHOUSE_DSN", testdb.RoutesDSN(t))
+	t.Setenv("BGPX_POSTGRES_DSN", testdb.MetaDSN(t))
+	for k, f := range map[string]string{"CA": "ca.crt", "CERT": "server.crt", "KEY": "server.key"} {
+		t.Setenv("BGPX_INGEST_"+k, filepath.Join(dir, f))
+	}
+	_, err = run(t, "", "migrate")
+	require.NoError(t, err)
+	_, err = run(t, "long enough secret\n", "user", "create", "root", "admin")
+	require.NoError(t, err)
+	_, err = run(t, "another long secret", "user", "create", "root", "admin")
+	require.NoError(t, err, "running it again resets the password")
+	_, err = run(t, "short\n", "user", "create", "bob", "viewer")
+	require.Error(t, err)
+	_, err = run(t, "long enough secret\n", "user", "create", "bob", "king")
+	require.Error(t, err)
+
+	web, metrics := free(t), free(t)
+	t.Setenv("BGPX_HTTP_LISTEN", web)
+	t.Setenv("BGPX_METRICS_LISTEN", metrics)
+	t.Setenv("BGPX_INGEST_LISTEN", free(t))
+	t.Setenv("BGPX_RPKI_SOURCE", filepath.Join(dir, "none.json"))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- server.Main(ctx, nil, strings.NewReader(""), io.Discard, quiet) }()
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+metrics+"/readyz", http.NoBody)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 20*time.Second, 50*time.Millisecond)
+	body := fmt.Sprintf(`{"username":%q,"password":%q}`, "root", "another long secret")
+	assert.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+web+"/api/v1/auth/login", strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}, 5*time.Second, 50*time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+}
+
+func TestStartupFailures(t *testing.T) {
+	c, err := server.LoadConfig(env(map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://127.0.0.1:1/x", "BGPX_POSTGRES_DSN": "postgres://127.0.0.1:1/x", "BGPX_ROLES": "api"}))
+	require.NoError(t, err)
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "PostgreSQL")
+	c.Postgres = testdb.MetaDSN(t)
+	require.Error(t, server.Run(t.Context(), c, quiet))
+	c.ClickHouse, c.SecretKey = testdb.RoutesDSN(t), "short"
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "32 characters")
+	c.SecretKey, c.Kafka.Brokers, c.Kafka.Username, c.Kafka.Mechanism = "", []string{"x"}, "u", "md5"
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "mechanism")
+	c.Kafka.Brokers, c.Roles, c.IngestCA = nil, []string{"ingest"}, "/nope"
+	require.Error(t, server.Run(t.Context(), c, quiet))
+	c.IngestInsecure, c.IngestListen, c.MetricsListen = true, "256.0.0.1:1", "127.0.0.1:0"
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "listen for collectors")
+}

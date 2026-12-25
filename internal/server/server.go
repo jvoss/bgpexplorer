@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
@@ -68,6 +69,15 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	if err := migrate(ctx, c, routes, meta); err != nil {
 		return err
 	}
+	box, err := alert.NewBox(c.SecretKey)
+	if err != nil {
+		return err
+	}
+	sender, err := alert.NewSender(c.WebhookAllow, c.Kafka)
+	if err != nil {
+		return err
+	}
+	defer sender.Close()
 	reg := obs.Registry()
 	validator := &rpki.Validator{}
 	g, ctx := errgroup.WithContext(ctx)
@@ -78,7 +88,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		return obs.Serve(ctx, c.MetricsListen, reg, func(ctx context.Context) error { return errors.Join(meta.Ping(ctx), routes.Ping(ctx)) })
 	})
 	if c.has(RoleAPI) {
-		h := api.New(routes, meta, validator, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
+		h := api.New(api.Deps{Routes: routes, Meta: meta, RPKI: validator, Box: box, Sender: sender}, api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP}, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -89,6 +99,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	}
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
+			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
 			Retention: time.Duration(c.Retention) * 24 * time.Hour, Log: log}
 		g.Go(func() error { return runner.Run(ctx) })
 	}

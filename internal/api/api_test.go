@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
@@ -45,7 +46,11 @@ func setup(t *testing.T) *env {
 	t.Helper()
 	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, keys: map[auth.Role]string{}}
 	cfg := api.Config{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
-	e.h = api.New(e.routes, e.meta, e.rpki, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	box, err := alert.NewBox(strings.Repeat("k", 32))
+	require.NoError(t, err)
+	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
+	require.NoError(t, err)
+	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {
@@ -514,4 +519,48 @@ func TestStorageFailureLeaksNothing(t *testing.T) {
 	w = e.as(auth.Viewer, "GET", "/routes", nil)
 	assert.Equal(t, 503, w.Code)
 	assert.Equal(t, 500, e.do(&req{method: "POST", path: "/api/v1/auth/login", body: map[string]string{"username": "a", "password": "b"}}).Code)
+}
+
+func TestAlerts(t *testing.T) {
+	e := setup(t)
+	status := 200
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer hook.Close()
+	dest := map[string]any{"name": "noc", "kind": "webhook", "url": hook.URL + "/T0KEN"}
+	w := e.as(auth.Admin, "POST", "/alerts/destinations", dest)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var d struct {
+		Destination metastore.AlertDestination
+		Secret      string
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &d))
+	assert.NotEmpty(t, d.Secret)
+	assert.NotContains(t, e.as(auth.Viewer, "GET", "/alerts/destinations", nil).Body.String(), "T0KEN")
+	assert.Equal(t, 409, e.as(auth.Admin, "POST", "/alerts/destinations", dest).Code)
+	assert.Equal(t, 422, e.as(auth.Admin, "POST", "/alerts/destinations", map[string]any{"name": "x", "kind": "webhook", "url": "file:///etc/passwd"}).Code)
+	assert.Equal(t, 409, e.as(auth.Admin, "POST", "/alerts/destinations", map[string]any{"name": "x", "kind": "kafka", "topic": "routes"}).Code)
+
+	path := fmt.Sprintf("/alerts/destinations/%d", d.Destination.ID)
+	assert.JSONEq(t, `{"delivered":true}`, e.as(auth.Admin, "POST", path+"/test", nil).Body.String())
+	status = 500
+	assert.Contains(t, e.as(auth.Admin, "POST", path+"/test", nil).Body.String(), "status 500")
+	assert.Equal(t, 404, e.as(auth.Admin, "POST", "/alerts/destinations/999/test", nil).Code)
+
+	rule := map[string]any{"name": "leaks", "enabled": true, "source": "route", "selector": map[string]any{"query": "within:10.0.0.0/8"}, "destination_id": d.Destination.ID}
+	w = e.as(auth.Operator, "POST", "/alerts/rules", rule)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var r metastore.AlertRule
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r))
+	assert.Equal(t, 409, e.as(auth.Admin, "DELETE", path, nil).Code, "a rule uses it")
+	rule["selector"] = map[string]any{"query": "nonsense"}
+	rp := fmt.Sprintf("/alerts/rules/%d", r.ID)
+	assert.Equal(t, 422, e.as(auth.Operator, "PUT", rp, rule).Code)
+	rule["source"], rule["selector"] = "session", map[string]any{"events": []string{"announce"}}
+	assert.Equal(t, 422, e.as(auth.Operator, "PUT", rp, rule).Code)
+	rule["selector"] = map[string]any{"events": []string{"down"}}
+	assert.Equal(t, 200, e.as(auth.Operator, "PUT", rp, rule).Code)
+	assert.Len(t, get[page[metastore.AlertRule]](e, "/alerts/rules").Items, 1)
+	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", rp, nil).Code)
+	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", path, nil).Code)
+	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", path, nil).Code)
 }

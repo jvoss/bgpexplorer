@@ -23,6 +23,7 @@ var migrationFS embed.FS
 var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("already exists")
+	ErrInUse    = errors.New("still in use")
 )
 
 // Advisory lock keys.
@@ -148,7 +149,7 @@ func wrap(what string, err error) error {
 	}
 	var pe *pgconn.PgError
 	switch {
-	case errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict), errors.Is(err, ErrInUse):
 		return err
 	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNotFound

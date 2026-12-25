@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -25,6 +26,7 @@ type Runner struct {
 	Routes    *routestore.Store
 	Meta      *metastore.Store
 	Detector  *detect.Detector
+	Alerts    *alert.Dispatcher
 	Retention time.Duration
 	Log       *slog.Logger
 }
@@ -65,6 +67,7 @@ func (r *Runner) work(ctx context.Context) {
 	every("sample table sizes", time.Minute, r.Routes.SampleCounts)
 	every("sweep stale routes", time.Minute, r.SweepStale)
 	every("detect anomalies", 30*time.Second, r.Detector.Run)
+	every("send alerts", 5*time.Second, r.Alerts.Run)
 	every("keyframe", 10*time.Minute, r.Keyframe)
 	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
 	every("prune", time.Hour, func(ctx context.Context, _ time.Time) error { return r.Meta.Prune(ctx, r.Retention) })

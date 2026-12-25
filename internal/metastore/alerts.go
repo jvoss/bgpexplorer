@@ -1,0 +1,147 @@
+package metastore
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// AlertDestination is somewhere to send alerts.
+type AlertDestination struct {
+	ID        int64     `db:"id" json:"id"`
+	Name      string    `db:"name" json:"name"`
+	Kind      string    `db:"kind" json:"kind" enum:"webhook,kafka"`
+	Summary   string    `db:"summary" json:"summary" doc:"Host or topic"`
+	Config    []byte    `db:"config" json:"-"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
+}
+
+// Selector picks events. Empty fields do not restrict.
+type Selector struct {
+	Events      []string `json:"events,omitempty" doc:"anomaly: open, acknowledged, resolved. session: up, down. route: announce, withdraw"`
+	Kinds       []string `json:"kinds,omitempty" doc:"Anomaly kinds"`
+	MinSeverity string   `json:"min_severity,omitempty" enum:"info,warning,critical" doc:"Anomalies of at least this severity"`
+	Routers     []string `json:"routers,omitempty" doc:"Router names, for session events"`
+	Query       string   `json:"query,omitempty" maxLength:"1000" doc:"Search terms, for route events"`
+}
+
+// AlertRule sends matching events to a destination.
+type AlertRule struct {
+	ID            int64      `db:"id" json:"id"`
+	Name          string     `db:"name" json:"name"`
+	Enabled       bool       `db:"enabled" json:"enabled"`
+	Source        string     `db:"source" json:"source" enum:"anomaly,session,route"`
+	Selector      Selector   `db:"selector" json:"selector"`
+	DestinationID int64      `db:"destination_id" json:"destination_id"`
+	CreatedBy     string     `db:"created_by" json:"created_by"`
+	CursorAt      time.Time  `db:"cursor_at" json:"-"`
+	CursorID      uint64     `db:"cursor_id" json:"-"`
+	Delivered     int64      `db:"delivered" json:"delivered" doc:"Events delivered so far"`
+	LastDelivery  *time.Time `db:"last_delivery" json:"last_delivery,omitempty"`
+	Failures      int        `db:"failures" json:"failures" doc:"Failed attempts since the last success"`
+	NextAttempt   time.Time  `db:"next_attempt" json:"-"`
+	LastError     string     `db:"last_error" json:"last_error,omitempty"`
+}
+
+const (
+	destinationColumns = "id, name, kind, summary, config, created_at"
+	ruleColumns        = "id, name, enabled, source, selector, destination_id, created_by, cursor_at, cursor_id, delivered, last_delivery, failures, next_attempt, last_error"
+)
+
+// AlertDestinations lists destinations.
+func (s *Store) AlertDestinations(ctx context.Context) ([]AlertDestination, error) {
+	return collect[AlertDestination](ctx, s, "SELECT "+destinationColumns+" FROM alert_destinations ORDER BY name")
+}
+
+// AlertDestination returns one destination.
+func (s *Store) AlertDestination(ctx context.Context, id int64) (AlertDestination, error) {
+	return one[AlertDestination](ctx, s, "SELECT "+destinationColumns+" FROM alert_destinations WHERE id = $1", id)
+}
+
+// CreateAlertDestination adds a destination. Config must be encrypted.
+func (s *Store) CreateAlertDestination(ctx context.Context, d *AlertDestination) (AlertDestination, error) {
+	return one[AlertDestination](ctx, s, "INSERT INTO alert_destinations (name, kind, summary, config) VALUES ($1, $2, $3, $4) RETURNING "+destinationColumns,
+		d.Name, d.Kind, d.Summary, d.Config)
+}
+
+// DeleteAlertDestination removes a destination that no rule uses.
+func (s *Store) DeleteAlertDestination(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM alert_destinations WHERE id = $1", id)
+	var pe *pgconn.PgError
+	switch {
+	case errors.As(err, &pe) && pe.Code == "23503":
+		return ErrInUse
+	case err == nil && tag.RowsAffected() == 0:
+		return ErrNotFound
+	}
+	return wrap("delete destination", err)
+}
+
+// AlertRules lists rules.
+func (s *Store) AlertRules(ctx context.Context) ([]AlertRule, error) {
+	return collect[AlertRule](ctx, s, "SELECT "+ruleColumns+" FROM alert_rules ORDER BY name")
+}
+
+// The start position of a rule is "from now on". It also applies when a rule is
+// enabled again, so that nobody is woken by what happened in between.
+const startAt = `CASE $3 WHEN 'anomaly' THEN (SELECT coalesce(max(id), 0) FROM anomaly_events)
+	WHEN 'session' THEN (SELECT coalesce(max(id), 0) FROM peer_events) ELSE 0 END`
+
+// SaveAlertRule adds a rule, or replaces the one with its ID.
+func (s *Store) SaveAlertRule(ctx context.Context, r *AlertRule) (AlertRule, error) {
+	if r.ID == 0 {
+		return one[AlertRule](ctx, s, `INSERT INTO alert_rules (name, enabled, source, selector, destination_id, created_by, cursor_id)
+			VALUES ($1, $2, $3, $4, $5, $6, `+startAt+`) RETURNING `+ruleColumns, r.Name, r.Enabled, r.Source, r.Selector, r.DestinationID, r.CreatedBy)
+	}
+	return one[AlertRule](ctx, s, `UPDATE alert_rules SET name = $1, enabled = $2, source = $3, selector = $4, destination_id = $5,
+		cursor_at = CASE WHEN enabled AND source = $3 THEN cursor_at ELSE now() END,
+		cursor_id = CASE WHEN enabled AND source = $3 THEN cursor_id ELSE `+startAt+` END,
+		failures = 0, next_attempt = now(), last_error = ''
+		WHERE id = $6 RETURNING `+ruleColumns, r.Name, r.Enabled, r.Source, r.Selector, r.DestinationID, r.ID)
+}
+
+// DeleteAlertRule removes a rule.
+func (s *Store) DeleteAlertRule(ctx context.Context, id int64) error {
+	return s.exec(ctx, "DELETE FROM alert_rules WHERE id = $1", id)
+}
+
+// AdvanceAlertRule moves a rule past what was delivered. It does nothing if
+// the rule was edited meanwhile, because the edit may have moved the cursor.
+func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, at time.Time, id uint64, delivered int) error {
+	_, err := s.pool.Exec(ctx, `UPDATE alert_rules SET cursor_at = $4, cursor_id = $5, delivered = delivered + $6, failures = 0, last_error = '',
+		last_delivery = CASE WHEN $6 > 0 THEN now() ELSE last_delivery END
+		WHERE id = $1 AND cursor_at = $2 AND cursor_id = $3`, r.ID, r.CursorAt, r.CursorID, at, id, delivered)
+	return wrap("advance alert rule", err)
+}
+
+// DelayAlertRule records a failed delivery.
+func (s *Store) DelayAlertRule(ctx context.Context, id int64, delay time.Duration, reason string) error {
+	_, err := s.pool.Exec(ctx, "UPDATE alert_rules SET failures = failures + 1, next_attempt = now() + $2::interval, last_error = $3 WHERE id = $1", id, delay, reason)
+	return wrap("delay alert rule", err)
+}
+
+// AnomalyEvent is a status change of an anomaly.
+type AnomalyEvent struct {
+	EventID     int64  `db:"event_id"`
+	EventStatus string `db:"event_status"`
+	Anomaly
+}
+
+// Rows with a lower ID can still be uncommitted for a moment, so readers that
+// follow an ID leave the newest ones for the next pass.
+const settledRow = "stored_at < now() - interval '2 seconds'"
+
+// AnomalyEventsAfter returns status changes in order.
+func (s *Store) AnomalyEventsAfter(ctx context.Context, after uint64, limit int) ([]AnomalyEvent, error) {
+	return collect[AnomalyEvent](ctx, s, `SELECT e.id AS event_id, e.status AS event_status, a.* FROM anomaly_events e
+		JOIN (SELECT `+anomalyColumns+` FROM anomalies) a ON a.id = e.anomaly_id WHERE e.id > $1 AND e.`+settledRow+` ORDER BY e.id LIMIT $2`, after, limit)
+}
+
+// PeerEventsAfter returns session changes in order.
+func (s *Store) PeerEventsAfter(ctx context.Context, after uint64, limit int) ([]PeerEvent, error) {
+	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, e.up, e.reason
+		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
+		WHERE e.id > $1 AND e.`+settledRow+` ORDER BY e.id LIMIT $2`, after, limit)
+}

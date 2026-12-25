@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -39,7 +38,7 @@ func (s *Server) registerVRFs(api huma.API) {
 		if err := s.meta.DeleteVRF(ctx, in.ID); err != nil {
 			return nil, s.failure(ctx, err)
 		}
-		s.audit(ctx, "vrf.delete", strconv.FormatInt(in.ID, 10), nil)
+		s.audit(ctx, "vrf.delete", formatID(in.ID), nil)
 		return &empty{}, nil
 	})
 	add(api, auth.Viewer, http.MethodGet, "/route-targets", "route-targets", "Route targets seen in the network and the VRFs they belong to", tag, s.targets)

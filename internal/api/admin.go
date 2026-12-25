@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -30,7 +29,7 @@ func (s *Server) registerAdmin(api huma.API) {
 		if err := s.meta.RevokeAPIKey(ctx, in.ID); err != nil {
 			return nil, s.failure(ctx, err)
 		}
-		s.audit(ctx, "key.revoke", strconv.FormatInt(in.ID, 10), nil)
+		s.audit(ctx, "key.revoke", formatID(in.ID), nil)
 		return &empty{}, nil
 	})
 	add(api, auth.Admin, http.MethodGet, "/audit", "audit-log", "Who did what, newest first", tag, func(ctx context.Context, in *struct {
@@ -71,7 +70,7 @@ func (s *Server) updateUser(ctx context.Context, in *struct {
 	if err := s.meta.UpdateUser(ctx, in.ID, in.Body.Role, in.Body.Disabled); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	s.audit(ctx, "user.update", strconv.FormatInt(in.ID, 10), map[string]any{"role": in.Body.Role, "disabled": in.Body.Disabled})
+	s.audit(ctx, "user.update", formatID(in.ID), map[string]any{"role": in.Body.Role, "disabled": in.Body.Disabled})
 	return &empty{}, nil
 }
 

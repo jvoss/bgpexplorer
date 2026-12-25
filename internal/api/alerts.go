@@ -1,0 +1,153 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/jvoss/bgpexplorer/internal/alert"
+	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+)
+
+const maxRules = 200
+
+func (s *Server) registerAlerts(api huma.API) {
+	const tag = "Alerts"
+	add(api, auth.Viewer, http.MethodGet, "/alerts/rules", "alert-rules", "List alert rules with their delivery state", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.AlertRule]], error) {
+		rs, err := s.meta.AlertRules(ctx)
+		return items(rs), s.failure(ctx, err)
+	})
+	add(api, auth.Operator, http.MethodPost, "/alerts/rules", "create-alert-rule", "Add an alert rule", tag, func(ctx context.Context, in *RuleBody) (*out[metastore.AlertRule], error) {
+		rs, err := s.meta.AlertRules(ctx)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		if len(rs) >= maxRules {
+			return nil, huma.Error422UnprocessableEntity("There are already 200 rules. Delete one first.")
+		}
+		return s.saveRule(ctx, 0, &in.Body)
+	})
+	add(api, auth.Operator, http.MethodPut, "/alerts/rules/{id}", "update-alert-rule", "Change an alert rule", tag, func(ctx context.Context, in *struct {
+		IDInput
+		RuleBody
+	}) (*out[metastore.AlertRule], error) {
+		return s.saveRule(ctx, in.ID, &in.Body)
+	})
+	add(api, auth.Operator, http.MethodDelete, "/alerts/rules/{id}", "delete-alert-rule", "Delete an alert rule", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
+		return s.deleted(ctx, "alert.rule.delete", in.ID, s.meta.DeleteAlertRule(ctx, in.ID))
+	})
+	add(api, auth.Viewer, http.MethodGet, "/alerts/destinations", "alert-destinations", "List alert destinations", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.AlertDestination]], error) {
+		ds, err := s.meta.AlertDestinations(ctx)
+		return items(ds), s.failure(ctx, err)
+	})
+	// Destinations decide where data leaves the system, so only
+	// administrators add them.
+	add(api, auth.Admin, http.MethodPost, "/alerts/destinations", "create-alert-destination", "Add a webhook or Kafka topic", tag, s.createDestination)
+	add(api, auth.Admin, http.MethodDelete, "/alerts/destinations/{id}", "delete-alert-destination", "Delete an alert destination", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
+		return s.deleted(ctx, "alert.destination.delete", in.ID, s.meta.DeleteAlertDestination(ctx, in.ID))
+	})
+	add(api, auth.Admin, http.MethodPost, "/alerts/destinations/{id}/test", "test-alert-destination", "Send a test alert", tag, s.testDestination)
+}
+
+func (s *Server) deleted(ctx context.Context, action string, id int64, err error) (*empty, error) {
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, action, formatID(id), nil)
+	return &empty{}, nil
+}
+
+// RuleInput is the editable part of an alert rule.
+type RuleInput struct {
+	Name          string             `json:"name" minLength:"1" maxLength:"100"`
+	Enabled       bool               `json:"enabled"`
+	Source        string             `json:"source" enum:"anomaly,session,route"`
+	Selector      metastore.Selector `json:"selector"`
+	DestinationID int64              `json:"destination_id" minimum:"1"`
+}
+
+// RuleBody carries an alert rule.
+type RuleBody struct {
+	Body RuleInput
+}
+
+func (s *Server) saveRule(ctx context.Context, id int64, in *RuleInput) (*out[metastore.AlertRule], error) {
+	r := metastore.AlertRule{ID: id, Name: in.Name, Enabled: in.Enabled, Source: in.Source, Selector: in.Selector, DestinationID: in.DestinationID, CreatedBy: caller(ctx).Name}
+	err := alert.CheckRule(&r, func(name string) ([]string, error) {
+		v, err := s.vrfByName(ctx, name)
+		return v.Import, err
+	})
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	saved, err := s.meta.SaveAlertRule(ctx, &r)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "alert.rule.save", saved.Name, map[string]any{"enabled": saved.Enabled, "source": saved.Source, "destination_id": saved.DestinationID})
+	return &out[metastore.AlertRule]{saved}, nil
+}
+
+type newDestination struct {
+	Destination metastore.AlertDestination `json:"destination"`
+	Secret      string                     `json:"secret,omitempty" doc:"Signs webhooks. Shown once"`
+}
+
+func (s *Server) createDestination(ctx context.Context, in *struct {
+	Body struct {
+		Name   string `json:"name" minLength:"1" maxLength:"100"`
+		Kind   string `json:"kind" enum:"webhook,kafka"`
+		URL    string `json:"url,omitempty" maxLength:"2000" doc:"For webhooks"`
+		Format string `json:"format,omitempty" enum:"json,slack" doc:"For webhooks. slack sends plain text that Slack and Mattermost accept"`
+		Topic  string `json:"topic,omitempty" maxLength:"249" doc:"For Kafka"`
+	}
+}) (*out[newDestination], error) {
+	t := &alert.Target{URL: in.Body.URL, Format: in.Body.Format}
+	if in.Body.Kind == alert.Kafka {
+		if !s.sender.HasKafka() {
+			return nil, s.failure(ctx, alert.ErrNoKafka)
+		}
+		t = &alert.Target{Topic: in.Body.Topic}
+	}
+	summary, err := t.Check(in.Body.Kind)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if in.Body.Kind == alert.Webhook {
+		t.Secret = alert.NewSecret()
+	}
+	sealed, err := s.box.Seal(in.Body.Name, t)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	d, err := s.meta.CreateAlertDestination(ctx, &metastore.AlertDestination{Name: in.Body.Name, Kind: in.Body.Kind, Summary: summary, Config: sealed})
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "alert.destination.create", d.Name, map[string]any{"kind": d.Kind, "summary": summary})
+	return &out[newDestination]{newDestination{d, t.Secret}}, nil
+}
+
+type testResult struct {
+	Delivered bool   `json:"delivered"`
+	Error     string `json:"error,omitempty"`
+}
+
+func (s *Server) testDestination(ctx context.Context, in *IDInput) (*out[testResult], error) {
+	d, err := s.meta.AlertDestination(ctx, in.ID)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "alert.destination.test", d.Name, nil)
+	err = alert.Test(ctx, s.box, s.sender, &d)
+	if errors.Is(err, alert.ErrNoKey) || errors.Is(err, alert.ErrNoKafka) {
+		return nil, s.failure(ctx, err)
+	}
+	if err != nil {
+		return &out[testResult]{testResult{Error: err.Error()}}, nil //nolint:nilerr // the failure is the result
+	}
+	return &out[testResult]{testResult{Delivered: true}}, nil
+}

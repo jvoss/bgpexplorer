@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/webui"
 )
+
+func formatID(id int64) string { return strconv.FormatInt(id, 10) }
 
 type concurrency struct {
 	mu sync.Mutex

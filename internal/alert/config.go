@@ -1,0 +1,127 @@
+// Package alert sends events that match rules to webhooks and Kafka.
+//
+// Each rule follows its source with a cursor that moves only after the
+// destination accepted the events. Delivery is therefore in order and at least
+// once: after a failure the same events, with the same IDs, are sent again.
+package alert
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+)
+
+// Destination kinds.
+const (
+	Webhook = "webhook"
+	Kafka   = "kafka"
+)
+
+// Webhook formats.
+const (
+	FormatJSON  = "json"
+	FormatSlack = "slack" // Also understood by Mattermost and others.
+)
+
+// Target says how to reach a destination.
+type Target struct {
+	URL    string `json:"url,omitempty"`
+	Secret string `json:"secret,omitempty"`
+	Format string `json:"format,omitempty"`
+	Topic  string `json:"topic,omitempty"`
+}
+
+// Error is a problem that whoever configures alerts can fix.
+type Error struct{ msg string }
+
+func (e *Error) Error() string { return e.msg }
+
+func bad(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
+
+var topicPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+
+// Check validates a target and returns a summary that is safe to show.
+func (t *Target) Check(kind string) (string, error) {
+	if kind == Kafka {
+		if !topicPattern.MatchString(t.Topic) || t.Topic == "." || t.Topic == ".." {
+			return "", bad("A topic name has up to 249 letters, digits, dots, underscores and hyphens.")
+		}
+		return t.Topic, nil
+	}
+	u, err := url.Parse(t.URL)
+	if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return "", bad("Enter a full URL that starts with https://.")
+	}
+	if u.User != nil {
+		return "", bad("The URL must not contain a username or password.")
+	}
+	if t.Format == "" {
+		t.Format = FormatJSON
+	}
+	return u.Host, nil
+}
+
+// Box encrypts targets at rest.
+type Box struct{ aead cipher.AEAD }
+
+// ErrNoKey reports that encryption is not set up.
+var ErrNoKey = errors.New("no secret key is configured")
+
+// NewBox derives a key from a secret of at least 32 characters. Without a
+// secret the box refuses to seal and open.
+func NewBox(secret string) (*Box, error) {
+	if secret == "" {
+		return &Box{}, nil
+	}
+	if len(secret) < 32 {
+		return nil, errors.New("the secret key must have at least 32 characters")
+	}
+	k := sha256.Sum256([]byte("bgpexplorer alert targets\x00" + secret))
+	b, err := aes.NewCipher(k[:])
+	if err != nil {
+		return nil, fmt.Errorf("create cipher: %w", err)
+	}
+	g, err := cipher.NewGCMWithRandomNonce(b)
+	if err != nil {
+		return nil, fmt.Errorf("create cipher: %w", err)
+	}
+	return &Box{g}, nil
+}
+
+// Seal encrypts a target. The name is bound to it, so that swapping rows in
+// the database does not redirect alerts.
+func (b *Box) Seal(name string, t *Target) ([]byte, error) {
+	if b.aead == nil {
+		return nil, ErrNoKey
+	}
+	plain, err := json.Marshal(t) //nolint:gosec // the secret is about to be encrypted
+	if err != nil {
+		return nil, fmt.Errorf("encode target: %w", err)
+	}
+	return b.aead.Seal(nil, nil, plain, []byte(name)), nil //nolint:gosec // the cipher prepends a random nonce
+}
+
+// Open decrypts a target.
+func (b *Box) Open(name string, sealed []byte) (*Target, error) {
+	if b.aead == nil {
+		return nil, ErrNoKey
+	}
+	plain, err := b.aead.Open(nil, nil, sealed, []byte(name))
+	if err != nil {
+		return nil, errors.New("cannot decrypt the destination; was the secret key changed?")
+	}
+	t := &Target{}
+	if err := json.Unmarshal(plain, t); err != nil {
+		return nil, fmt.Errorf("decode target: %w", err)
+	}
+	return t, nil
+}
+
+// NewSecret makes a webhook signing secret.
+func NewSecret() string { return rand.Text() + rand.Text() }

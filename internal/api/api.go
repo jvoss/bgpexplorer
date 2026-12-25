@@ -16,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -47,6 +48,8 @@ type Server struct {
 	meta   *metastore.Store
 	auth   *auth.Service
 	rpki   *rpki.Validator
+	box    *alert.Box
+	sender *alert.Sender
 	log    *slog.Logger
 	cfg    Config
 
@@ -58,10 +61,19 @@ type Server struct {
 	duration *prometheus.HistogramVec
 }
 
+// Deps are the parts the API works with.
+type Deps struct {
+	Routes *routestore.Store
+	Meta   *metastore.Store
+	RPKI   *rpki.Validator
+	Box    *alert.Box
+	Sender *alert.Sender
+}
+
 // New returns the API and web interface as one handler.
-func New(routes *routestore.Store, meta *metastore.Store, v *rpki.Validator, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
+func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: routes, meta: meta, auth: auth.New(meta), rpki: v, log: log, cfg: cfg,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
@@ -105,6 +117,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerVRFs(api)
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
+	s.registerAlerts(api)
 	s.registerAdmin(api)
 	return api
 }
@@ -240,11 +253,20 @@ func (s *Server) observe(c huma.Context, next func(huma.Context)) {
 // log only.
 func (s *Server) failure(ctx context.Context, err error) error {
 	var q *search.Error
+	var a *alert.Error
 	switch {
 	case err == nil:
 		return nil
 	case errors.As(err, &q):
 		return huma.Error422UnprocessableEntity(q.Error())
+	case errors.As(err, &a):
+		return huma.Error422UnprocessableEntity(a.Error())
+	case errors.Is(err, alert.ErrNoKey):
+		return huma.Error409Conflict("Alert destinations need BGPX_SECRET_KEY to be set on the server.")
+	case errors.Is(err, alert.ErrNoKafka):
+		return huma.Error409Conflict("Kafka needs BGPX_KAFKA_BROKERS to be set on the server.")
+	case errors.Is(err, metastore.ErrInUse):
+		return huma.Error409Conflict("A rule still uses this destination. Change or delete the rule first.")
 	case errors.Is(err, metastore.ErrNotFound):
 		return huma.Error404NotFound("Not found.")
 	case errors.Is(err, metastore.ErrLastAdmin):
