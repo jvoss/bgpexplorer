@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -469,4 +470,41 @@ func TestAFaultCostsOneSession(t *testing.T) {
 	bad.send(bgp.NewBGPUpdateMessage(nil, nil, nil))
 	testbgp.Eventually(t, "one ends", func() bool { return len(rec.Reasons()) == 1 })
 	assert.Contains(t, rec.Reasons()[0], "internal error")
+}
+
+// A reload, which every new connection to the server brings, must not make the
+// collector call routers that it already talks to.
+func TestNoCallsWhileConnected(t *testing.T) {
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.61:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	var calls atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			calls.Add(1)
+			_ = c.Close()
+		}
+	}()
+	rec := &testbgp.Recorder{}
+	n := neighbor(t, "127.0.0.61/32")
+	s := start(t, rec, n)
+	testbgp.Start(t, testbgp.Options{ASN: asn, CollectorASN: asn, RouterID: "10.255.0.61", LocalAddress: "127.0.0.61",
+		Collector: s.Addrs()[0], Families: []bgp.Family{bgp.RF_IPv4_UC}})
+	testbgp.Eventually(t, "session", func() bool { return len(rec.Ups()) == 1 })
+	n.Connect, n.Port = true, uint16(l.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n})) // Changed, so that session ends.
+	testbgp.Eventually(t, "session again", func() bool { return len(rec.Ups()) == 2 })
+	before := calls.Load()
+	for range 5 {
+		n.Location += "x"
+		require.NoError(t, s.Reload(t.Context(), []speaker.Neighbor{n}))
+		time.Sleep(time.Second)
+	}
+	assert.LessOrEqual(t, calls.Load()-before, int32(1), "one may have been under way")
+	assert.Len(t, rec.Reasons(), 1)
 }

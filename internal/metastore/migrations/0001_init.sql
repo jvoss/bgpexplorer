@@ -68,7 +68,13 @@ CREATE TABLE collectors (
     -- Revisions of the managed configuration: last sent, and last put to use.
     config_sent    text NOT NULL DEFAULT '',
     config_applied text NOT NULL DEFAULT '',
-    config_problem text NOT NULL DEFAULT ''
+    config_problem text NOT NULL DEFAULT '',
+    -- The connection that is in use. One that is dead may be noticed late.
+    stream       text NOT NULL DEFAULT '',
+    -- When it last sent changes that had waited for long.
+    behind_at    timestamptz NOT NULL DEFAULT 'epoch',
+    -- Why the server refuses it.
+    refused      text NOT NULL DEFAULT ''
 );
 
 -- Routers that collectors accept. An address may be a range, whose routers
@@ -171,11 +177,25 @@ CREATE TABLE peers (
     down_reason text NOT NULL DEFAULT '',
     -- False from session start until routes of earlier sessions are gone.
     synced      boolean NOT NULL DEFAULT false,
+    -- Whether the live table may hold routes of earlier sessions.
+    leftover    boolean NOT NULL DEFAULT true,
     PRIMARY KEY (collector, id)
 );
 CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
 
 CREATE INDEX peers_view ON peers (view);
+
+-- Routes to withdraw: those of a peer that it announced in a session before
+-- one, as of a time in nanoseconds. A job does many at once, because each pass
+-- reads the whole live table.
+CREATE TABLE sweeps (
+    collector text NOT NULL,
+    peer_id   text NOT NULL,
+    family    text NOT NULL,
+    before    bigint NOT NULL,
+    seq       bigint NOT NULL,
+    PRIMARY KEY (collector, peer_id, family, before, seq)
+);
 
 -- Routers may peer with several collectors for redundancy, which then see the
 -- same view. The live table holds every copy, but history is written from one,
@@ -354,6 +374,7 @@ CREATE TABLE alert_rules (
     -- Position in the source. It only moves after a successful delivery.
     cursor_at      timestamptz NOT NULL DEFAULT now(),
     cursor_id      numeric(20) NOT NULL DEFAULT 0,
+    cursor_key     numeric(20) NOT NULL DEFAULT 0,
     delivered      bigint NOT NULL DEFAULT 0,
     last_delivery  timestamptz,
     failures       integer NOT NULL DEFAULT 0,

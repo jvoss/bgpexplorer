@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -301,4 +304,92 @@ func TestSpoolWaitsForABrokenDisk(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	s.Close()
 	assert.Error(t, <-done, "shutting down does not wait for it")
+}
+
+func TestTextFromRouters(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	for in, want := range map[string]string{
+		"M\xfcnchen-1": "M?nchen-1", "pe1\x00\n": "pe1", "\x00": "10.0.0.1", strings.Repeat("ü", 40000): strings.Repeat("ü", 127),
+	} {
+		pr := &pb.Peer{Id: "p", Router: "10.0.0.1", RouterName: in, SessionId: 1}
+		p.PeerUp(pr)
+		assert.Equal(t, want, pr.GetRouterName())
+		p.PeerDown(pr, in)
+	}
+	for _, b := range s.batches {
+		_, err := proto.Marshal(b)
+		require.NoError(t, err)
+	}
+}
+
+func TestBatchesStaySmall(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	pr := peer()
+	p.PeerUp(pr)
+	many := make([]string, 16000)
+	for i := range many {
+		many[i] = "65000:12345"
+	}
+	for i := range uint64(400) {
+		require.NoError(t, p.Update(pr, &pb.Attributes{Hash: i, Communities: many}, nlri(strconv.FormatUint(i, 10))))
+	}
+	p.Flush()
+	assert.Len(t, s.routes(), 400)
+	for _, b := range s.batches {
+		assert.Less(t, proto.Size(b), collector.MaxMessageSize/2)
+	}
+}
+
+func TestRouterLimit(t *testing.T) {
+	p := collector.NewPipeline(&sink{}, 7, 10, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	add := func(table string, from, n int) error {
+		var rs []*pb.Route
+		for i := range n {
+			rs = append(rs, nlri(strconv.Itoa(from+i))...)
+		}
+		return p.Update(&pb.Peer{Id: table, Router: "r", SessionId: 1}, attrs(1), rs)
+	}
+	for i := range 6 {
+		p.PeerUp(&pb.Peer{Id: strconv.Itoa(i), Router: "r", SessionId: 1})
+	}
+	for i := range 4 {
+		require.NoError(t, add(strconv.Itoa(i), 0, 10))
+	}
+	require.ErrorIs(t, add("4", 0, 1), speaker.ErrMaxPrefixes)
+	p.PeerDown(&pb.Peer{Id: "4", Router: "r", SessionId: 1}, "")
+	p.PeerDown(&pb.Peer{Id: "0", Router: "r", SessionId: 1}, "")
+	assert.NoError(t, add("5", 0, 5), "there is room again")
+}
+
+// A clock that goes back must not make newer news look older.
+func TestClockGoesBack(t *testing.T) {
+	dir := t.TempDir()
+	const ahead = uint64(4_000_000_000_000_000_000) // In 2096.
+	s := openSpool(t, dir, 1<<20)
+	assert.Equal(t, uint64(5), s.Start(5))
+	b := batch(ahead, 1)
+	b.Routes[0].Seq = ahead + 1000
+	require.NoError(t, s.Put(b))
+	s.Close()
+	s = openSpool(t, dir, 1<<20)
+	boot := s.Start(5)
+	assert.Greater(t, boot, ahead+1000)
+	require.NoError(t, s.Put(batch(boot, 1)))
+	s.Ack(collector.NewBatchID(ahead, 1))
+	assert.Equal(t, 1, s.Pending(), "the new batch comes after the old one")
+	s.Ack(collector.NewBatchID(boot, 1))
+	s.Close()
+	assert.Greater(t, openSpool(t, dir, 1<<20).Start(5), ahead+1000, "also when nothing waits")
+
+	out := &sink{}
+	p := collector.NewPipeline(out, boot, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	p.StartAt(boot)
+	pr := peer()
+	p.PeerUp(pr)
+	assert.Greater(t, pr.GetSessionId(), boot)
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.0.0/24")))
+	p.Flush()
+	assert.Greater(t, out.routes()[0].GetSeq(), pr.GetSessionId())
 }

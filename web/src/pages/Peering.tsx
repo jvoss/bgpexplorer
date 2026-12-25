@@ -513,6 +513,13 @@ function Rollout({ of }: { of: Collector[] }) {
   if (of.length === 0) return null;
   return (
     <div className="rollout">
+      {of
+        .filter((c) => c.refused !== undefined)
+        .map((c) => (
+          <Notice key={c.id} tone="critical">
+            The server refuses {c.id}. {c.refused}
+          </Notice>
+        ))}
       {failed.map((c) => (
         <Notice key={c.id} tone="critical">
           {c.id} could not apply the changes: {c.config_problem}

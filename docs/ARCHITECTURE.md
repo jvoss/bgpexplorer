@@ -46,7 +46,18 @@ Old days are dropped as whole partitions, which costs next to nothing.
 
 **Redundant collectors.** A router can peer with two collectors. The live table
 has both copies, so that the loss of one shows no gap. History has one: a single
-collector records each router, and the other takes over when it goes away.
+collector records each router, and the other takes over when it goes away. At
+that moment its copy is written into history, and replaces what it said before
+(`takeovers`).
+
+**Order and time.** Every change carries the time at which the collector saw it,
+and the newest wins, whenever it arrives. So a collector may deliver hours late
+without spoiling what is newer. Work that must not miss late changes, such as
+detection, goes by the time of arrival. A collector whose clock is ahead of the
+server is refused, and its clock never goes back.
+
+**Lost sessions** withdraw their routes through a queue (`sweeps`). A job takes
+many at once, because each pass reads the whole live table.
 
 ## From routes to answers
 
@@ -73,7 +84,7 @@ collector records each router, and the other takes over when it goes away.
 | Failure | What happens |
 | --- | --- |
 | A router floods, flaps or sends nonsense | Its session is limited or closed. Others go on |
-| The server is away | Collectors go on and keep changes on disk. Nothing is lost until `spool.max_bytes` |
+| The server is away | Collectors go on and keep changes on disk. Nothing is lost. Once `spool.max_bytes` is reached, their sessions wait and are set up again later |
 | ClickHouse is away or hangs | The server stays up, says so on every page, and answers what does not need routes. Collectors wait |
 | PostgreSQL is away or hangs | The API says so and recovers by itself. Collectors keep their peers |
 | A collector dies | Its routes are marked as the last known state. A second collector for the same routers takes over their history |

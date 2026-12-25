@@ -3,13 +3,18 @@
 package collector
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cespare/xxhash/v2"
 	"google.golang.org/protobuf/proto"
@@ -20,9 +25,16 @@ import (
 
 const (
 	maxBatchRoutes = 20000
-	flushInterval  = 500 * time.Millisecond
-	flapWindow     = time.Minute
-	heldPeriod     = 10 * time.Second
+	// maxBatchBytes keeps a batch far below what the server accepts. Attributes
+	// grow when they are written as text.
+	maxBatchBytes = MaxMessageSize / 4
+	flushInterval = 500 * time.Millisecond
+	// routerTables is how many times max_prefixes one router may send in all
+	// its tables together.
+	routerTables = 4
+	maxName      = 255
+	flapWindow   = time.Minute
+	heldPeriod   = 10 * time.Second
 	// DefaultFlapLimit is how often one route may change per minute before
 	// its changes are summed up.
 	DefaultFlapLimit = 30
@@ -42,6 +54,7 @@ type ribState struct {
 	session uint64
 	closed  bool
 	routes  map[uint64]uint64
+	total   *atomic.Int64 // Routes in all tables of the router.
 
 	// A route that changes all the time would fill history by itself. After
 	// flapLimit changes in a minute only its latest state is recorded, every
@@ -70,6 +83,7 @@ type Pipeline struct {
 
 	ribsMu sync.RWMutex
 	ribs   map[string]*ribState
+	totals map[string]*atomic.Int64 // By source and router.
 
 	mu      sync.Mutex
 	batch   *pb.Batch
@@ -77,6 +91,8 @@ type Pipeline struct {
 	attrs   map[uint64]uint32
 	nextSeq uint64
 	lastTS  uint64
+	size    int
+	floor   uint64 // No session may start before.
 	muted   bool
 }
 
@@ -86,10 +102,29 @@ var _ speaker.Handler = (*Pipeline)(nil)
 func NewPipeline(sink Sink, bootID uint64, maxPrefixes int, m *Metrics, log *slog.Logger) *Pipeline {
 	p := &Pipeline{
 		sink: sink, log: log, bootID: bootID, maxPrefixes: maxPrefixes, metrics: m, flapLimit: DefaultFlapLimit, heldPeriod: heldPeriod,
-		ribs: map[string]*ribState{},
+		ribs: map[string]*ribState{}, totals: map[string]*atomic.Int64{},
 	}
 	p.reset()
 	return p
+}
+
+// StartAt sets the earliest time to give to anything, for a clock that is behind
+// what the collector said before. Newer news must never look older.
+func (p *Pipeline) StartAt(t uint64) { p.lastTS, p.floor = t, t }
+
+// clean makes text from a router fit for storage.
+func clean(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?")))
+	for len(s) > maxName {
+		_, n := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-n]
+	}
+	return s
 }
 
 // SetDamping changes when changes of an unstable route are summed up, and how
@@ -123,9 +158,21 @@ func (p *Pipeline) Flush() {
 
 // PeerUp starts a fresh view of a peer.
 func (p *Pipeline) PeerUp(peer *pb.Peer) {
+	peer.RouterName = cmp.Or(clean(peer.GetRouterName()), peer.GetRouter())
+	if peer.GetSessionId() < p.floor {
+		p.mu.Lock()
+		peer.SessionId = p.tick()
+		p.mu.Unlock()
+	}
 	p.ribsMu.Lock()
+	router := peer.GetSource() + "|" + peer.GetRouter()
+	total := p.totals[router]
+	if total == nil {
+		total = &atomic.Int64{}
+		p.totals[router] = total
+	}
 	old := p.ribs[peer.GetId()]
-	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, session: peer.GetSessionId(), peer: peer, released: time.Now()}
+	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
 	p.ribsMu.Unlock()
 	p.metrics.peers.Inc()
 	if old != nil { // Its connection has not noticed yet that it is dead.
@@ -152,7 +199,7 @@ func (p *Pipeline) PeerDown(peer *pb.Peer, reason string) {
 	delete(p.ribs, peer.GetId())
 	p.ribsMu.Unlock()
 	p.discard(rib)
-	p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: reason}}})
+	p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: clean(reason)}}})
 }
 
 func (p *Pipeline) discard(rib *ribState) {
@@ -160,6 +207,7 @@ func (p *Pipeline) discard(rib *ribState) {
 	defer rib.mu.Unlock()
 	rib.closed = true
 	p.metrics.routes.Sub(float64(len(rib.routes)))
+	rib.total.Add(-int64(len(rib.routes)))
 	p.metrics.peers.Dec()
 }
 
@@ -216,6 +264,7 @@ func (p *Pipeline) Update(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	}
 	after := len(rib.routes)
 	p.metrics.routes.Add(float64(after - before))
+	total := rib.total.Add(int64(after - before))
 	p.metrics.received.Add(float64(len(routes)))
 	if len(changed) > 0 {
 		p.metrics.changed.Add(float64(len(changed)))
@@ -223,6 +272,9 @@ func (p *Pipeline) Update(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	}
 	if p.maxPrefixes > 0 && after > p.maxPrefixes {
 		return fmt.Errorf("%w: %d", speaker.ErrMaxPrefixes, after)
+	}
+	if limit := routerTables * int64(p.maxPrefixes); limit > 0 && total > limit && after > before {
+		return fmt.Errorf("%w: the router sent %d in all its tables", speaker.ErrMaxPrefixes, total)
 	}
 	return nil
 }
@@ -280,6 +332,7 @@ func (p *Pipeline) releaseRib(rib *ribState, now time.Time) {
 	}
 	rib.held = nil
 	p.metrics.routes.Add(float64(len(rib.routes) - before))
+	rib.total.Add(int64(len(rib.routes) - before))
 }
 
 func routeKey(r *pb.Route) uint64 {
@@ -319,7 +372,7 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	if p.muted {
 		return
 	}
-	if len(p.batch.GetRoutes())+len(routes) > maxBatchRoutes {
+	if len(p.batch.GetRoutes())+len(routes) > maxBatchRoutes || p.size > maxBatchBytes {
 		p.flushLocked()
 	}
 	pi, ok := p.peers[peer.GetId()]
@@ -327,6 +380,7 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 		pi = uint32(len(p.batch.GetPeers())) //nolint:gosec // bounded by batch size
 		p.batch.Peers = append(p.batch.Peers, peer)
 		p.peers[peer.GetId()] = pi
+		p.size += proto.Size(peer)
 	}
 	var ai uint32
 	if attrs != nil {
@@ -334,10 +388,15 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 			ai = uint32(len(p.batch.GetAttributes())) //nolint:gosec // bounded by batch size
 			p.batch.Attributes = append(p.batch.Attributes, attrs)
 			p.attrs[attrs.GetHash()] = ai
+			p.size += proto.Size(attrs)
 		}
 	}
 	for _, r := range routes {
 		r.Peer, r.Seq = pi, p.tick()
+		p.size += 100 + len(r.GetNlri()) + len(r.GetRd()) + 4*len(r.GetLabels())
+		if r.GetEvpn() != nil {
+			p.size += 100
+		}
 		if !r.GetWithdrawn() {
 			r.Attributes = ai
 		}
@@ -369,6 +428,7 @@ func (p *Pipeline) tick() uint64 {
 
 func (p *Pipeline) reset() {
 	p.nextSeq++
+	p.size = 0
 	p.batch = &pb.Batch{BootId: p.bootID, Seq: p.nextSeq}
 	p.peers = map[string]uint32{}
 	p.attrs = map[uint64]uint32{}

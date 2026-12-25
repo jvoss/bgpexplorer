@@ -130,20 +130,20 @@ func TestCollectorsAndPeers(t *testing.T) {
 	ctx := t.Context()
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: old.UnixNano()}))
-	require.NoError(t, s.CollectorSeen(ctx, "c1"))
-	require.ErrorIs(t, s.CollectorSeen(ctx, "nope"), metastore.ErrNotFound)
+	require.NoError(t, s.CollectorSeen(ctx, "c1", ""))
+	require.ErrorIs(t, s.CollectorSeen(ctx, "nope", ""), metastore.ErrNotFound)
 
 	p := metastore.Peer{Collector: "c1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "r1", Address: "10.0.0.1",
 		ASN: 4200000000, RIB: "adj-in-pre", Families: []string{"vpnv4"}, Since: old, SessionID: old.UnixNano()}
 	require.NoError(t, s.PeerUp(ctx, &p))
 	require.NoError(t, s.PeerUp(ctx, &p), "a replay changes nothing")
-	unsynced, orphaned, err := s.Stale(ctx, time.Minute)
+	unsynced, orphaned, err := s.Stale(ctx, 0)
 	require.NoError(t, err)
 	assert.Len(t, unsynced, 1)
 	assert.Empty(t, orphaned)
 	require.NoError(t, s.PeerSynced(ctx, "c1", "p1", p.SessionID))
 	require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: old.Add(30 * time.Minute).UnixNano()}))
-	unsynced, orphaned, err = s.Stale(ctx, time.Minute)
+	unsynced, orphaned, err = s.Stale(ctx, 0)
 	require.NoError(t, err)
 	assert.Empty(t, unsynced)
 	assert.Len(t, orphaned, 1, "the restarted collector did not bring it back")
@@ -164,7 +164,7 @@ func TestCollectorsAndPeers(t *testing.T) {
 	require.Len(t, ev, 3)
 	assert.Equal(t, "hold timer", ev[0].Reason)
 
-	require.NoError(t, s.CollectorOffline(ctx, "c1"))
+	require.NoError(t, s.CollectorOffline(ctx, "c1", ""))
 	cs, err := s.Collectors(ctx)
 	require.NoError(t, err)
 	assert.False(t, cs[0].Connected)
@@ -333,4 +333,45 @@ func TestPeopleAndGroups(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	require.NoError(t, s.Forget(ctx, time.Millisecond, time.Millisecond))
 	assert.Equal(t, 3, count(metastore.PeopleFilter{}), "who only uses the API stays as well")
+}
+
+func TestTheLatestStreamCounts(t *testing.T) {
+	s := testdb.Meta(t)
+	ctx := t.Context()
+	for _, stream := range []string{"old", "new"} {
+		require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1, Stream: stream}))
+	}
+	require.ErrorIs(t, s.CollectorOffline(ctx, "c1", "old"), metastore.ErrNotFound)
+	require.ErrorIs(t, s.CollectorSeen(ctx, "c1", "old"), metastore.ErrNotFound)
+	cs, err := s.Collectors(ctx)
+	require.NoError(t, err)
+	assert.True(t, cs[0].Connected, "it came back before the end of the old stream was noticed")
+	require.NoError(t, s.CollectorOffline(ctx, "c1", "new"))
+}
+
+func TestSweepQueue(t *testing.T) {
+	s := testdb.Meta(t)
+	ctx := t.Context()
+	require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	p := metastore.Peer{Collector: "c1", ID: "p", Families: []string{}, Since: time.Now(), SessionID: 1}
+	queued := func() int {
+		ws, err := s.Sweeps(ctx, 10)
+		require.NoError(t, err)
+		require.NoError(t, s.SweepsDone(ctx, ws))
+		return len(ws)
+	}
+	require.NoError(t, s.PeerUp(ctx, &p))
+	w := &metastore.Sweep{Collector: "c1", PeerID: "p", Family: "vpnv4", Before: 1, Seq: 5}
+	require.NoError(t, s.QueueSweep(ctx, w, true))
+	assert.Equal(t, 1, queued(), "nobody knows what was before the first session")
+	require.NoError(t, s.PeerSynced(ctx, "c1", "p", 1))
+	require.NoError(t, s.PeerDown(ctx, &p, time.Now(), ""))
+	p.SessionID = 2
+	require.NoError(t, s.PeerUp(ctx, &p))
+	require.NoError(t, s.QueueSweep(ctx, w, true))
+	assert.Zero(t, queued(), "the last session ended in order")
+	p.SessionID = 3
+	require.NoError(t, s.PeerUp(ctx, &p))
+	require.NoError(t, s.QueueSweep(ctx, w, true))
+	assert.Equal(t, 1, queued(), "the last session did not")
 }

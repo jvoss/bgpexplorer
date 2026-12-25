@@ -35,7 +35,7 @@ func TestRunner(t *testing.T) {
 	// p1 did not return after the collector restarted. p2 did, but never sent
 	// End-of-RIB, and one of its old routes is gone.
 	peer := func(id string, session time.Time) *testdb.Feed {
-		require.NoError(t, meta.PeerUp(ctx, &metastore.Peer{Collector: "col-1", ID: id, Families: []string{}, Since: session, SessionID: session.UnixNano()}))
+		require.NoError(t, meta.PeerUp(ctx, &metastore.Peer{Collector: "col-1", ID: id, RouterName: id, Families: []string{}, Since: session, SessionID: session.UnixNano()}))
 		return &testdb.Feed{T: t, Store: routes, Peer: &pb.Peer{Id: id, SessionId: uint64(session.UnixNano())}}
 	}
 	peer("p1", old).Announce(old, "ipv4-unicast", "", "10.1.0.0/16")
@@ -46,7 +46,7 @@ func TestRunner(t *testing.T) {
 	require.NoError(t, err)
 	sender, err := alert.NewSender(nil, alert.KafkaConfig{})
 	require.NoError(t, err)
-	r := &jobs.Runner{Monitors: monitor.New(routes, meta, nil, log), Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, &bogons.Set{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
+	r := &jobs.Runner{Stale: time.Millisecond, Monitors: monitor.New(routes, meta, nil, log), Alerts: alert.NewDispatcher(routes, meta, box, sender, prometheus.NewRegistry(), log), Routes: routes, Meta: meta, Detector: detect.New(routes, meta, &rpki.Validator{}, &bogons.Set{}, detect.DefaultConfig(), log), Retention: keep, Log: log}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- r.Run(runCtx) }()
@@ -81,8 +81,12 @@ func TestRunnerSurvivesOutages(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "c", BootID: 1}))
 	require.NoError(t, meta.PeerUp(t.Context(), &metastore.Peer{Collector: "c", ID: "p", Families: []string{}, Since: old, SessionID: old.UnixNano()}))
-	require.Error(t, r.SweepStale(t.Context(), time.Now()))
+	r.Stale = time.Millisecond
+	require.NoError(t, r.SweepStale(t.Context(), time.Now()))
+	require.NoError(t, meta.QueueSweep(t.Context(), &metastore.Sweep{Collector: "c", PeerID: "p", Before: 2, Seq: 2}, false))
+	require.Error(t, r.Withdraw(t.Context(), time.Now()))
 	meta.Close()
+	require.Error(t, r.Withdraw(t.Context(), time.Now()))
 	require.Error(t, r.SweepStale(t.Context(), time.Now()))
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
@@ -157,7 +161,7 @@ func TestRedundantCollectors(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 
 	// The first collector dies without a word about its peers.
-	require.NoError(t, meta.CollectorOffline(ctx, "c1"))
+	require.NoError(t, meta.CollectorOffline(ctx, "c1", ""))
 	require.NoError(t, r.Speakers(ctx, time.Now()))
 	after := time.Now()
 	time.Sleep(5 * time.Millisecond)
@@ -178,10 +182,8 @@ func TestRedundantCollectors(t *testing.T) {
 
 	// It returns, and does not take over again.
 	up("c1")
+	put("c1", "10.2.0.0/16", "", true) // Of which only the live table hears.
 	assert.Equal(t, []string{"c2 10.1.0.0/16 65001", "c2 10.3.0.0/16 65003"}, state(time.Time{}))
-	covered, err := meta.Covered(ctx, "c1", "p")
-	require.NoError(t, err)
-	assert.True(t, covered)
 
 	// A table sample counts the router once, and a snapshot leaves out copies.
 	require.NoError(t, routes.SampleCounts(ctx, time.Now(), now))
@@ -189,6 +191,63 @@ func TestRedundantCollectors(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sizes, 1)
 	assert.EqualValues(t, 2, sizes[0].Routes)
+
+	// The second one leaves, and the first speaks again. What it said long ago
+	// and did not take back in public must not come to life.
+	put("c1", "10.3.0.0/16", "65003", false)
+	require.NoError(t, meta.CollectorOffline(ctx, "c2", ""))
+	require.NoError(t, r.Speakers(ctx, time.Now()))
+	want := []string{"c1 10.1.0.0/16 65001", "c1 10.3.0.0/16 65003"}
+	assert.Equal(t, want, state(time.Time{}))
+	assert.Equal(t, want, state(time.Now()))
+	assert.Equal(t, []string{"c1 10.1.0.0/16 65001", "c1 10.2.0.0/16 65001"}, state(before), "the past stays")
+	d, err = routes.Diff(ctx, &routestore.Filter{}, after, time.Now(), now, idle, 10)
+	require.NoError(t, err)
+	assert.Len(t, d, 2, "one route went and one came")
+	require.NoError(t, routes.Handover(ctx, []routestore.Takeover{{View: routestore.View{Collector: "c1", PeerID: "p"}, Since: time.Now().Add(-time.Microsecond)}}))
+	assert.Equal(t, want, state(time.Now()), "a repeated copy changes nothing")
+}
+
+// After an outage of the server, a collector sends what it kept. Until then
+// nobody may decide what has become of its routers.
+func TestReplayAfterAnOutage(t *testing.T) {
+	routes, meta := testdb.Routes(t), testdb.Meta(t)
+	ctx := t.Context()
+	r := &jobs.Runner{Routes: routes, Meta: meta, Stale: time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	first, boot := time.Now().Add(-3*time.Hour), time.Now().Add(-time.Hour)
+	up := func(id string, session time.Time) *testdb.Feed {
+		require.NoError(t, meta.PeerUp(ctx, &metastore.Peer{Collector: "col-1", ID: id, RouterName: id, Families: []string{}, Since: session, SessionID: session.UnixNano()}))
+		return &testdb.Feed{T: t, Store: routes, Peer: &pb.Peer{Id: id, SessionId: uint64(session.UnixNano())}}
+	}
+	sweep := func() []string {
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, r.SweepStale(ctx, time.Now()))
+		require.NoError(t, r.Withdraw(ctx, time.Now()))
+		rs, _, err := routes.Routes(ctx, &routestore.Filter{}, "", 10)
+		require.NoError(t, err)
+		out := []string{}
+		for i := range rs {
+			out = append(out, rs[i].NLRI)
+		}
+		return out
+	}
+	online := func(boot time.Time) {
+		require.NoError(t, meta.CollectorOnline(ctx, &metastore.Collector{ID: "col-1", BootID: boot.UnixNano()}))
+	}
+	online(first)
+	up("p1", first.Add(time.Minute)).Announce(first.Add(2*time.Minute), "ipv4-unicast", "", "10.1.0.0/16")
+	online(boot)
+	require.NoError(t, meta.CollectorBehind(ctx, "col-1"))
+	r.Stale = time.Minute
+	assert.Len(t, sweep(), 1, "it is still sending what it kept")
+	r.Stale = time.Millisecond
+	assert.Empty(t, sweep(), "too long")
+	// Now the news of an hour ago arrives after all.
+	f := up("p1", boot.Add(time.Second))
+	f.Announce(boot.Add(2*time.Second), "ipv4-unicast", "", "10.1.0.0/16")
+	assert.Equal(t, []string{"10.1.0.0/16"}, sweep())
+	f.Announce(boot.Add(3*time.Second), "ipv4-unicast", "", "10.2.0.0/16")
+	assert.Equal(t, []string{"10.1.0.0/16", "10.2.0.0/16"}, sweep(), "the table came in parts")
 }
 
 func TestStatsStayCoarse(t *testing.T) {

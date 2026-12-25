@@ -665,7 +665,7 @@ func TestNetworkAndAnalytics(t *testing.T) {
 	for _, c := range []string{"col-1", "col-2"} {
 		require.NoError(t, e.meta.CollectorOnline(ctx, &metastore.Collector{ID: c, BootID: 1}))
 	}
-	require.NoError(t, e.meta.CollectorOffline(ctx, "col-2"))
+	require.NoError(t, e.meta.CollectorOffline(ctx, "col-2", ""))
 	p := &metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{"vpnv4"}, Since: now, SessionID: 1}
 	require.NoError(t, e.meta.PeerUp(ctx, p))
 	p2 := &metastore.Peer{Collector: "col-1", ID: "p2", RouterName: "rr2", Families: []string{}, Since: now, SessionID: 1}

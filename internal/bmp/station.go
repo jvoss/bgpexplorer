@@ -233,6 +233,8 @@ type ribKey struct {
 type rib struct {
 	peer *pb.Peer
 	opt  bgp.MarshallingOption
+	// The OPEN messages of the session, which say how each direction is encoded.
+	sent, recv *bgp.BGPOpen
 }
 
 // monitor is the state of one BMP session.
@@ -430,6 +432,10 @@ func relaxOpens(body []byte) {
 
 func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
 	delete(m.refused, key)
+	if len(m.up) >= maxViews && m.up[key] == nil {
+		m.full()
+		return nil
+	}
 	msg := &gobmp.BMPMessage{PeerHeader: *ph}
 	up := &gobmp.BMPPeerUpNotification{}
 	relaxOpens(body)
@@ -441,7 +447,7 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	if !ok1 || !ok2 {
 		return errors.New("BMP Peer Up does not carry two OPEN messages")
 	}
-	r := &rib{opt: bgp.MarshallingOption{AddPath: addPath(sent, recv, ph.IsAdjRIBOut())}}
+	r := &rib{opt: bgp.MarshallingOption{AddPath: addPath(sent, recv, ph.IsAdjRIBOut())}, sent: sent, recv: recv}
 	r.peer = m.describe(key, ph)
 	r.peer.LocalAsn = openASN(sent)
 	if r.peer.GetLocalAsn() == 0 { // FRR leaves it out for the Loc-RIB.
@@ -459,13 +465,14 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	return nil
 }
 
+func (m *monitor) full() {
+	m.complain("router reports too many peers, ignoring the rest", "limit", maxViews)
+}
+
 // open announces a RIB view to the handler.
 func (m *monitor) open(key ribKey, r *rib) {
 	if len(m.ribs) >= maxViews && m.ribs[key] == nil {
-		if len(m.refused) == 0 {
-			m.log.Error("router reports too many peers, ignoring the rest", "limit", maxViews)
-		}
-		m.refused[key] = true
+		m.full()
 		return
 	}
 	m.ribs[key] = r
@@ -502,7 +509,8 @@ func (m *monitor) view(key ribKey, ph *gobmp.BMPPeerHeader) *rib {
 	r := &rib{peer: m.describe(key, ph)}
 	for k, sib := range m.up {
 		if k.addr == key.addr && k.dist == key.dist {
-			r.opt = sib.opt
+			// The Peer Up need not say that views of what the router sends follow.
+			r.opt = bgp.MarshallingOption{AddPath: addPath(sib.sent, sib.recv, ph.IsAdjRIBOut())}
 			r.peer.LocalAsn, r.peer.Families = sib.peer.GetLocalAsn(), sib.peer.GetFamilies()
 			break
 		}
@@ -513,6 +521,10 @@ func (m *monitor) view(key ribKey, ph *gobmp.BMPPeerHeader) *rib {
 
 func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error {
 	if m.refused[key] {
+		return nil
+	}
+	if len(m.ribs) >= maxViews && m.ribs[key] == nil {
+		m.full()
 		return nil
 	}
 	r := m.view(key, ph)
@@ -541,6 +553,9 @@ func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	if err := m.handler.Update(r.peer, u.Attributes, u.Routes); err != nil {
 		m.log.Error("peer dropped", "peer", key.addr, "error", err)
 		m.down(key, err.Error())
+		if len(m.refused) >= maxViews {
+			return errors.New("too many tables of the router are too large")
+		}
 		m.refused[key] = true
 	}
 	return nil

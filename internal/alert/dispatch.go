@@ -140,7 +140,7 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 		return err
 	}
 	for range maxPages {
-		events, at, id, more, err := d.next(ctx, r, now, limit)
+		events, to, more, err := d.next(ctx, r, now, limit)
 		if err != nil {
 			return err
 		}
@@ -155,10 +155,10 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 			}
 			d.sent.WithLabelValues("delivered").Add(float64(len(events)))
 		}
-		if err := d.meta.AdvanceAlertRule(ctx, r, at, id, len(events), logged(name, events)); err != nil {
+		if err := d.meta.AdvanceAlertRule(ctx, r, to, len(events), logged(name, events)); err != nil {
 			return err
 		}
-		r.CursorAt, r.CursorID = at, id
+		r.Cursor = to
 		if !more {
 			return nil
 		}
@@ -184,14 +184,14 @@ func logged(dest string, events []Event) []metastore.AlertLogEntry {
 }
 
 // next returns the matching events after the rule's cursor and the new cursor.
-func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.Time, limit int) (events []Event, at time.Time, id uint64, more bool, err error) {
+func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.Time, limit int) (events []Event, to metastore.Cursor, more bool, err error) {
+	to = r.Cursor
 	switch r.Source {
 	case SourceAnomaly:
 		as, err := d.meta.AnomalyEventsAfter(ctx, r.CursorID, limit)
-		id = r.CursorID
 		for i := range as {
 			a := &as[i]
-			id = uint64(a.EventID) //nolint:gosec // a serial number
+			to.CursorID = uint64(a.EventID) //nolint:gosec // a serial number
 			if matchAnomaly(&r.Selector, a) {
 				status := StatusFiring
 				if a.EventStatus == "resolved" {
@@ -201,13 +201,12 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 					Title: anomalyTitle(a), Rule: r.Name, Status: status, Severity: a.Severity, Data: &a.Anomaly, About: a.Fingerprint})
 			}
 		}
-		return events, r.CursorAt, id, len(as) == limit, err
+		return events, to, len(as) == limit, err
 	case SourceSession:
 		ps, err := d.meta.PeerEventsAfter(ctx, r.CursorID, limit)
-		id = r.CursorID
 		for i := range ps {
 			p := &ps[i]
-			id = uint64(p.ID) //nolint:gosec // a serial number
+			to.CursorID = uint64(p.ID) //nolint:gosec // a serial number
 			status, severity := StatusFiring, "warning"
 			state, title := "down", p.Session()+" went down"
 			if p.Up {
@@ -222,28 +221,28 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 					Title: title, Rule: r.Name, Status: status, Severity: severity, Data: p, About: p.Collector + "/" + p.PeerID})
 			}
 		}
-		return events, r.CursorAt, id, len(ps) == limit, err
+		return events, to, len(ps) == limit, err
 	}
 	return d.nextRoutes(ctx, r, now, limit)
 }
 
-func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now time.Time, limit int) (events []Event, at time.Time, id uint64, more bool, err error) {
+func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now time.Time, limit int) (events []Event, to metastore.Cursor, more bool, err error) {
 	f, err := search.Parse(r.Selector.Query, search.Catalog(ctx, d.meta))
 	if err != nil {
-		return nil, at, 0, false, err
+		return nil, to, false, err
 	}
-	pos := routestore.Position{At: r.CursorAt, Seq: r.CursorID}
+	pos := routestore.Position{At: r.CursorAt, Seq: r.CursorID, Key: r.CursorKey}
 	if oldest := now.Add(-maxBacklog); pos.At.Before(oldest) {
 		d.log.Warn("alert rule fell too far behind, skipping ahead", "rule", r.Name, "from", pos.At, "to", oldest)
 		pos = routestore.Position{At: oldest}
 	}
 	until := now.Add(-settle).Truncate(time.Microsecond)
 	if !until.After(pos.At) {
-		return nil, r.CursorAt, r.CursorID, false, nil
+		return nil, r.Cursor, false, nil
 	}
 	rs, next, err := d.routes.Follow(ctx, f, pos, until, limit)
 	if err != nil {
-		return nil, at, 0, false, errors.New("could not search route changes; narrow the query")
+		return nil, to, false, errors.New("could not search route changes; narrow the query")
 	}
 	for i := range rs {
 		x := &rs[i]
@@ -252,7 +251,7 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 				Title: routeTitle(x), Rule: r.Name, Status: StatusEvent, Severity: "info", Data: x, About: x.Family + "|" + x.RD + "|" + x.NLRI})
 		}
 	}
-	return events, next.At, next.Seq, len(rs) == limit, nil
+	return events, metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, len(rs) == limit, nil
 }
 
 // matches reports whether v is in list, or list is empty.

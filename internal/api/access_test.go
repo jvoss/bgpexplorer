@@ -308,7 +308,7 @@ func TestAnswersKnowTheirLimits(t *testing.T) {
 	up, _ = ask(now.Add(-12 * time.Hour))
 	assert.Equal(t, map[string]bool{"rr1": true, "gone": true}, up, "as it was then")
 
-	require.NoError(t, e.meta.CollectorOffline(t.Context(), "col-1"))
+	require.NoError(t, e.meta.CollectorOffline(t.Context(), "col-1", ""))
 	up, text = ask(time.Time{})
 	assert.False(t, up["rr1"])
 	assert.NotContains(t, text, "Stable")

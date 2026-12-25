@@ -100,11 +100,11 @@ A collector reads one YAML file. A key that it does not know is an error.
 | `server.name` | from the address | Name to expect in the server's certificate |
 | `server.insecure` | `false` | No TLS. For tests only |
 | `spool.dir` | needed | Where changes wait until the server has them |
-| `spool.max_bytes` | 10 GiB | The oldest go first beyond this |
+| `spool.max_bytes` | 10 GiB | Once full, the sessions wait until the server has taken some |
 | `metrics.listen` | | Prometheus metrics, for example `127.0.0.1:9101` |
 | `bgp.asn`, `bgp.router_id` | | Turn BGP on |
 | `bgp.listen` | port 179, IPv4 and IPv6 | |
-| `bgp.max_prefixes` | 5,000,000 | Limit for each session, against routers that never stop |
+| `bgp.max_prefixes` | 5,000,000 | Limit for each table, against routers that never stop. All tables of a router together may hold four times as many |
 | `bgp.flap_limit` | 30 | Changes of one route in a minute before they are summed up. Below 0 every change is recorded |
 | `bgp.neighbors` | | Peers in the file, see below. They can also be managed in the web interface |
 | `bmp.listen` | | Turn BMP on, for example `0.0.0.0:11019` |

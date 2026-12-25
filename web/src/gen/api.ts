@@ -2306,6 +2306,8 @@ export interface components {
       /** Format: date-time */
       last_seen: string;
       location: string;
+      /** @description Why the server refuses the collector */
+      refused?: string;
       remote_address: string;
       version: string;
     };

@@ -250,7 +250,7 @@ func TestVolumeAndSessions(t *testing.T) {
 		require.NoError(t, l.meta.PeerUp(ctx, p))
 		require.NoError(t, l.meta.PeerDown(ctx, p, p.Since.Add(time.Second), "hold timer"))
 	}
-	require.NoError(t, l.meta.CollectorOffline(ctx, "col-1"))
+	require.NoError(t, l.meta.CollectorOffline(ctx, "col-1", ""))
 	got := l.run()
 	require.Len(t, got[detect.KindMassWithdrawal], 1)
 	assert.Contains(t, got[detect.KindMassWithdrawal][0].Title, "fell from 5 to 1")

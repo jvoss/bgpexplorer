@@ -41,6 +41,16 @@ SETTINGS allow_experimental_replacing_merge_with_cleanup = 1, default_compressio
 CREATE MATERIALIZED VIEW IF NOT EXISTS rib_mv TO rib AS
 SELECT * EXCEPT inserted_at FROM route_events;
 
+-- When a collector's copy of a peer became the one that history records. What
+-- it said before that and before copied is void from ts on: a partial snapshot
+-- has replaced it. The collector may have missed changes in between.
+CREATE TABLE IF NOT EXISTS takeovers (
+    ts        DateTime64(6, 'UTC'),
+    copied    DateTime64(6, 'UTC'),
+    collector LowCardinality(String),
+    peer_id   LowCardinality(String)
+) ENGINE = MergeTree ORDER BY (ts, collector, peer_id) TTL toDateTime(ts) + INTERVAL 3 YEAR;
+
 -- Full snapshots that are complete.
 CREATE TABLE IF NOT EXISTS keyframes (
     ts   DateTime64(6, 'UTC'),
@@ -57,7 +67,8 @@ CREATE TABLE IF NOT EXISTS churn_1m (
 )
 ENGINE = SummingMergeTree
 PARTITION BY toYYYYMM(minute)
-ORDER BY (minute, collector, peer_id, family);
+ORDER BY (minute, collector, peer_id, family)
+SETTINGS non_replicated_deduplication_window = 10000; -- A batch that is sent again counts once.
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS churn_1m_mv TO churn_1m AS
 SELECT toStartOfMinute(changed_at) AS minute, collector, peer_id, family,

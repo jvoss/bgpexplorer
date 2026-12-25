@@ -53,8 +53,13 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Collector, error)
 	if c.spool, err = OpenSpool(cfg.Spool.Dir, cfg.Spool.MaxBytes, m); err != nil {
 		return nil, err
 	}
-	boot := uint64(time.Now().UnixNano())
+	now := uint64(time.Now().UnixNano())
+	boot := c.spool.Start(now)
 	c.pipeline = NewPipeline(c.spool, boot, cfg.BGP.MaxPrefixes, m, log)
+	if boot > now {
+		log.Warn("the clock is behind what this collector recorded before; check its time synchronization", "by", time.Duration(boot-now).String()) //nolint:gosec // years at most
+		c.pipeline.StartAt(boot)
+	}
 	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
 	c.managed = c.remembered()
 	cfg, _ = merge(cfg, c.managed)

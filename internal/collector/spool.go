@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,8 @@ type Spool struct {
 	entries []spoolEntry
 	bytes   int64
 	closed  bool
+	clock   uint64        // Newest time given to a change.
+	saved   uint64        // The same, as on disk.
 	changed chan struct{} // Closed and replaced whenever the contents change.
 }
 
@@ -77,8 +80,61 @@ func OpenSpool(dir string, limit int64, m *Metrics) (*Spool, error) {
 		s.bytes += info.Size()
 	}
 	sort.Slice(s.entries, func(i, j int) bool { return s.entries[i].id.less(s.entries[j].id) })
+	if data, err := os.ReadFile(filepath.Join(dir, clockFile)); err == nil { //nolint:gosec // inside the spool directory
+		s.saved, _ = strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+		s.clock = s.saved
+	}
 	m.spoolBytes.Set(float64(s.bytes))
 	return s, nil
+}
+
+const (
+	clockFile = "clock"
+	clockStep = uint64(10 * time.Second)
+)
+
+// Start returns the time from which a collector that starts now counts. That is
+// now, unless the clock is behind what an earlier run said already.
+func (s *Spool) Start(now uint64) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n := len(s.entries); n > 0 {
+		now = max(now, s.entries[n-1].id.boot+1)
+	}
+	if now < s.saved {
+		now = s.saved + clockStep // The file may be that much behind.
+	}
+	return now
+}
+
+// tell remembers the time of a batch, now and then on disk.
+func (s *Spool) tell(b *pb.Batch) {
+	t := b.GetBootId()
+	if n := len(b.GetRoutes()); n > 0 {
+		t = max(t, b.GetRoutes()[n-1].GetSeq())
+	}
+	if n := len(b.GetControls()); n > 0 {
+		t = max(t, b.GetControls()[n-1].GetSeq())
+	}
+	s.mu.Lock()
+	s.clock = max(s.clock, t)
+	due := s.clock >= s.saved+clockStep
+	s.mu.Unlock()
+	if due {
+		s.saveClock()
+	}
+}
+
+func (s *Spool) saveClock() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clock == s.saved {
+		return
+	}
+	path := filepath.Join(s.dir, clockFile)
+	if writeSync(path+".tmp", []byte(strconv.FormatUint(s.clock, 10))) == nil && os.Rename(path+".tmp", path) == nil {
+		s.saved = s.clock
+	}
 }
 
 func (s *Spool) path(id BatchID) string {
@@ -97,6 +153,7 @@ func (s *Spool) Put(b *pb.Batch) error {
 	if err != nil {
 		return fmt.Errorf("encode batch: %w", err)
 	}
+	s.tell(b)
 	size := int64(len(data))
 	s.mu.Lock()
 	for s.bytes > 0 && s.bytes+size > s.limit && !s.closed {
@@ -171,9 +228,12 @@ func (s *Spool) Next(ctx context.Context, after BatchID) (*pb.Batch, error) {
 		i := sort.Search(len(s.entries), func(i int) bool { return after.less(s.entries[i].id) })
 		ch := s.changed
 		if i < len(s.entries) {
-			id := s.entries[i].id
+			id, size := s.entries[i].id, s.entries[i].size
 			s.mu.Unlock()
 			b, err := s.read(id)
+			if size > MaxMessageSize { // The server would refuse it for ever.
+				err = errDamaged
+			}
 			if errors.Is(err, errDamaged) {
 				// Sending it again and again would hold back everything after
 				// it. Keep the file for inspection and move on.
@@ -241,6 +301,7 @@ func (s *Spool) Ack(id BatchID) {
 
 // Close releases blocked writers.
 func (s *Spool) Close() {
+	s.saveClock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true

@@ -203,7 +203,7 @@ func (s *Store) Earliest(ctx context.Context, f *Filter, from, to time.Time) (ti
 // Shifts lists the routes that match before or after, changed between the two
 // times, and still differ in one of the attributes or came or went.
 func (s *Store) Shifts(ctx context.Context, f *Filter, attributes []string, from, to time.Time, before, after []View, limit int) ([]Shift, error) {
-	snap, err := s.lastSnapshot(ctx, from)
+	b, err := s.base(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -215,12 +215,12 @@ func (s *Store) Shifts(ctx context.Context, f *Filter, attributes []string, from
 		}
 	}
 	key, content := f.conditions(q)
-	old, now := "at <= "+q.time(from), "1"
+	old, now := "at <= "+q.time(from)+" AND until > "+q.time(from), "until > "+q.time(to)
 	if len(before) > 0 {
 		old += " AND " + skip(q, before)
 	}
 	if len(after) > 0 {
-		now = skip(q, after)
+		now += " AND " + skip(q, after)
 	}
 	const same = "cityHash64(family, nlri, rd, router_name, source, rib, peer_rd, peer_addr, path_id)"
 	// Only what changed in between can differ. That keeps the rest of the
@@ -233,7 +233,7 @@ func (s *Store) Shifts(ctx context.Context, f *Filter, attributes []string, from
 		  argMaxIf(vals, (seq, at), %[1]s) AS old, argMaxIf(vals, (seq, at), %[2]s) AS new,
 		  (was AND argMaxIf(hit, (seq, at), %[1]s)) OR (is AND argMaxIf(hit, (seq, at), %[2]s)) AS concerns
 		FROM (%[3]s) AS t GROUP BY same) WHERE concerns AND (was != is OR (was AND old != new))
-		ORDER BY family, rd, nlri, router LIMIT %[4]d`, old, now, history(q, columns, changed, snap, to), limit), q)
+		ORDER BY family, rd, nlri, router LIMIT %[4]d`, old, now, history(q, columns, changed, b, to), limit), q)
 }
 
 // SaveOutside keeps what public vantage points reported.

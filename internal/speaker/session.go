@@ -48,6 +48,7 @@ type session struct {
 	writeMu     sync.Mutex
 	stopOnce    sync.Once
 	stopped     chan struct{}
+	done        chan struct{} // Closed once the session is over.
 	stopReason  atomic.Value
 
 	hold      time.Duration
@@ -66,7 +67,7 @@ func newSession(cfg Config, n Neighbor, addr netip.Addr, conn *net.TCPConn, h Ha
 	}
 	s := &session{
 		neighbor: n, local: cfg, localAS: localAS, addr: addr, conn: conn, handler: h,
-		log: log.With("peer", addr.String(), "name", n.Name), stopped: make(chan struct{}),
+		log: log.With("peer", addr.String(), "name", n.Name), stopped: make(chan struct{}), done: make(chan struct{}),
 	}
 	s.about.Store(n.about())
 	return s

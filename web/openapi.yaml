@@ -674,6 +674,9 @@ components:
           type: string
         location:
           type: string
+        refused:
+          description: Why the server refuses the collector
+          type: string
         remote_address:
           type: string
         version:

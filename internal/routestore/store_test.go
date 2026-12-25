@@ -258,10 +258,10 @@ func TestSweepDedupAndCompact(t *testing.T) {
 
 	seq := uint64(time.Now().UnixNano())
 	for range 2 { // Idempotent.
-		require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "ipv4-unicast", 200, seq, false))
+		require.NoError(t, s.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "peer-a", Family: "ipv4-unicast", Before: 200, Seq: seq}}, false))
 	}
 	assert.Equal(t, []string{"198.51.100.0/24", "2001:db8::/32"}, nlris(list(t, s, routestore.Filter{})))
-	require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "", 201, seq+1, false))
+	require.NoError(t, s.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "it's", Before: 9, Seq: 9}, {Collector: "col-1", PeerID: "peer-a", Before: 201, Seq: seq + 1}}, false))
 	assert.Empty(t, list(t, s, routestore.Filter{}))
 	require.NoError(t, s.Compact(t.Context()))
 	assert.Empty(t, list(t, s, routestore.Filter{}))
@@ -492,7 +492,7 @@ func TestSessionResetsAreNotFlapping(t *testing.T) {
 		f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: i + 1}}
 		when := at.Add(time.Duration(i) * time.Second)
 		f.Announce(when, "ipv4-unicast", "", "10.0.0.0/24")
-		require.NoError(t, s.Sweep(ctx, "col-1", "p", "", i+2, uint64(when.Add(time.Second/2).UnixNano()), false))
+		require.NoError(t, s.Sweep(ctx, []routestore.Sweep{{Collector: "col-1", PeerID: "p", Before: i + 2, Seq: uint64(when.Add(time.Second / 2).UnixNano())}}, false))
 	}
 	fl, err := s.Flappers(ctx, at.Add(-time.Minute), 3, 10)
 	require.NoError(t, err)
@@ -531,4 +531,62 @@ func TestSizeChangesIgnoreLaterMeasurements(t *testing.T) {
 	cs, err := s.SizeChanges(t.Context(), now, 10*time.Minute, 3)
 	require.NoError(t, err)
 	assert.Empty(t, cs)
+}
+
+// A collector was cut off when the snapshot was taken, and then delivered what
+// had happened hours before it.
+func TestNewsFromBeforeTheKeyframe(t *testing.T) {
+	s := testdb.Routes(t)
+	now := time.Now()
+	f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: 1}}
+	f.Announce(now.Add(-9*time.Hour), "ipv4-unicast", "", "10.1.0.0/16")
+	f.Announce(now.Add(-9*time.Hour), "ipv4-unicast", "", "10.3.0.0/16")
+	require.NoError(t, s.Keyframe(t.Context(), now, nil))
+	f.Withdraw(now.Add(-3*time.Hour), "ipv4-unicast", "", "10.1.0.0/16")
+	f.Announce(now.Add(-3*time.Hour), "ipv4-unicast", "", "10.2.0.0/16")
+	want := []string{"10.2.0.0/16", "10.3.0.0/16"}
+	assert.Equal(t, want, nlris(list(t, s, routestore.Filter{})))
+	assert.Equal(t, want, nlris(list(t, s, routestore.Filter{At: time.Now()})))
+}
+
+// A lost session withdraws everything at the same moment. Whoever follows the
+// changes in pages must see all of them.
+func TestFollowALostSession(t *testing.T) {
+	s := testdb.Routes(t)
+	start := time.Now()
+	f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: 1}}
+	for i := range 25 {
+		f.Announce(start, "ipv4-unicast", "", fmt.Sprintf("10.%d.0.0/16", i))
+	}
+	require.NoError(t, s.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "p", Before: 2, Seq: uint64(time.Now().UnixNano())}}, false))
+	seen := map[string]bool{}
+	pos := routestore.Position{At: start.Add(-time.Minute)}
+	for range 20 {
+		rs, next, err := s.Follow(t.Context(), &routestore.Filter{}, pos, time.Now().Add(time.Minute), 10)
+		require.NoError(t, err)
+		for i := range rs {
+			if rs[i].Kind == "withdraw" {
+				seen[rs[i].NLRI] = true
+			}
+		}
+		pos = next
+	}
+	assert.Len(t, seen, 25)
+}
+
+func TestARepeatedBatchCountsOnce(t *testing.T) {
+	s := testdb.Routes(t)
+	at := time.Now().Add(-time.Minute)
+	b := &pb.Batch{BootId: 3, Seq: 1, Peers: []*pb.Peer{peerA}, Attributes: []*pb.Attributes{{}},
+		Routes: []*pb.Route{{Seq: uint64(at.UnixNano()), Family: "ipv4-unicast", Nlri: "192.0.2.0/24"}}}
+	for range 3 {
+		require.NoError(t, s.Insert(t.Context(), "col-1", b, nil))
+	}
+	cs, err := s.Churn(t.Context(), routestore.SeriesFilter{From: at.Add(-time.Hour), To: time.Now(), Step: time.Hour})
+	require.NoError(t, err)
+	var n uint64
+	for _, c := range cs {
+		n += c.Announces
+	}
+	assert.EqualValues(t, 1, n)
 }

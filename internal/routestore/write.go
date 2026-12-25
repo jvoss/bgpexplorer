@@ -126,32 +126,57 @@ func flag(b bool) uint8 {
 	return 0
 }
 
-// Sweep withdraws a peer's routes learned in sessions older than sessionID, in
-// one statement. It serves peer loss and post-resync cleanup alike. An empty
-// family covers all of them. Repeating it is harmless. A peer whose view
-// another collector covers is swept from the live table only: the router still
-// has those routes.
-func (s *Store) Sweep(ctx context.Context, collector, peerID, family string, sessionID, seq uint64, covered bool) error {
-	table := "route_events"
+// Sweep is a request to withdraw what a peer announced in sessions before one,
+// as of a time. An empty family covers all of them.
+type Sweep struct {
+	Collector, PeerID, Family string
+	Before, Seq               uint64
+}
+
+// Sweep withdraws routes in one statement, which reads the live table once for
+// all requests. It serves peer loss and post-resync cleanup alike. Repeating it
+// is harmless. Peers whose view another collector covers are swept from the
+// live table only: the router still has those routes.
+func (s *Store) Sweep(ctx context.Context, ws []Sweep, covered bool) error {
+	if len(ws) == 0 {
+		return nil
+	}
+	// The time of each block rather than of the statement, which may take long:
+	// followers must not have passed it already.
+	table, extra, when := "route_events", "inserted_at, ", "toDateTime64(nowInBlock('UTC') + 1, 6, 'UTC'), "
 	if covered {
-		table = "rib"
+		table, extra, when = "rib", "", ""
 	}
 	q := newQuery()
-	f := Filter{Collector: collector, PeerID: peerID}
-	if family != "" {
-		f.Families = []string{family}
+	todo, peers := make([]string, len(ws)), make([]string, len(ws))
+	for i, w := range ws {
+		todo[i] = fmt.Sprintf("(%s, %s, (%s, %d, %d))", literal(w.Collector), literal(w.PeerID), literal(w.Family), w.Before, w.Seq)
+		peers[i] = fmt.Sprintf("(%s, %s)", literal(w.Collector), literal(w.PeerID))
 	}
-	key, _ := f.conditions(q)
-	key = append(key, "session_id < "+q.u64(sessionID), "seq < "+q.u64(seq))
-	sql := fmt.Sprintf(`INSERT INTO %s (%[2]s) SELECT * REPLACE (%[3]s AS seq, 1 AS withdrawn) FROM (SELECT %[2]s FROM rib FINAL WHERE %[4]s)`,
-		table, storedColumns, q.u64(seq), where(key))
+	sql := fmt.Sprintf(`INSERT INTO %[1]s (%[2]s%[4]s) SELECT %[3]s* EXCEPT (c, p, todo, last) REPLACE (last AS seq, 1 AS withdrawn) FROM (
+		SELECT *, arrayFirst(x -> (x.1 = '' OR x.1 = family) AND session_id < x.2 AND seq < x.3, todo).3 AS last
+		FROM (SELECT %[4]s, toString(collector) AS c, toString(peer_id) AS p FROM rib FINAL WHERE (collector, peer_id) IN (%[6]s)) AS r
+		INNER JOIN (SELECT w.1 AS c, w.2 AS p, arraySort(x -> x.3, groupArray(w.3)) AS todo
+		  FROM (SELECT arrayJoin(%[5]s) AS w) GROUP BY c, p) AS s USING (c, p)
+	) WHERE last > 0`, table, extra, when, storedColumns,
+		q.arg("Array(Tuple(String, String, Tuple(String, UInt64, UInt64)))", raw("["+strings.Join(todo, ",")+"]")),
+		"SELECT arrayJoin("+q.arg("Array(Tuple(String, String))", raw("["+strings.Join(peers, ",")+"]"))+") AS w")
 	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(clickhouse.Settings{
 		"max_execution_time": 600, "insert_deduplicate": 0,
 	}))
 	if err := s.conn.Exec(ctx, sql); err != nil {
-		return fmt.Errorf("sweep peer %s: %w", peerID, err)
+		return fmt.Errorf("sweep: %w", err)
 	}
 	return nil
+}
+
+// raw is the value of an array parameter, which the server does not unescape as
+// a whole.
+type raw string
+
+// literal quotes a text inside the value of an array parameter.
+func literal(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
 }
 
 // Keyframe takes a snapshot of the live table, without the views on standby.
@@ -184,11 +209,40 @@ func (s *Store) snapshot(ctx context.Context, q *query, at time.Time, full uint8
 	return nil
 }
 
-// Handover copies one peer's live routes into history as of a time, when that
-// peer starts to speak for its view.
-func (s *Store) Handover(ctx context.Context, v View, at time.Time) error {
+// Takeover says from when on a collector's copy of a view is the one to record.
+type Takeover struct {
+	View
+	Since time.Time
+}
+
+// Handover copies the live routes of peers into history, as of when they
+// started to speak for their view. It can be repeated.
+func (s *Store) Handover(ctx context.Context, ts []Takeover) error {
+	if len(ts) == 0 {
+		return nil
+	}
 	q := newQuery()
-	return s.snapshot(ctx, q, at, 0, "collector = "+q.str(v.Collector)+" AND peer_id = "+q.str(v.PeerID))
+	list := make([]string, len(ts))
+	for i, t := range ts {
+		list[i] = fmt.Sprintf("('%s', %s, %s)", t.Since.UTC().Format("2006-01-02 15:04:05.000000"), literal(t.Collector), literal(t.PeerID))
+	}
+	of := "SELECT arrayJoin(" + q.arg("Array(Tuple(DateTime64(6, 'UTC'), String, String))", raw("["+strings.Join(list, ",")+"]")) + ") AS w"
+	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(clickhouse.Settings{
+		"max_execution_time": 3600, "insert_deduplicate": 0,
+	}))
+	for _, sql := range []string{
+		// What an earlier attempt left.
+		"DELETE FROM route_snapshots WHERE full = 0 AND (taken, collector, peer_id) IN (" + of + ")",
+		"INSERT INTO takeovers (ts, copied, collector, peer_id) SELECT w.1, now64(6) - INTERVAL 1 SECOND, w.2, w.3 FROM (" + of + ") WHERE w NOT IN (SELECT ts, collector, peer_id FROM takeovers)",
+		fmt.Sprintf(`INSERT INTO route_snapshots (taken, full, %[1]s) SELECT o.ts, 0, r.* EXCEPT (c, p)
+			FROM (SELECT %[1]s, toString(collector) AS c, toString(peer_id) AS p FROM rib FINAL WHERE (collector, peer_id) IN (SELECT w.2, w.3 FROM (%[2]s))) AS r
+			INNER JOIN (SELECT w.1 AS ts, w.2 AS c, w.3 AS p FROM (%[2]s)) AS o ON o.c = r.c AND o.p = r.p`, storedColumns, of),
+	} {
+		if err := s.conn.Exec(ctx, sql); err != nil {
+			return fmt.Errorf("record change of collector: %w", err)
+		}
+	}
+	return nil
 }
 
 // LastKeyframe returns when the newest keyframe was cut, or zero.

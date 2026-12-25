@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -37,8 +38,14 @@ type Speaker struct {
 	cfg       Config
 	sessions  map[netip.Addr]*session
 	listeners []*net.TCPListener
-	dialers   map[netip.Prefix]context.CancelFunc
+	dialers   map[netip.Prefix]dialer
 	wg        sync.WaitGroup
+}
+
+// dialer is an outbound connection that is kept up.
+type dialer struct {
+	stop     context.CancelFunc
+	neighbor Neighbor
 }
 
 // New returns a speaker for a validated configuration.
@@ -46,7 +53,7 @@ func New(cfg Config, h Handler, log *slog.Logger) *Speaker {
 	return &Speaker{
 		cfg: cfg, handler: h, log: log, retry: connectRetry, gate: damp.New(nil),
 		sessions: map[netip.Addr]*session{},
-		dialers:  map[netip.Prefix]context.CancelFunc{},
+		dialers:  map[netip.Prefix]dialer{},
 	}
 }
 
@@ -139,10 +146,13 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 			go d.Describe("bgp", addr.String(), *about) // It may wait for a full spool.
 		}
 	}
-	for _, cancel := range s.dialers {
-		cancel()
+	for p, d := range s.dialers {
+		i := slices.IndexFunc(neighbors, func(n Neighbor) bool { return n.Prefix == p })
+		if i < 0 || !neighbors[i].Connect || !sameNeighbor(neighbors[i], d.neighbor) {
+			d.stop()
+			delete(s.dialers, p)
+		}
 	}
-	clear(s.dialers)
 	s.startDialers(ctx)
 	return nil
 }
@@ -210,11 +220,11 @@ func (s *Speaker) accept(ctx context.Context, l *net.TCPListener) {
 
 func (s *Speaker) startDialers(ctx context.Context) {
 	for _, n := range s.cfg.Neighbors {
-		if !n.Connect {
+		if _, runs := s.dialers[n.Prefix]; runs || !n.Connect {
 			continue
 		}
 		dctx, cancel := context.WithCancel(ctx)
-		s.dialers[n.Prefix] = cancel
+		s.dialers[n.Prefix] = dialer{cancel, n}
 		s.wg.Add(1)
 		go s.dial(dctx, ctx, n)
 	}
@@ -243,6 +253,14 @@ func (s *Speaker) dial(dctx, ctx context.Context, n Neighbor) {
 	// first attempt. Back off when it keeps failing.
 	wait := min(firstRetry, s.retry)
 	for {
+		// The router may have connected first. One session is enough.
+		if done := s.established(n.Prefix.Addr()); done != nil {
+			select {
+			case <-dctx.Done():
+				return
+			case <-done:
+			}
+		}
 		began := time.Now()
 		conn, err := d.DialContext(dctx, "tcp", target)
 		if err != nil {
@@ -264,6 +282,17 @@ func (s *Speaker) dial(dctx, ctx context.Context, n Neighbor) {
 	}
 }
 
+// established returns what closes with the session of a router, or nil when
+// there is none.
+func (s *Speaker) established(addr netip.Addr) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess := s.sessions[addr.Unmap()]; sess != nil && sess.established.Load() {
+		return sess.done
+	}
+	return nil
+}
+
 // start admits a connection and runs its session. It returns nil when the
 // connection was refused, otherwise a channel that closes with the session.
 func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dialed bool) <-chan struct{} {
@@ -280,14 +309,15 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		_ = conn.Close()
 		return nil
 	}
-	if dialed {
-		n = n.at(addr)
-	} else {
-		if n, ok = match(s.cfg.Neighbors, addr); !ok {
+	// What describes the router may have changed since the dialer started.
+	if now, found := match(s.cfg.Neighbors, addr); !dialed || (found && sameNeighbor(now, n.at(addr))) {
+		if n, ok = now, found; !ok {
 			s.log.Warn("refused connection from unconfigured address", "peer", addr)
 			_ = conn.Close()
 			return nil
 		}
+	} else {
+		n = n.at(addr)
 	}
 	if n.TTLSecurity > 0 {
 		if err := withFD(conn, func(fd int) error { return setGTSM(fd, addr.Is6(), n.TTLSecurity) }); err != nil {
@@ -311,11 +341,10 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		old.shutdown("replaced by a newer connection")
 	}
 	s.sessions[addr] = sess
-	done := make(chan struct{})
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		defer close(done)
+		defer close(sess.done)
 		s.guard(sess)
 		s.settle(sess)
 		s.mu.Lock()
@@ -324,7 +353,7 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		}
 		s.mu.Unlock()
 	}()
-	return done
+	return sess.done
 }
 
 // guard keeps a fault in one session from ending the collector.

@@ -3,6 +3,7 @@ package ingest
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,11 @@ const (
 	maxMessageSize = 64 << 20
 	heartbeat      = 30 * time.Second
 	storeTimeout   = 2 * time.Minute // The collector sends the batch again.
+	// maxAhead is how far the clock of a collector may be ahead. What comes from
+	// the future would hide everything that happens until then.
+	maxAhead = 5 * time.Minute
+	// behind is the age of changes that waited for the server.
+	behind = time.Minute
 )
 
 // Server implements the collector service.
@@ -112,8 +118,13 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		return err
 	}
 	log := s.log.With("collector", id)
+	if err := s.onTime(ctx, id, hello.GetBootId(), log); err != nil {
+		return err
+	}
+	stream := rand.Text()
 	if err := s.meta.CollectorOnline(ctx, &metastore.Collector{
-		ID: id, Location: hello.GetLocation(), Version: hello.GetVersion(), RemoteAddr: remote,
+		Stream: stream,
+		ID:     id, Location: hello.GetLocation(), Version: hello.GetVersion(), RemoteAddr: remote,
 		BootID: int64(hello.GetBootId()), //nolint:gosec // nanoseconds fit until 2262
 	}); err != nil {
 		log.Error("could not register collector", "error", err)
@@ -126,14 +137,14 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		log.Info("collector disconnected")
 		// Another collector may see the same routers. If this fails, the
 		// periodic job catches up.
-		if s.meta.CollectorOffline(context.WithoutCancel(ctx), id) == nil {
+		if s.meta.CollectorOffline(context.WithoutCancel(ctx), id, stream) == nil {
 			_ = s.meta.Elect(context.WithoutCancel(ctx))
 		}
 	}()
 
 	hbDone := make(chan struct{})
 	defer close(hbDone)
-	go s.heartbeat(ctx, id, hbDone)
+	go s.heartbeat(ctx, id, stream, hbDone)
 
 	var sending sync.Mutex // A stream allows one sender at a time.
 	send := func(r *pb.StreamResponse) error {
@@ -172,6 +183,9 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		if b.GetSeq() == 0 {
 			return status.Error(codes.InvalidArgument, "expected a batch")
 		}
+		if err := s.onTime(ctx, id, newest(b), log); err != nil {
+			return err
+		}
 		if err := s.store(ctx, id, b, tracker, &idle, log); err != nil {
 			// The collector keeps the batch and sends it again.
 			log.Error("could not store batch", "error", err, "seq", b.GetSeq())
@@ -181,6 +195,32 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 			return fmt.Errorf("acknowledge batch: %w", err)
 		}
 	}
+}
+
+// newest returns the time of the last thing in a batch.
+func newest(b *pb.Batch) uint64 {
+	var t uint64
+	if n := len(b.GetRoutes()); n > 0 {
+		t = b.GetRoutes()[n-1].GetSeq()
+	}
+	if n := len(b.GetControls()); n > 0 {
+		t = max(t, b.GetControls()[n-1].GetSeq())
+	}
+	return t
+}
+
+// onTime refuses a collector whose clock is ahead, and says so on its page.
+func (s *Server) onTime(ctx context.Context, id string, t uint64, log *slog.Logger) error {
+	ahead := time.Until(time.Unix(0, int64(t))) //nolint:gosec // nanoseconds fit until 2262
+	if ahead < maxAhead {
+		return nil
+	}
+	why := fmt.Sprintf("Its clock is %s ahead of the server. Correct it, empty its spool folder and restart it.", ahead.Round(time.Minute))
+	log.Error("refused a collector whose clock is ahead", "by", ahead.String())
+	if err := s.meta.CollectorRefused(ctx, id, why); err != nil {
+		log.Error("could not record the refusal", "error", err)
+	}
+	return status.Error(codes.FailedPrecondition, why)
 }
 
 // authenticate ties the claimed identity to the client certificate.
@@ -203,7 +243,7 @@ func (s *Server) authenticate(ctx context.Context, id string) (string, error) {
 	return remote, nil
 }
 
-func (s *Server) heartbeat(ctx context.Context, id string, done <-chan struct{}) {
+func (s *Server) heartbeat(ctx context.Context, id, stream string, done <-chan struct{}) {
 	t := time.NewTicker(s.beat)
 	defer t.Stop()
 	for {
@@ -211,7 +251,7 @@ func (s *Server) heartbeat(ctx context.Context, id string, done <-chan struct{})
 		case <-done:
 			return
 		case <-t.C:
-			if err := s.meta.CollectorSeen(ctx, id); err != nil && ctx.Err() == nil {
+			if err := s.meta.CollectorSeen(ctx, id, stream); err != nil && !errors.Is(err, metastore.ErrNotFound) && ctx.Err() == nil {
 				s.log.Warn("could not record heartbeat", "collector", id, "error", err)
 			}
 		}
@@ -237,6 +277,12 @@ func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync sy
 	if err := idle.refresh(ctx, s.meta, id); err != nil {
 		return err
 	}
+	if t := newest(b); time.Since(time.Unix(0, int64(t))) > behind && time.Since(idle.behind) > behind/6 { //nolint:gosec // nanoseconds fit until 2262
+		if err := s.meta.CollectorBehind(ctx, id); err != nil {
+			return err
+		}
+		idle.behind = time.Now()
+	}
 	err := s.routes.Insert(ctx, id, b, idle.peers)
 	if errors.Is(err, routestore.ErrInvalidBatch) {
 		// Retrying cannot help, and refusing would wedge the collector.
@@ -249,7 +295,14 @@ func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync sy
 	}
 	s.announce(b)
 	for _, c := range b.GetControls() {
-		if err := s.control(ctx, id, c, sync, idle); err != nil {
+		err := s.control(ctx, id, c, sync, idle)
+		if metastore.Unstorable(err) {
+			// Refusing it would hold back every router of the collector.
+			s.rejected.Inc()
+			log.Error("dropped news about a session that cannot be stored", "error", err, "seq", b.GetSeq())
+			continue
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -291,21 +344,17 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		if err := s.meta.PeerUp(ctx, p); err != nil {
 			return err
 		}
-		return idle.elect(ctx, s.meta)
+		return idle.elect(ctx, s.meta, id, p.ID)
 	case *pb.Control_PeerDown:
 		p := v.PeerDown.GetPeer()
 		// Routes first: if the second step fails, the retry repeats both.
-		covered, err := s.meta.Covered(ctx, id, p.GetId())
-		if err != nil {
-			return err
-		}
-		if err := s.routes.Sweep(ctx, id, p.GetId(), "", p.GetSessionId()+1, c.GetSeq(), covered); err != nil {
+		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Before: int64(p.GetSessionId()) + 1, Seq: int64(c.GetSeq())}, false); err != nil { //nolint:gosec // nanoseconds fit until 2262
 			return err
 		}
 		if err := s.meta.PeerDown(ctx, record(id, p), at, v.PeerDown.GetReason()); err != nil {
 			return err
 		}
-		return idle.elect(ctx, s.meta)
+		return idle.elect(ctx, s.meta, id, p.GetId())
 	case *pb.Control_RouterInfo:
 		r := v.RouterInfo
 		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses())
@@ -314,7 +363,7 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		// an earlier session is gone. Other families wait for their own marker
 		// or the periodic job.
 		p := v.EndOfRib.GetPeer()
-		if err := s.routes.Sweep(ctx, id, p.GetId(), v.EndOfRib.GetFamily(), p.GetSessionId(), c.GetSeq(), idle.peers[p.GetId()]); err != nil {
+		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Family: v.EndOfRib.GetFamily(), Before: int64(p.GetSessionId()), Seq: int64(c.GetSeq())}, true); err != nil { //nolint:gosec // nanoseconds fit until 2262
 			return err
 		}
 		if !sync.done(p, v.EndOfRib.GetFamily()) {
@@ -331,8 +380,9 @@ const StandbyTTL = 3 * time.Second
 
 // standby remembers which of a collector's peers are on standby.
 type standby struct {
-	peers map[string]bool
-	at    time.Time
+	peers  map[string]bool
+	at     time.Time
+	behind time.Time // When the collector was last noted as behind.
 }
 
 func (s *standby) refresh(ctx context.Context, m *metastore.Store, collector string) error {
@@ -347,9 +397,17 @@ func (s *standby) refresh(ctx context.Context, m *metastore.Store, collector str
 	return nil
 }
 
-func (s *standby) elect(ctx context.Context, m *metastore.Store) error {
-	s.at = time.Time{}
-	return m.Elect(ctx)
+func (s *standby) elect(ctx context.Context, m *metastore.Store, collector, peer string) error {
+	idle, err := m.ElectFor(ctx, collector, peer)
+	if err != nil {
+		return err
+	}
+	if idle {
+		s.peers[peer] = true
+	} else {
+		delete(s.peers, peer)
+	}
+	return nil
 }
 
 // syncTracker holds, per session, the families still sending their initial

@@ -42,6 +42,8 @@ type Runner struct {
 	AuditDays, UnusedDays int
 	// Grace overrides how long to wait before recording a new speaker.
 	Grace time.Duration
+	// Stale overrides how long a session may take to come back or complete.
+	Stale time.Duration
 	Log   *slog.Logger
 	// Stats may be nil.
 	Stats *Stats
@@ -92,6 +94,7 @@ func (r *Runner) work(ctx context.Context) {
 	every("sample table sizes", time.Minute, r.sample)
 	every("choose speakers", 5*time.Second, r.Speakers)
 	every("sweep stale routes", time.Minute, r.SweepStale)
+	every("withdraw routes", 2*time.Second, r.Withdraw)
 	every("detect anomalies", 30*time.Second, r.Detector.Run)
 	every("run monitors", time.Minute, r.Monitors.Run)
 	g.Go(func() error { obs.Keep(ctx, r.Log, "live feed", r.Monitors.Follow); return nil })
@@ -103,20 +106,27 @@ func (r *Runner) work(ctx context.Context) {
 	_ = g.Wait()
 }
 
-// SweepStale withdraws routes that no live session vouches for.
+// SweepStale ends sessions that no collector vouches for, and withdraws what
+// remains of earlier ones.
 func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
-	unsynced, orphaned, err := r.Meta.Stale(ctx, staleGrace)
+	unsynced, orphaned, err := r.Meta.Stale(ctx, cmp.Or(r.Stale, staleGrace))
+	if err != nil || len(unsynced)+len(orphaned) == 0 {
+		return err
+	}
+	cs, err := r.Meta.Collectors(ctx)
 	if err != nil {
 		return err
 	}
-	seq := uint64(now.UnixNano())
+	boots := map[string]int64{}
+	for i := range cs {
+		boots[cs[i].ID] = cs[i].BootID
+	}
+	// The withdrawals carry the time at which the session or the collector
+	// started, not now. Whatever a collector still has to send of that session
+	// is newer, and must not lose against them.
 	for i := range orphaned {
 		p := &orphaned[i]
-		covered, err := r.Meta.Covered(ctx, p.Collector, p.ID)
-		if err != nil {
-			return err
-		}
-		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID)+1, seq, covered); err != nil { //nolint:gosec // after 1970
+		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID + 1, Seq: boots[p.Collector]}, false); err != nil {
 			return err
 		}
 		if err := r.Meta.PeerDown(ctx, p, now, "did not return after the collector restarted"); err != nil {
@@ -125,7 +135,7 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	}
 	for i := range unsynced {
 		p := &unsynced[i]
-		if err := r.Routes.Sweep(ctx, p.Collector, p.ID, "", uint64(p.SessionID), seq, p.Standby()); err != nil { //nolint:gosec // after 1970
+		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID, Seq: p.SessionID}, true); err != nil {
 			return err
 		}
 		if err := r.Meta.PeerSynced(ctx, p.Collector, p.ID, p.SessionID); err != nil {
@@ -133,6 +143,35 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// maxSweeps is how many sessions are cleaned up in one statement.
+const maxSweeps = 2000
+
+// Withdraw withdraws the routes of sessions that have ended.
+func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
+	for {
+		ws, err := r.Meta.Sweeps(ctx, maxSweeps)
+		if err != nil || len(ws) == 0 {
+			return err
+		}
+		var some, covered []routestore.Sweep
+		for i := range ws {
+			w := &ws[i]
+			x := routestore.Sweep{Collector: w.Collector, PeerID: w.PeerID, Family: w.Family, Before: uint64(w.Before), Seq: uint64(w.Seq)} //nolint:gosec // after 1970
+			if w.Covered {
+				covered = append(covered, x)
+			} else {
+				some = append(some, x)
+			}
+		}
+		if err := errors.Join(r.Routes.Sweep(ctx, some, false), r.Routes.Sweep(ctx, covered, true)); err != nil {
+			return err
+		}
+		if err := r.Meta.SweepsDone(ctx, ws); err != nil || len(ws) < maxSweeps {
+			return err
+		}
+	}
 }
 
 func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
@@ -176,11 +215,15 @@ func (r *Runner) Speakers(ctx context.Context, _ time.Time) error {
 	if err != nil {
 		return err
 	}
+	ts := make([]routestore.Takeover, len(hs))
+	for i := range hs {
+		ts[i] = routestore.Takeover{View: routestore.View{Collector: hs[i].Collector, PeerID: hs[i].PeerID}, Since: hs[i].Since}
+	}
+	if err := r.Routes.Handover(ctx, ts); err != nil {
+		return err
+	}
 	for i := range hs {
 		h := &hs[i]
-		if err := r.Routes.Handover(ctx, routestore.View{Collector: h.Collector, PeerID: h.PeerID}, h.Since); err != nil {
-			return err
-		}
 		if err := r.Meta.HandoverDone(ctx, h); err != nil {
 			return err
 		}

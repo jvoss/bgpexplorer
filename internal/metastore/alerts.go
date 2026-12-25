@@ -29,27 +29,34 @@ type Selector struct {
 	Query       string   `json:"query,omitempty" maxLength:"1000" doc:"Search terms, for route events"`
 }
 
+// Cursor is how far a rule has got: an ID, or for routes a time, a sequence
+// number and a key.
+type Cursor struct {
+	CursorAt  time.Time `db:"cursor_at" json:"-"`
+	CursorID  uint64    `db:"cursor_id" json:"-"`
+	CursorKey uint64    `db:"cursor_key" json:"-"`
+}
+
 // AlertRule sends matching events to a destination.
 type AlertRule struct {
-	ID            int64      `db:"id" json:"id"`
-	Name          string     `db:"name" json:"name"`
-	Enabled       bool       `db:"enabled" json:"enabled"`
-	Source        string     `db:"source" json:"source" enum:"anomaly,session,route"`
-	Selector      Selector   `db:"selector" json:"selector"`
-	DestinationID *int64     `db:"destination_id" json:"destination_id,omitempty" doc:"Without one, alerts show in the web interface only"`
-	CreatedBy     string     `db:"created_by" json:"created_by"`
-	CursorAt      time.Time  `db:"cursor_at" json:"-"`
-	CursorID      uint64     `db:"cursor_id" json:"-"`
-	Delivered     int64      `db:"delivered" json:"delivered" doc:"Events delivered so far"`
-	LastDelivery  *time.Time `db:"last_delivery" json:"last_delivery,omitempty"`
-	Failures      int        `db:"failures" json:"failures" doc:"Failed attempts since the last success"`
-	NextAttempt   time.Time  `db:"next_attempt" json:"-"`
-	LastError     string     `db:"last_error" json:"last_error,omitempty"`
+	ID            int64    `db:"id" json:"id"`
+	Name          string   `db:"name" json:"name"`
+	Enabled       bool     `db:"enabled" json:"enabled"`
+	Source        string   `db:"source" json:"source" enum:"anomaly,session,route"`
+	Selector      Selector `db:"selector" json:"selector"`
+	DestinationID *int64   `db:"destination_id" json:"destination_id,omitempty" doc:"Without one, alerts show in the web interface only"`
+	CreatedBy     string   `db:"created_by" json:"created_by"`
+	Cursor
+	Delivered    int64      `db:"delivered" json:"delivered" doc:"Events delivered so far"`
+	LastDelivery *time.Time `db:"last_delivery" json:"last_delivery,omitempty"`
+	Failures     int        `db:"failures" json:"failures" doc:"Failed attempts since the last success"`
+	NextAttempt  time.Time  `db:"next_attempt" json:"-"`
+	LastError    string     `db:"last_error" json:"last_error,omitempty"`
 }
 
 const (
 	destinationColumns = "id, name, kind, summary, config, created_at"
-	ruleColumns        = "id, name, enabled, source, selector, destination_id, created_by, cursor_at, cursor_id, delivered, last_delivery, failures, next_attempt, last_error"
+	ruleColumns        = "id, name, enabled, source, selector, destination_id, created_by, cursor_at, cursor_id, cursor_key, delivered, last_delivery, failures, next_attempt, last_error"
 )
 
 // AlertDestinations lists destinations.
@@ -150,11 +157,11 @@ func (s *Store) AlertsLike(ctx context.Context, id int64, limit int) ([]AlertLog
 // AdvanceAlertRule moves a rule past what was delivered, and logs it. It does
 // nothing if the rule was edited meanwhile, because the edit may have moved the
 // cursor.
-func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, at time.Time, id uint64, delivered int, entries []AlertLogEntry) error {
+func (s *Store) AdvanceAlertRule(ctx context.Context, r *AlertRule, to Cursor, delivered int, entries []AlertLogEntry) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE alert_rules SET cursor_at = $4, cursor_id = $5, delivered = delivered + $6, failures = 0, last_error = '',
+		if _, err := tx.Exec(ctx, `UPDATE alert_rules SET cursor_at = $4, cursor_id = $5, cursor_key = $7, delivered = delivered + $6, failures = 0, last_error = '',
 			last_delivery = CASE WHEN $6 > 0 THEN now() ELSE last_delivery END
-			WHERE id = $1 AND cursor_at = $2 AND cursor_id = $3`, r.ID, r.CursorAt, r.CursorID, at, id, delivered); err != nil {
+			WHERE id = $1 AND cursor_at = $2 AND cursor_id = $3 AND cursor_key = $8`, r.ID, r.CursorAt, r.CursorID, to.CursorAt, to.CursorID, delivered, to.CursorKey, r.CursorKey); err != nil {
 			return wrap("advance alert rule", err)
 		}
 		if len(entries) == 0 {

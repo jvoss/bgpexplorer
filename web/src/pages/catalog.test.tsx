@@ -141,13 +141,14 @@ describe("peers", () => {
     on("GET /locations", { items: [] });
     on("GET /collectors", {
       items: [
-        { ...c, id: "a", config_state: "failed", config_problem: "port in use" },
+        { ...c, id: "a", config_state: "failed", config_problem: "port in use", refused: "Its clock is 3h ahead." },
         { ...c, id: "b", config_state: "pending" },
         { ...c, id: "c", config_state: "pending" },
       ],
     });
     await open("/peering");
     expect(screen.getByText(/a could not apply the changes: port in use/)).toBeInTheDocument();
+    expect(screen.getByText(/The server refuses a. Its clock is 3h ahead/)).toBeInTheDocument();
     expect(screen.getByText(/b, c have yet to take over/)).toBeInTheDocument();
     expect(screen.getByText("No peer is set up here")).toBeInTheDocument();
     expect(screen.getByText("No location yet")).toBeInTheDocument();

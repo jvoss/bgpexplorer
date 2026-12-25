@@ -29,6 +29,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
+	"github.com/jvoss/bgpexplorer/internal/jobs"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/pki"
@@ -74,6 +75,13 @@ func (s *stack) listen(addr string) {
 	hub := live.NewHub(s.meta, quiet)
 	ctx, stop := context.WithCancel(context.Background())
 	go hub.Run(ctx)
+	go func() { // As the leading server does.
+		r := &jobs.Runner{Routes: s.routes, Meta: s.meta, Log: quiet}
+		for ctx.Err() == nil {
+			_ = r.Withdraw(ctx, time.Now())
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
 	s.t.Cleanup(stop)
 	box, err := alert.NewBox(strings.Repeat("k", 32))
 	require.NoError(s.t, err)
@@ -330,7 +338,7 @@ func TestStorageOutage(t *testing.T) {
 	require.NoError(t, s.routes.Close())
 	p := &pb.Peer{Id: "p1", SessionId: 1}
 	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
-		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: p}}}}}}}))
+		Peers: []*pb.Peer{p}, Routes: []*pb.Route{{Seq: 1, Withdrawn: true, Family: "vpnv4", Nlri: "x"}}}}}))
 	_, err = answer(st)
 	assert.Equal(t, codes.Unavailable, status.Code(err), "the batch is not acknowledged, so it will be sent again")
 	st = s.dial("edge-1")
@@ -338,7 +346,7 @@ func TestStorageOutage(t *testing.T) {
 	_, err = answer(st)
 	require.NoError(t, err)
 	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
-		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: p, Family: "vpnv4"}}}}}}}))
+		Peers: []*pb.Peer{p}, Routes: []*pb.Route{{Seq: 1, Withdrawn: true, Family: "vpnv4", Nlri: "x"}}}}}))
 	_, err = answer(st)
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	s.meta.Close()
@@ -435,4 +443,51 @@ func TestFileWinsOverServer(t *testing.T) {
 		cs, err := s.meta.Collectors(t.Context())
 		return err == nil && len(cs) == 1 && cs[0].ConfigState == "applied" && strings.Contains(cs[0].Problem, "already has 127.0.0.71")
 	})
+}
+
+// Whatever one router says, the others behind the same collector go on.
+func TestNewsThatCannotBeStored(t *testing.T) {
+	s := newStack(t)
+	st := s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err := answer(st)
+	require.NoError(t, err)
+	up := func(id, name string) *pb.Control {
+		return &pb.Control{Seq: uint64(time.Now().UnixNano()), Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: &pb.Peer{Id: id, RouterName: name, SessionId: 1}}}}
+	}
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
+		Controls: []*pb.Control{up("bad", "a\x00b"), up("good", "pe1")}}}}))
+	got, err := answer(st)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, got.GetAckSeq())
+	assert.Equal(t, "good", s.peer().ID)
+}
+
+func TestClockAhead(t *testing.T) {
+	s := newStack(t)
+	refused := func() string {
+		cs, err := s.meta.Collectors(t.Context())
+		require.NoError(t, err)
+		require.Len(t, cs, 1)
+		return cs[0].Refused
+	}
+	ahead := uint64(time.Now().Add(3 * time.Hour).UnixNano())
+	st := s.dial("edge-1")
+	h := hello("edge-1")
+	h.GetHello().BootId = ahead
+	require.NoError(t, st.Send(h))
+	_, err := answer(st)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, refused(), "3h0m0s ahead")
+
+	st = s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err = answer(st)
+	require.NoError(t, err)
+	assert.Empty(t, refused())
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
+		Peers: []*pb.Peer{{Id: "p"}}, Routes: []*pb.Route{{Seq: ahead, Withdrawn: true, Family: "vpnv4", Nlri: "x"}}}}}))
+	_, err = answer(st)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, refused(), "ahead of the server")
 }

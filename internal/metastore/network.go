@@ -3,12 +3,14 @@ package metastore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Collector is a registered collector.
@@ -23,33 +25,57 @@ type Collector struct {
 	Connected   bool      `db:"connected" json:"connected"`
 	ConfigState string    `db:"config_state" json:"config_state" enum:"applied,pending,failed" doc:"Whether the collector uses the neighbors and locations set here"`
 	Problem     string    `db:"config_problem" json:"config_problem,omitempty"`
+	Refused     string    `db:"refused" json:"refused,omitempty" doc:"Why the server refuses the collector"`
+	Stream      string    `db:"-" json:"-"`
 }
 
 // Collectors lists collectors. One that has not been heard from recently
 // counts as disconnected even if the server that held its stream died.
 func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
-		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem,
+		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem, refused,
 		CASE WHEN config_sent = config_applied THEN 'applied' WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors ORDER BY id`)
 }
 
 // CollectorOnline registers a stream.
 func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id) VALUES ($1, $2, $3, $4, $5)
+	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id, stream) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO UPDATE SET location = excluded.location, version = excluded.version, remote_addr = excluded.remote_addr,
-		  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true`,
-		c.ID, c.Location, c.Version, c.RemoteAddr, c.BootID)
+		  boot_id = greatest(collectors.boot_id, excluded.boot_id), connected_at = now(), last_seen = now(), connected = true,
+		  stream = excluded.stream, refused = ''`,
+		c.ID, c.Location, c.Version, c.RemoteAddr, c.BootID, c.Stream)
 	return wrap("register collector", err)
 }
 
-// CollectorSeen refreshes a collector's heartbeat.
-func (s *Store) CollectorSeen(ctx context.Context, id string) error {
-	return s.exec(ctx, "UPDATE collectors SET last_seen = now(), connected = true WHERE id = $1", id)
+// CollectorSeen refreshes a collector's heartbeat. It returns ErrNotFound for a
+// stream that a newer one has replaced.
+func (s *Store) CollectorSeen(ctx context.Context, id, stream string) error {
+	return s.exec(ctx, "UPDATE collectors SET last_seen = now(), connected = true WHERE id = $1 AND stream = $2", id, stream)
 }
 
-// CollectorOffline records the end of a stream.
-func (s *Store) CollectorOffline(ctx context.Context, id string) error {
-	return s.exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1", id)
+// CollectorOffline records the end of a stream. It returns ErrNotFound for one
+// that a newer one has replaced.
+func (s *Store) CollectorOffline(ctx context.Context, id, stream string) error {
+	return s.exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1 AND stream = $2", id, stream)
+}
+
+// CollectorBehind notes that a collector still sends what waited for long.
+func (s *Store) CollectorBehind(ctx context.Context, id string) error {
+	return s.exec(ctx, "UPDATE collectors SET behind_at = now() WHERE id = $1", id)
+}
+
+// CollectorRefused records why a collector may not deliver.
+func (s *Store) CollectorRefused(ctx context.Context, id, why string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO collectors (id, boot_id, connected, refused) VALUES ($1, 0, false, $2)
+		ON CONFLICT (id) DO UPDATE SET refused = excluded.refused`, id, why)
+	return wrap("record refusal", err)
+}
+
+// Unstorable reports whether an error comes from the data itself, so that
+// trying again cannot help.
+func Unstorable(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "54"))
 }
 
 // DeleteCollector forgets a retired collector and its peers.
@@ -150,26 +176,31 @@ func (s *Store) StandbyPeers(ctx context.Context, collector string) (map[string]
 
 const live = "%[1]s.up AND EXISTS (SELECT 1 FROM collectors c WHERE c.id = %[1]s.collector AND c.connected AND c.last_seen > now() - interval '90 seconds')"
 
-// Covered reports whether another collector sees the same view now.
-func (s *Store) Covered(ctx context.Context, collector, peerID string) (bool, error) {
-	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM peers p JOIN peers o ON o.view = p.view AND o.collector != p.collector
-		WHERE p.collector = $1 AND p.id = $2 AND `+fmt.Sprintf(live, "o")+`)`, collector, peerID).Scan(&ok)
-	return ok, wrap("look for another copy", err)
+// ElectFor does what Elect does for the view of one peer only, and reports
+// whether that peer is on standby.
+func (s *Store) ElectFor(ctx context.Context, collector, peerID string) (standby bool, err error) {
+	if err := s.elect(ctx, "view = (SELECT view FROM peers WHERE collector = $1 AND id = $2)", collector, peerID); err != nil {
+		return false, err
+	}
+	err = s.pool.QueryRow(ctx, "SELECT coalesce((SELECT speaker != collector FROM peer_views WHERE collector = $1 AND id = $2 AND view = (SELECT view FROM peers WHERE collector = $1 AND id = $2)), false)",
+		collector, peerID).Scan(&standby)
+	return standby, wrap("look for the speaker", err)
 }
 
 // Elect names a speaker for every view that has none, or whose speaker no
 // longer sees it while another collector does. A returning collector does not
 // take over again.
-func (s *Store) Elect(ctx context.Context) error {
+func (s *Store) Elect(ctx context.Context) error { return s.elect(ctx, "true") }
+
+func (s *Store) elect(ctx context.Context, which string, args ...any) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO speakers (view, since, collector, peer_id, recorded)
 		SELECT c.view, clock_timestamp(), c.collector, c.id, s.collector IS NULL
-		FROM (SELECT DISTINCT ON (view) view, collector, id, live FROM (SELECT p.*, `+fmt.Sprintf(live, "p")+` AS live FROM peers p) p
+		FROM (SELECT DISTINCT ON (view) view, collector, id, live FROM (SELECT p.*, `+fmt.Sprintf(live, "p")+` AS live FROM peers p WHERE `+which+`) p
 		      ORDER BY view, live DESC, synced DESC, since, collector) c
 		LEFT JOIN LATERAL (SELECT collector FROM speakers s WHERE s.view = c.view ORDER BY since DESC LIMIT 1) s ON true
 		WHERE s.collector IS NULL OR (c.live AND c.collector != s.collector AND NOT EXISTS (
 		  SELECT 1 FROM peers p WHERE p.view = c.view AND p.collector = s.collector AND `+fmt.Sprintf(live, "p")+`))
-		ON CONFLICT DO NOTHING`)
+		ON CONFLICT DO NOTHING`, args...)
 	return wrap("elect speakers", err)
 }
 
@@ -184,7 +215,7 @@ type Handover struct {
 // Handovers lists changes of speaker older than a grace period, in which every
 // server learns of them.
 func (s *Store) Handovers(ctx context.Context, grace time.Duration) ([]Handover, error) {
-	return collect[Handover](ctx, s, "SELECT view, since, collector, peer_id FROM speakers WHERE NOT recorded AND since < now() - $1::interval ORDER BY since", grace)
+	return collect[Handover](ctx, s, "SELECT view, since, collector, peer_id FROM speakers WHERE NOT recorded AND since < now() - $1::interval ORDER BY since LIMIT 2000", grace)
 }
 
 // HandoverDone marks a change of speaker as recorded.
@@ -266,7 +297,7 @@ func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
 			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
-			  down_reason = '', synced = false
+			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up
 			WHERE peers.session_id < excluded.session_id`,
 			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view()); err != nil {
 			return wrap("record peer", err)
@@ -281,10 +312,10 @@ func peerEvent(ctx context.Context, tx pgx.Tx, p *Peer, up bool, at time.Time, r
 	return wrap("record peer event", err)
 }
 
-// PeerDown records the end of a session.
+// PeerDown records the end of a session. Whoever calls it queues a sweep first.
 func (s *Store) PeerDown(ctx context.Context, p *Peer, at time.Time, reason string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE peers SET up = false, since = $4, flaps = flaps + 1, down_reason = $5, synced = true
+		if _, err := tx.Exec(ctx, `UPDATE peers SET up = false, since = $4, flaps = flaps + 1, down_reason = $5, synced = true, leftover = false
 			WHERE collector = $1 AND id = $2 AND session_id = $3 AND up`, p.Collector, p.ID, p.SessionID, at, reason); err != nil {
 			return wrap("record peer down", err)
 		}
@@ -294,7 +325,7 @@ func (s *Store) PeerDown(ctx context.Context, p *Peer, at time.Time, reason stri
 
 // PeerSynced marks a session's initial table as complete.
 func (s *Store) PeerSynced(ctx context.Context, collector, id string, session int64) error {
-	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session)
+	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true, leftover = false WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session)
 	return wrap("mark peer synced", err)
 }
 
@@ -302,13 +333,56 @@ func (s *Store) PeerSynced(ctx context.Context, collector, id string, session in
 // while without a complete End-of-RIB, and sessions that a restarted collector
 // did not bring back.
 func (s *Store) Stale(ctx context.Context, grace time.Duration) (unsynced, orphaned []Peer, err error) {
-	unsynced, err = collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE up AND NOT synced AND since < now() - $1::interval", grace)
+	// A collector that has just come back may still have to say what became of
+	// its peers.
+	const settled = ` AND EXISTS (SELECT 1 FROM collectors c WHERE c.id = p.collector AND c.connected
+		AND c.connected_at < now() - $1::interval AND c.behind_at < now() - $1::interval`
+	unsynced, err = collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views p WHERE up AND NOT synced AND since < now() - $1::interval"+settled+")", grace)
 	if err != nil {
 		return nil, nil, err
 	}
-	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peer_views p WHERE up AND EXISTS (
-		SELECT 1 FROM collectors c WHERE c.id = p.collector AND p.session_id < c.boot_id AND to_timestamp(c.boot_id / 1e9) < now() - $1::interval)`, grace)
+	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peer_views p WHERE up`+settled+` AND p.session_id < c.boot_id)`, grace)
 	return unsynced, orphaned, err
+}
+
+// Sweep asks to withdraw the routes of a peer that it announced in sessions
+// before one, as of a time. An empty family covers all of them.
+type Sweep struct {
+	Collector string `db:"collector"`
+	PeerID    string `db:"peer_id"`
+	Family    string `db:"family"`
+	Before    int64  `db:"before"`
+	Seq       int64  `db:"seq"`
+	// Covered says that another collector sees the same view, so that the
+	// router still has those routes.
+	Covered bool `db:"covered"`
+}
+
+// QueueSweep remembers what to withdraw. With ifLeft it does so only if there
+// may be something: a session that ended in order left nothing behind.
+func (s *Store) QueueSweep(ctx context.Context, w *Sweep, ifLeft bool) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO sweeps (collector, peer_id, family, before, seq) SELECT $1, $2, $3, $4, $5
+		WHERE NOT $6 OR EXISTS (SELECT 1 FROM peers WHERE collector = $1 AND id = $2 AND leftover) ON CONFLICT DO NOTHING`,
+		w.Collector, w.PeerID, w.Family, w.Before, w.Seq, ifLeft)
+	return wrap("queue sweep", err)
+}
+
+// Sweeps returns what to withdraw, oldest first.
+func (s *Store) Sweeps(ctx context.Context, limit int) ([]Sweep, error) {
+	return collect[Sweep](ctx, s, `WITH w AS (SELECT * FROM sweeps ORDER BY seq LIMIT $1),
+		v AS (SELECT collector, id, speaker != collector OR (NOT up AND live_copies > 0) AS covered FROM peer_views
+		      WHERE view IN (SELECT p.view FROM peers p JOIN w ON p.collector = w.collector AND p.id = w.peer_id))
+		SELECT w.*, coalesce(v.covered, false) AS covered FROM w LEFT JOIN v ON v.collector = w.collector AND v.id = w.peer_id ORDER BY seq`, limit)
+}
+
+// SweepsDone forgets what was withdrawn.
+func (s *Store) SweepsDone(ctx context.Context, ws []Sweep) error {
+	b := &pgx.Batch{}
+	for i := range ws {
+		w := &ws[i]
+		b.Queue("DELETE FROM sweeps WHERE collector = $1 AND peer_id = $2 AND family = $3 AND before = $4 AND seq = $5", w.Collector, w.PeerID, w.Family, w.Before, w.Seq)
+	}
+	return wrap("finish sweeps", s.pool.SendBatch(ctx, b).Close())
 }
 
 // PeerEvent is a session transition.

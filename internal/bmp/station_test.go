@@ -313,3 +313,21 @@ func TestHostileInput(t *testing.T) {
 	_, err := c.Read(make([]byte, 1))
 	assert.Error(t, err, "an unlisted router is refused")
 }
+
+// Few routers say in the Peer Up that they will send the Adj-RIB-Out too.
+func TestAddPathByDirection(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("rr"))
+	c := dial(t, st)
+	in := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	out := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, gobmp.BMP_PEER_FLAG_ADJ_RIB_TYP, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	u, opt := update(7)
+	plain, _ := update(0)
+	send(t, c, gobmp.NewBMPPeerUpNotification(*in, ip("192.0.2.2"), 179, 40000,
+		open("10.0.0.9", bgp.BGP_ADD_PATH_SEND), open("10.0.0.1", bgp.BGP_ADD_PATH_RECEIVE)),
+		monitoring(t, out, u, opt), monitoring(t, in, plain, nil))
+	testbgp.Eventually(t, "both routes", func() bool { return len(rec.All()) == 2 })
+	assert.Equal(t, uint32(7), rec.All()[0].Route.GetPathId())
+	assert.Equal(t, "203.0.113.0/24", rec.All()[0].Route.GetNlri())
+	assert.Zero(t, rec.All()[1].Route.GetPathId())
+}

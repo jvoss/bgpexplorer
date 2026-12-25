@@ -11,6 +11,10 @@ import (
 // they are younger than this.
 const keyframeMargin = time.Hour
 
+// keyframeSlack covers rows that were on their way into the table while the
+// keyframe was cut.
+const keyframeSlack = 15 * time.Minute
+
 // state returns a subquery that yields the routes in effect at the filter's
 // time, restricted by both kinds of condition.
 func (s *Store) state(ctx context.Context, q *query, f *Filter, columns string) (string, error) {
@@ -18,32 +22,79 @@ func (s *Store) state(ctx context.Context, q *query, f *Filter, columns string) 
 	if f.At.IsZero() {
 		return "SELECT " + columns + " FROM rib FINAL WHERE " + where(append(key, content...)), nil
 	}
-	snap, err := s.lastSnapshot(ctx, f.At)
+	b, err := s.base(ctx, f.At, f.At)
 	if err != nil {
 		return "", err
 	}
 	// Finding the newest row per key first, by hash, keeps wide columns out of
 	// the aggregation. That makes whole-table views at a past time affordable.
 	const id = "key_hash AS k, seq AS s, withdrawn AS w"
-	return fmt.Sprintf(`SELECT %[1]s FROM (%[2]s) WHERE w = 0 AND (k, s, at) IN (SELECT k, max((s, at)).1, max((s, at)).2 FROM (%[3]s) GROUP BY k)`,
-		columns, history(q, columns+", "+id, append(append([]string{}, key...), content...), snap, f.At), history(q, id, key, snap, f.At)), nil
+	return fmt.Sprintf(`SELECT %[1]s FROM (%[2]s) WHERE w = 0 AND until > %[4]s AND (k, s, at) IN (SELECT k, max((s, at)).1, max((s, at)).2 FROM (%[3]s) GROUP BY k)`,
+		columns, history(q, columns+", "+id, append(append([]string{}, key...), content...), b, f.At), history(q, id, key, b, f.At), q.time(f.At)), nil
+}
+
+// base is what the state at a time is worked out from.
+type base struct {
+	snap time.Time // The last full snapshot, or zero.
+	// takeovers is whether another collector's copy came into use since.
+	takeovers bool
+}
+
+func (s *Store) base(ctx context.Context, at, to time.Time) (base, error) {
+	snap, err := s.lastSnapshot(ctx, at)
+	if err != nil {
+		return base{}, err
+	}
+	q := newQuery()
+	rows, err := fetch[struct {
+		N uint64 `ch:"n"`
+	}](ctx, s, "SELECT count() AS n FROM takeovers WHERE "+takeoversSince(q, snap, to), q)
+	return base{snap, len(rows) > 0 && rows[0].N > 0}, err
+}
+
+func takeoversSince(q *query, snap, to time.Time) string {
+	return "ts > " + q.time(opens(snap)) + " AND ts <= " + q.time(to)
+}
+
+// opens returns from when on changes count that a snapshot may lack.
+func opens(snap time.Time) time.Time {
+	if snap.IsZero() {
+		return time.Unix(0, 0)
+	}
+	return snap.Add(-keyframeMargin)
 }
 
 // history returns a subquery over everything that decides the state between a
 // snapshot and a later time: that snapshot, partial ones since, and changes.
-// at is when each row came into effect.
-func history(q *query, columns string, conds []string, snap, to time.Time) string {
-	from := time.Unix(0, 0)
-	if !snap.IsZero() {
-		from = snap.Add(-keyframeMargin)
-	}
-	k, t := q.time(snap), q.time(to)
-	if snap.IsZero() {
+// at is when each row came into effect, and until when it became void because
+// another copy came into use, whatever is newer for its key.
+func history(q *query, columns string, conds []string, b base, to time.Time) string {
+	from := opens(b.snap)
+	k, t := q.time(b.snap), q.time(to)
+	if b.snap.IsZero() {
 		k = q.time(from)
 	}
-	return fmt.Sprintf(`SELECT %[1]s, changed_at AS at FROM route_events WHERE %[2]s AND %[3]s
-	  UNION ALL SELECT %[1]s, taken AS at FROM route_snapshots WHERE %[2]s AND ((full = 1 AND taken = %[4]s) OR (full = 0 AND taken > %[4]s AND taken <= %[5]s))`,
-		columns, where(conds), q.during(from, to), k, t)
+	who := ""
+	if b.takeovers {
+		who = ", collector AS tc, peer_id AS tp"
+	}
+	late := ""
+	if !b.snap.IsZero() {
+		// A collector was cut off when the snapshot was taken, and delivered
+		// these later. Taking a snapshot lasts a while.
+		late = fmt.Sprintf(" UNION ALL SELECT %s, changed_at AS at, inserted_at AS ins%s FROM route_events WHERE %s AND seq < %s AND inserted_at >= %s",
+			columns, who, where(conds), q.u64(nanos(from)), q.time(b.snap.Add(-keyframeSlack)))
+	}
+	rows := fmt.Sprintf(`SELECT %[1]s, changed_at AS at, inserted_at AS ins%[6]s FROM route_events WHERE %[2]s AND %[3]s%[7]s
+	  UNION ALL SELECT %[1]s, taken AS at, taken AS ins%[6]s FROM route_snapshots WHERE %[2]s AND ((full = 1 AND taken = %[4]s) OR (full = 0 AND taken > %[4]s AND taken <= %[5]s))`,
+		columns, where(conds), q.during(from, to), k, t, who, late)
+	const never = "toDateTime64('2200-01-01 00:00:00', 6, 'UTC')"
+	if !b.takeovers {
+		return "SELECT * EXCEPT ins, " + never + " AS until FROM (" + rows + ")"
+	}
+	return fmt.Sprintf(`SELECT * EXCEPT (ins, tc, tp, given), arrayFirst(x -> x.1 > at AND x.2 > ins, arrayPushBack(given, (%[1]s, %[1]s))).1 AS until
+	  FROM (%[2]s) AS r ANY LEFT JOIN (SELECT collector AS tc, peer_id AS tp, arraySort(groupArray((ts, copied))) AS given FROM takeovers WHERE %[3]s GROUP BY collector, peer_id) AS o
+	  USING (tc, tp)`, never, rows, takeoversSince(q, b.snap, to))
 }
 
 // during limits changes to a time range, both ends included. Using seq rather
@@ -168,6 +219,7 @@ func (s *Store) History(ctx context.Context, f *Filter, from, to time.Time, befo
 type Position struct {
 	At  time.Time
 	Seq uint64
+	Key uint64 // The withdrawals of a lost session share the rest.
 }
 
 // lateness is how far behind the clock a change may arrive and still be seen
@@ -181,11 +233,12 @@ func (s *Store) Follow(ctx context.Context, f *Filter, after Position, until tim
 	key, content := f.conditions(q)
 	at := q.time(after.At)
 	conds := append(append(key, content...), "seq >= "+q.u64(nanos(after.At.Add(-lateness))),
-		"inserted_at >= "+at, "(inserted_at, seq) > ("+at+", "+q.u64(after.Seq)+")", "inserted_at < "+q.time(until))
-	sql := fmt.Sprintf("SELECT %s, inserted_at FROM route_events WHERE %s ORDER BY inserted_at, seq LIMIT %d", routeColumns, where(conds), limit)
+		"inserted_at >= "+at, "(inserted_at, seq, key_hash) > ("+at+", "+q.u64(after.Seq)+", "+q.u64(after.Key)+")", "inserted_at < "+q.time(until))
+	sql := fmt.Sprintf("SELECT %s, inserted_at, key_hash FROM route_events WHERE %s ORDER BY inserted_at, seq, key_hash LIMIT %d", routeColumns, where(conds), limit)
 	var rows []struct {
 		Route
 		InsertedAt time.Time `ch:"inserted_at"`
+		KeyHash    uint64    `ch:"key_hash"`
 	}
 	if err := s.selectInto(ctx, &rows, sql, q); err != nil {
 		return nil, after, err
@@ -195,7 +248,7 @@ func (s *Store) Follow(ctx context.Context, f *Filter, after Position, until tim
 	for i := range rows {
 		out[i] = rows[i].Route
 		if len(rows) == limit {
-			next = Position{rows[i].InsertedAt, rows[i].Seq}
+			next = Position{rows[i].InsertedAt, rows[i].Seq, rows[i].KeyHash}
 		}
 	}
 	finish(out)
@@ -223,24 +276,24 @@ type Change struct {
 // the two times. Rows are matched by what they describe, not by collector, so
 // that a change of speaker is not a difference.
 func (s *Store) Diff(ctx context.Context, f *Filter, from, to time.Time, before, after []View, limit int) ([]Change, error) {
-	snap, err := s.lastSnapshot(ctx, from)
+	b, err := s.base(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
 	q := newQuery()
 	key, content := f.conditions(q)
-	old, now := "at <= "+q.time(from), "1"
+	old, now := "at <= "+q.time(from)+" AND until > "+q.time(from), "until > "+q.time(to)
 	if len(before) > 0 {
 		old += " AND " + skip(q, before)
 	}
 	if len(after) > 0 {
-		now = skip(q, after)
+		now += " AND " + skip(q, after)
 	}
 	const columns = "family, prefix_addr, prefix_len, nlri, rd, collector, peer_id, source, router_name, rib, peer_rd, peer_addr, path_id, withdrawn, seq, as_path, next_hop, attr_hash, key_hash, " +
 		"cityHash64(family, nlri, rd, router_name, source, rib, peer_rd, peer_addr, path_id) AS same"
-	base := "(" + history(q, columns, key, snap, to) + ")"
+	base := "(" + history(q, columns, key, b, to) + ")"
 	if len(content) > 0 {
-		base += " WHERE key_hash IN (SELECT key_hash FROM (" + history(q, "key_hash", append(append([]string{}, key...), content...), snap, to) + "))"
+		base += " WHERE key_hash IN (SELECT key_hash FROM (" + history(q, "key_hash", append(append([]string{}, key...), content...), b, to) + "))"
 	}
 	sql := fmt.Sprintf(`
 	SELECT multiIf(NOT was, 'added', NOT is, 'removed', 'changed') AS change, family, nlri, rd, last_collector AS collector, last_peer AS peer_id,
