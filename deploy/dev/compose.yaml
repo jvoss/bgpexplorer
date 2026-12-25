@@ -1,0 +1,102 @@
+# A complete lab: databases, server, two collectors and simulated routers.
+# Use it through the Makefile. The passwords are for this lab only, and nothing
+# but the web interface and the metrics is reachable from outside.
+name: bgpx-dev
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: { options: { max-size: 10m, max-file: "2" } }
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    environment: { CLICKHOUSE_USER: bgpx, CLICKHOUSE_PASSWORD: lab, CLICKHOUSE_DB: bgpx }
+    ulimits: { nofile: 262144 }
+    volumes: ["clickhouse:/var/lib/clickhouse"]
+    tmpfs: [/var/log/clickhouse-server]
+    healthcheck: { test: ["CMD", "clickhouse-client", "-u", "bgpx", "--password", "lab", "-q", "SELECT 1"], interval: 5s, start_period: 60s, start_interval: 1s }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: bgpx, POSTGRES_PASSWORD: lab, POSTGRES_DB: bgpx }
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bgpx"], interval: 5s, start_period: 60s, start_interval: 1s }
+    restart: unless-stopped
+
+  # Writes certificates and collector configurations, then exits.
+  setup:
+    <<: *hardened
+    image: bgpx-sim:dev
+    build: { context: ../.., target: sim }
+    restart: "no"
+    command: ["-lab", /var/lib/bgpx, "-server", "server:7443", "-fleet", "${FLEET:-24}"]
+    volumes: ["lab:/var/lib/bgpx"]
+
+  server:
+    <<: *hardened
+    image: bgpx-server:dev
+    build: { context: ../.., target: server }
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    environment:
+      BGPX_CLICKHOUSE_DSN: clickhouse://bgpx:lab@clickhouse:9000/bgpx
+      BGPX_POSTGRES_DSN: postgres://bgpx:lab@postgres:5432/bgpx?sslmode=disable
+      BGPX_ALLOW_PLAIN_HTTP: "true"
+      BGPX_INGEST_CA: /var/lib/bgpx/pki/ca.crt
+      BGPX_INGEST_CERT: /var/lib/bgpx/pki/server.crt
+      BGPX_INGEST_KEY: /var/lib/bgpx/pki/server.key
+      BGPX_RPKI_SOURCE: /var/lib/bgpx/roas.json
+      BGPX_RPKI_REFRESH_MINUTES: "5"
+      BGPX_SECRET_KEY: a key for the lab that is not a secret
+      BGPX_RETENTION_DAYS: "${RETENTION:-7}"
+    volumes: ["lab:/var/lib/bgpx:ro"]
+    ports: ["${BIND:-127.0.0.1}:${PORT:-8080}:8080", "127.0.0.1:${METRICS_PORT:-9100}:9100"]
+
+  # The simulated routers connect from many loopback addresses, so they share
+  # one network namespace with the collectors. This container holds it, so that
+  # any of the others can restart.
+  network:
+    image: registry.k8s.io/pause:3.10
+    restart: unless-stopped
+
+  collector-1: &collector
+    <<: *hardened
+    image: bgpx-collector:dev
+    build: { context: ../.., target: collector }
+    depends_on: { setup: { condition: service_completed_successfully }, network: { condition: service_started } }
+    network_mode: service:network
+    command: ["-config", /var/lib/bgpx/edge-1.yaml]
+    volumes: ["lab:/var/lib/bgpx"]
+    stop_grace_period: 30s
+
+  collector-2:
+    <<: *collector
+    command: ["-config", /var/lib/bgpx/edge-2.yaml]
+
+  routers:
+    <<: *hardened
+    image: bgpx-sim:dev
+    depends_on: [collector-1, collector-2, server]
+    network_mode: service:network
+    environment: { SIM_USER: admin, SIM_PASSWORD: "${PASSWORD:-demo password 1}" }
+    command:
+      - -bgp=127.0.0.1:179
+      - -bgp2=127.0.0.1:1179
+      - -bmp=127.0.0.1:11019
+      - -api=http://server:8080
+      - -roas=/var/lib/bgpx/roas.json
+      - -prefixes=${PREFIXES:-3000}
+      - -fleet=${FLEET:-24}
+      - -vpns=${VPNS:-40}
+      - -churn=${CHURN:-2}
+      - -settle=${SETTLE:-3m}
+      - -incidents=${INCIDENTS:-1m}
+    volumes: ["lab:/var/lib/bgpx"]
+
+volumes: { clickhouse: , postgres: , lab: }

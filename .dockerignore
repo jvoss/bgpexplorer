@@ -1,0 +1,11 @@
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!web
+web/node_modules
+web/coverage
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+**/*_test.go
