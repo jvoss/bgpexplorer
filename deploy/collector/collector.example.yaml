@@ -1,0 +1,16 @@
+id: fra-1
+location: Frankfurt
+server:
+  address: ingest.example.net:7443
+  ca: /etc/bgpx/ca.crt
+  cert: /etc/bgpx/fra-1.crt
+  key: /etc/bgpx/fra-1.key
+spool:
+  dir: /var/lib/bgpx
+metrics:
+  listen: 127.0.0.1:9101
+bgp:
+  asn: 64500
+  router_id: 192.0.2.10
+bmp:
+  listen: 0.0.0.0:11019

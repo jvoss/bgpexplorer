@@ -1,0 +1,115 @@
+# Settings
+
+## Server
+
+The server reads environment variables. Each one can also be read from a file:
+set `BGPX_POSTGRES_DSN_FILE` instead of `BGPX_POSTGRES_DSN`. Lists are separated
+by commas. Administrators see what is in effect under Administration, Server
+settings. Secrets are not shown there.
+
+### Needed
+
+| Setting | Meaning |
+| --- | --- |
+| `BGPX_CLICKHOUSE_DSN` | ClickHouse, for routes and history |
+| `BGPX_POSTGRES_DSN` | PostgreSQL, for everything else |
+| `BGPX_INGEST_CA`, `BGPX_INGEST_CERT`, `BGPX_INGEST_KEY` | Certificates for collectors. Needed for the role `ingest` |
+| `BGPX_TLS_CERT`, `BGPX_TLS_KEY` | Certificate of the web interface, unless a proxy ends TLS |
+
+### Listening
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BGPX_ROLES` | `api,ingest,jobs` | What this process does. Split them to scale |
+| `BGPX_HTTP_LISTEN` | `:8080` | Web interface and API |
+| `BGPX_ALLOW_PLAIN_HTTP` | `false` | Serve without TLS, behind a proxy that ends it |
+| `BGPX_TRUSTED_PROXIES` | | Ranges whose `X-Forwarded-For` is believed |
+| `BGPX_INGEST_LISTEN` | `:7443` | Where collectors connect |
+| `BGPX_INGEST_ALLOW_INSECURE` | `false` | Take collectors without certificates. For tests only |
+| `BGPX_METRICS_LISTEN` | `127.0.0.1:9100`, in the image `0.0.0.0:9100` | Prometheus metrics, `/healthz` and `/readyz` |
+| `BGPX_SECRET_KEY` | | Encrypts stored passwords and tokens. Needed for BGP passwords, NetBox and alert destinations |
+
+### History
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BGPX_RETENTION_DAYS` | `90` | How far back the time machine goes |
+| `BGPX_SNAPSHOT_DAILY_DAYS` | `7` | How long daily snapshots are kept before they thin out to weekly ones. More makes old times faster to open and takes more space |
+| `BGPX_HISTORY_MAX_GB` | `0` | Drop the oldest days when history grows beyond this. 0 means no limit |
+| `BGPX_STATS_RETENTION_DAYS` | `730` | Table sizes, change rates and what monitors measured |
+| `BGPX_PUBLIC_RETENTION_DAYS` | `90` | What the internet said about your monitored prefixes |
+| `BGPX_AUDIT_RETENTION_DAYS` | `400` | The audit log |
+
+### Data to load
+
+Each source is a file or an `https://` address, and is off until you name one.
+
+| Setting | Meaning |
+| --- | --- |
+| `BGPX_RPKI_SOURCE` | JSON of a validator: rpki-client, Routinator, or `https://console.rpki-client.org/vrps.json`. ASPA records in it are used too |
+| `BGPX_RPKI_REFRESH_MINUTES` | How often to load it. Default `20` |
+| `BGPX_AS_NAMES_SOURCE` | Names of public AS numbers, daily. `https://ftp.ripe.net/ripe/asnames/asn.txt` |
+| `BGPX_COMMUNITIES_SOURCE` | What communities of other networks mean, daily. `https://codeload.github.com/NLNOG/lg.ring.nlnog.net/tar.gz/refs/heads/main` |
+| `BGPX_UNASSIGNED_SPACE_SOURCES` | Address space that nobody was given, every six hours. `https://www.team-cymru.org/Services/Bogons/fullbogons-ipv4.txt` and the same with `ipv6` |
+
+### Signing in
+
+[Access](ACCESS.md) explains how these work together.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BGPX_PUBLIC_URL` | | Address of the site as people type it. Needed for OpenID Connect |
+| `BGPX_OIDC_ISSUER`, `BGPX_OIDC_CLIENT_ID`, `BGPX_OIDC_CLIENT_SECRET` | | The identity provider |
+| `BGPX_OIDC_NAME` | `single sign-on` | Text on the button |
+| `BGPX_OIDC_SCOPES` | `profile,email,groups` | |
+| `BGPX_OIDC_NAME_CLAIM`, `BGPX_OIDC_GROUPS_CLAIM` | `preferred_username`, `groups` | Where to find the name and the groups |
+| `BGPX_PROXY_AUTH_USER_HEADER`, `BGPX_PROXY_AUTH_GROUPS_HEADER`, `BGPX_PROXY_AUTH_FROM` | | Headers of a proxy that signs people in, and the ranges it connects from |
+| `BGPX_SSO_ADMINS`, `BGPX_SSO_OPERATORS`, `BGPX_SSO_VIEWERS` | | Groups that get each role |
+| `BGPX_DISABLE_PASSWORD_LOGIN` | `false` | Leave single sign-on as the only way in |
+| `BGPX_SSO_FORGET_DAYS` | `180` | Forget accounts from single sign-on that were not used for so long |
+| `BGPX_DISABLE_PERSONAL_API_KEYS` | `false` | Only administrators make API keys |
+| `BGPX_API_KEYS_WITHOUT_EXPIRY` | `false` | Allow keys that never expire |
+| `BGPX_API_KEYS_PAUSE_DAYS` | `0` | Pause a personal key when its owner has not signed in for so long. 0 means never |
+
+### Detection and alerts
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BGPX_FLAP_CHANGES` | `10` | Changes of one route within ten minutes that count as flapping |
+| `BGPX_STORM_PER_MINUTE` | `1000` | Below this many changes a minute, a session is never called a storm |
+| `BGPX_TRANSIT_FREE_ASNS` | the well-known ones | Networks that buy no transit, to recognize route leaks |
+| `BGPX_WEBHOOK_ALLOW` | | Private ranges that webhooks and other alert destinations may be in |
+| `BGPX_KAFKA_BROKERS` | | Brokers for alerts to Kafka |
+| `BGPX_KAFKA_TLS`, `BGPX_KAFKA_USERNAME`, `BGPX_KAFKA_PASSWORD`, `BGPX_KAFKA_MECHANISM` | | How to reach them |
+
+What to look for is not set here but in the web interface, under Anomalies.
+
+## Collector
+
+A collector reads one YAML file. A key that it does not know is an error.
+`bgpx-collector -check -config FILE` checks the file.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id` | needed | Name of the collector, the same as in its certificate |
+| `location` | | For routers without a location of their own |
+| `locations` | | Name of a location, and the source ranges of its routers |
+| `server.address` | needed | Host and port of the server |
+| `server.ca`, `server.cert`, `server.key` | needed | Files with the certificates |
+| `server.name` | from the address | Name to expect in the server's certificate |
+| `server.insecure` | `false` | No TLS. For tests only |
+| `spool.dir` | needed | Where changes wait until the server has them |
+| `spool.max_bytes` | 10 GiB | The oldest go first beyond this |
+| `metrics.listen` | | Prometheus metrics, for example `127.0.0.1:9101` |
+| `bgp.asn`, `bgp.router_id` | | Turn BGP on |
+| `bgp.listen` | port 179, IPv4 and IPv6 | |
+| `bgp.max_prefixes` | 5,000,000 | Limit for each session, against routers that never stop |
+| `bgp.flap_limit` | 30 | Changes of one route in a minute before they are summed up. Below 0 every change is recorded |
+| `bgp.neighbors` | | Peers in the file, see below. They can also be managed in the web interface |
+| `bmp.listen` | | Turn BMP on, for example `0.0.0.0:11019` |
+| `bmp.routers` | | Routers that may connect: `name`, `address`, `location`, `addresses` |
+| `bmp.idle_timeout` | | Close silent sessions. Set it only if routers send statistics |
+
+A neighbor has `address` (or a range for dynamic peers), `name`, `asn`,
+`local_asn`, `password_file`, `families`, `location`, `addresses`, `add_path`,
+`hold_time`, `connect`, `port` and `ttl_security`.

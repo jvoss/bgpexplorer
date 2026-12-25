@@ -1,0 +1,82 @@
+# Architecture
+
+## Data flow
+
+```
+router --BGP/BMP--> collector --gRPC, mutual TLS--> server --> ClickHouse
+                     decode           batches       (ingest)
+                     compare
+                     spool on disk                  server --> PostgreSQL
+                                                    (api, jobs)
+```
+
+**Collectors** hold sessions, decode routes, and drop announcements that change
+nothing. What is left is numbered, written to a spool on disk, and sent. A batch
+leaves the spool when the server confirms it. A batch that arrives twice is
+stored once. Routes that change more often than `bgp.flap_limit` are summed up,
+so one bad router cannot flood everybody else.
+
+**The server** is one program with three roles:
+
+| Role | Does | Replicas |
+| --- | --- | --- |
+| `ingest` | Takes batches and stores them | Any number |
+| `api` | Web interface, API, live updates | Any number |
+| `jobs` | Detection, monitors, alerts, snapshots, clean-up | Any number, one of them works. A lock in PostgreSQL chooses it |
+
+**ClickHouse** holds everything about routes. **PostgreSQL** holds everything
+that people edit, and tells all replicas what has changed with `NOTIFY`.
+
+## Storage
+
+History works like video: changes, and now and then a full picture. The state at
+time T is the last snapshot before T with the later changes on top. So the size
+depends on how much changes, not on how often somebody looks.
+
+| Table | Holds |
+| --- | --- |
+| `route_events` | Every change, sorted by prefix, partitioned by day |
+| `route_snapshots` | Daily snapshots, thinned to weekly ones with age |
+| `rib` | The live table |
+| `churn_1m`, `rib_counts`, `monitor_values` | Numbers for charts, small enough to keep for years |
+| `prefix_origins` | Which AS has announced a prefix, since when |
+| `outside_updates` | What the internet said about monitored prefixes, and no others |
+
+Old days are dropped as whole partitions, which costs next to nothing.
+
+**Redundant collectors.** A router can peer with two collectors. The live table
+has both copies, so that the loss of one shows no gap. History has one: a single
+collector records each router, and the other takes over when it goes away.
+
+## From routes to answers
+
+- `internal/bestpath` ranks paths and says why one wins.
+- `internal/perspective` builds each router's point of view. It finds out which
+  router owns a next hop, follows it from router to router, and groups routers
+  that do the same.
+- VRFs are matched by route target, so one session per router is enough for any
+  number of VRFs. Nobody has to configure the VRFs of a router.
+
+## Scale
+
+- Work that covers a whole table happens in ClickHouse, and the result is cached
+  for all callers.
+- Lists are paged on the server where they can grow without limit: routes,
+  people, groups, anomalies and logs.
+- Browsers are told what kind of thing has changed, never the data, and ask again
+  only for what is on the screen, at a limited rate.
+- `scripts/loadtest 1000000 4` sends four full tables of a million routes through
+  a collector and a server, and times typical queries.
+
+## When something breaks
+
+| Failure | What happens |
+| --- | --- |
+| A router floods, flaps or sends nonsense | Its session is limited or closed. Others go on |
+| The server is away | Collectors go on and keep changes on disk. Nothing is lost until `spool.max_bytes` |
+| ClickHouse is away or hangs | The server stays up, says so on every page, and answers what does not need routes. Collectors wait |
+| PostgreSQL is away or hangs | The API says so and recovers by itself. Collectors keep their peers |
+| A collector dies | Its routes are marked as the last known state. A second collector for the same routers takes over their history |
+| A webhook fails | The rule keeps its place and continues later |
+
+`make pause S=clickhouse` and similar commands let you watch this in the lab.

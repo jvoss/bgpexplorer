@@ -1,0 +1,131 @@
+# Monitoring and integrations
+
+## Anomalies
+
+Detectors run every half minute. Turn kinds on and off under Anomalies. Those
+that lack data, such as RPKI, say so and stay quiet.
+
+- **Internet routing:** a new origin, a more specific prefix from another AS,
+  RPKI invalid, route leaks, AS paths that ASPA records forbid, unassigned
+  address space, and private or overly long prefixes.
+- **Your own prefixes:** one that is RPKI invalid, or that has lost its ROA.
+- **Inside the network:** many routers changing their exit at once, next hops on
+  a router that is gone, a lost default route, a table that shrinks or grows.
+  Routers that leave at another place than their neighbors are off by default,
+  because in most networks that is normal.
+- **Stability:** flapping routes and sessions, update storms, lost sessions,
+  silent collectors.
+- **VPN and EVPN:** route targets of different customers on one distinguisher,
+  unknown route targets, duplicate addresses, moving MAC addresses.
+
+An anomaly that lasts, such as a lost session, resolves by itself when it is
+over. One that marks an event, such as a changed origin, stays open for a day.
+
+## Monitors
+
+A monitor is a condition of your own on any search:
+
+| Kind | Example |
+| --- | --- |
+| Count | Any peer loses a fifth of its routes within ten minutes, or has more than a million |
+| Change | The AS path, origin, next hop, communities or presence of chosen routes changes |
+| Policy | Every customer route carries a community, or none leaves to a certain AS |
+| Update rate | A router sends far more changes than usual |
+| Your prefixes on the internet | Somebody else announces them, they disappear, or go through the wrong upstream |
+
+The last kind follows [RIPE RIS Live](https://ris-live.ripe.net) and keeps only
+updates for the prefixes that you name.
+
+## Alerts
+
+A rule picks anomalies, monitors, sessions or route changes, and sends them to a
+destination or only to the Alerts page, which updates by itself. Destinations:
+webhooks (signed JSON), Alertmanager, Alerta, PagerDuty, Slack and what
+understands its format such as Mattermost, Microsoft Teams, Discord, and Kafka.
+
+If a destination fails, the rule keeps its place and goes on from there later.
+Nothing is skipped.
+
+**Maintenance.** Plan work under Alerts for routers, locations or everything.
+Alerts about them wait. At the end, those that are still true are sent. The
+others are dropped. Rules about route changes are not affected.
+
+Other systems can plan it too, with an API key that has the operator role:
+
+```sh
+curl -X POST https://bgp.example.net/api/v1/maintenance \
+  -H "Authorization: Bearer $BGPX_KEY" -H 'Content-Type: application/json' \
+  -d '{"reference": "CHG0042", "name": "Replace line card",
+       "starts_at": "2027-02-01T22:00:00Z", "ends_at": "2027-02-02T02:00:00Z",
+       "routers": ["fra-edge1", "192.0.2.7"], "locations": ["Amsterdam"]}'
+```
+
+`reference` is what your system calls the work. Posting it again changes the same
+entry. `DELETE /api/v1/maintenance/by-reference/CHG0042` ends or cancels it.
+Routers can be named or given by address. `unknown` in the answer lists what
+matches no router or location, so that a typo does not go unnoticed.
+
+## Insights
+
+- **Your prefixes:** RPKI state of everything you announce, what to do about it,
+  and ROAs that allow more than you announce.
+- **Neighbor networks:** what each transit and peer brings, and how many
+  destinations only it can reach.
+- **What if:** which destinations move, where to, and which have no other known
+  path when a router or a network goes away. It compares local preference and
+  path length, and counts destinations, not traffic. Paths that no router
+  reports cannot be seen: BMP or ADD-PATH make the answer better.
+- **Peering candidates:** networks that you reach through others although you
+  meet them at an exchange. Needs PeeringDB.
+
+Mark your networks under AS names. Until then the AS numbers of the peered
+routers count as yours.
+
+## Outside sources
+
+An administrator turns these on under Administration, Outside sources. All are
+free and need no account. Private addresses are never sent unless you allow it,
+and you can restrict lookups to ranges.
+
+| Source | What it adds |
+| --- | --- |
+| RIPEstat | Who sees a prefix, and by which paths |
+| Route Views | The same from other collectors |
+| Registries (RDAP) | Who holds an address block or AS number |
+| PeeringDB | Networks, their policies and exchanges |
+| IRR Explorer | Route objects, and whether they match reality |
+
+To add one, implement `PrefixSource` or `ASSource` in `internal/sources` and
+list it in `Builtin`.
+
+RPKI data, AS names, community names and unassigned space are loaded as whole
+lists, so no lookup leaves the network. See [Settings](SETTINGS.md#data-to-load).
+
+## NetBox
+
+Under Administration, NetBox. Give an address, a token that may only read, and
+the ranges that NetBox knows about. Next hops, router addresses and prefixes in
+these ranges then show their device, interface, description, tenant and site.
+
+## Prometheus
+
+The server serves metrics on port 9100, collectors on the port in
+`metrics.listen`. No metric has a label for a route, so their number does not
+grow with the tables. The most useful ones:
+
+| Metric | Tells |
+| --- | --- |
+| `bgpx_dependency_up` | Whether the databases answer |
+| `bgpx_collector_connected` | Whether each collector is connected |
+| `bgpx_sessions` | Router sessions by state |
+| `bgpx_routes`, `bgpx_destinations` | Table sizes by family |
+| `bgpx_ingest_lag_seconds` | How far the server is behind the collectors |
+| `bgpx_history_bytes`, `bgpx_history_oldest_timestamp_seconds` | Space and reach of the time machine |
+| `bgpx_open_anomalies` | Open anomalies by severity |
+| `bgpx_alert_deliveries_total` | Alerts sent and failed |
+| `bgpx_api_request_duration_seconds` | Speed of the API |
+| `bgpx_collector_spool_bytes` | What a collector still has to deliver |
+| `bgpx_collector_routes_lost_total` | Changes dropped because the spool was full |
+
+[deploy/kubernetes/monitoring](../deploy/kubernetes/monitoring) has scrape
+settings and alerting rules.

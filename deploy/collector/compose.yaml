@@ -1,0 +1,26 @@
+# One collector on a host of its own. Put collector.yaml and the certificates
+# from "bgpx-server pki issue" into ./config, then: docker compose up -d
+#
+# It uses the network of the host, so that it sees the real addresses of the
+# routers, and so that TTL security and MD5 passwords work. It does not run as
+# root, so the host has to allow it to use port 179:
+#   echo net.ipv4.ip_unprivileged_port_start=179 > /etc/sysctl.d/50-bgpx.conf
+#   sysctl --system
+name: bgpx-collector
+services:
+  collector:
+    image: ${BGPX_IMAGE:-bgpx-collector:latest}
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["-config", /etc/bgpx/collector.yaml]
+    volumes:
+      - ./config:/etc/bgpx:ro
+      - spool:/var/lib/bgpx
+    stop_grace_period: 30s
+    ulimits: { nofile: 65536 }
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+volumes:
+  spool:
