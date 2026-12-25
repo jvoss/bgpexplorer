@@ -1,12 +1,66 @@
 # Installing
 
-You need PostgreSQL 17, ClickHouse 25.8, one server and at least one collector.
+bgpexplorer is one server, at least one collector, PostgreSQL 17 and ClickHouse
+25.8. Three ways to run them:
+
+| | For |
+| --- | --- |
+| [Docker Compose](#docker-compose) | One machine, databases included. Start here |
+| [One by one](#one-by-one) | Your own databases, several hosts, Podman, or no containers |
+| [Kubernetes](#kubernetes) | Many replicas, with a Helm chart |
+
+They can be mixed: a server in Kubernetes takes collectors on small machines
+elsewhere, and the other way round.
+
 Each release has images for amd64 and arm64, `ghcr.io/jvoss/bgpx-server` and
 `ghcr.io/jvoss/bgpx-collector`. The `Dockerfile` builds the same, targets `server`
 and `collector`.
 They run as an unprivileged user without a shell.
 
-## 1. Certificates for collectors
+## Docker Compose
+
+A Linux machine with Docker. 4 processors and 8 GB of memory are a sensible start.
+Use an SSD, and give it space: history grows with every change.
+
+Take `bgpexplorer-compose.tar.gz` from the
+[latest release](https://github.com/jvoss/bgpexplorer/releases), or the folder
+[deploy/compose](../deploy/compose). To run your own build, first give it the names in
+`compose.yaml`: `docker build --target server -t ghcr.io/jvoss/bgpx-server:0.1.0 .`
+and the same with `collector`.
+
+```sh
+./setup.sh bgp.example.net     # the name or address that people will type
+```
+
+This makes passwords, certificates and a first configuration, and prints the next
+steps:
+
+1. Put your AS number and the machine's address into `config/collector.yaml`.
+2. Allow port 179 without root, once for the machine.
+3. `docker compose up -d --wait`
+4. `docker compose exec server /bgpx-server user create ada admin`
+
+Then open the site, and add your routers under **Peering**.
+[Routers](ROUTERS.md) shows what to configure on them.
+
+| To | Do |
+| --- | --- |
+| Get a certificate that browsers trust | Set `SITE_TLS` in `.env` to your e-mail address, for Let's Encrypt. The name must lead to this machine from the internet, on port 80. For a certificate of your own, change the line `tls` in `Caddyfile` |
+| Change a [setting](SETTINGS.md) | Write it into `config/server.env`, then `docker compose up -d` |
+| Add a collector elsewhere | `./setup.sh collector fra-1`, copy `pki/fra-1` and [deploy/collector](../deploy/collector) to its host, and write its [configuration](#collectors) |
+| Have no collector on this machine | Remove `collector` from `COMPOSE_PROFILES` in `.env` |
+| Back up | Keep `secrets/`, `pki/`, `config/` and `.env`. Then `docker compose exec -T postgres pg_dump -U bgpx bgpx > bgpx.sql` for people, peers and rules. History is in the volume `clickhouse` |
+| Upgrade | Change the version of both images in `compose.yaml`, then `docker compose up -d --wait` |
+| See what is wrong | `docker compose ps` and `docker compose logs server collector` |
+
+Only the ports 80, 443 and 7443, and 179 and 11019 of the collector, are open to
+others. Docker opens published ports past the rules of `ufw` and `firewalld`.
+Set `BIND` in `.env` to listen on one address, and let only your routers reach 179
+and 11019.
+
+## One by one
+
+### Certificates for collectors
 
 Collectors and the server identify each other with certificates of a small
 authority that only bgpexplorer uses.
@@ -20,7 +74,7 @@ bgpx-server pki issue pki fra-1                         # one for each collector
 Keep `pki/ca.key` offline. A collector can only send data under the name in its
 own certificate.
 
-## 2. Server
+### Server
 
 The least it needs:
 
@@ -36,11 +90,23 @@ BGPX_SECRET_KEY='…'        # openssl rand -base64 32
 ```
 
 Every setting can also come from a file: `BGPX_POSTGRES_DSN_FILE=/run/secrets/dsn`.
+As a container, with those settings in `server.env`, the certificates in `./tls`,
+and your own databases:
+
+```sh
+docker run -d --name bgpx-server --restart unless-stopped --read-only --cap-drop ALL \
+  --env-file server.env -v "$PWD/tls:/etc/bgpx:ro" -p 443:8080 -p 7443:7443 \
+  ghcr.io/jvoss/bgpx-server:0.1.0
+```
+
+Podman takes the same options. The user in the image has the ID 65532 and must
+be able to read the keys. The program also runs without a container.
+
 The server creates and updates its tables when it starts. Then make the first
 administrator. The password is read from standard input:
 
 ```sh
-bgpx-server user create ada admin
+bgpx-server user create ada admin      # or: docker exec -i bgpx-server /bgpx-server user …
 ```
 
 `BGPX_SECRET_KEY` encrypts stored passwords of BGP sessions, tokens and webhook
@@ -53,7 +119,7 @@ proxy must not buffer `/api/v1/stream`, which carries the live updates.
 PgBouncer works only in session mode, because the server uses `LISTEN` and
 advisory locks.
 
-## 3. Collectors
+### Collectors
 
 ```yaml
 id: fra-1                 # the name in its certificate
@@ -86,13 +152,13 @@ and changes wait in `spool.dir`.
 [deploy/collector](../deploy/collector) holds a compose file for a collector on
 a host of its own.
 
-### Two collectors for redundancy
+#### Two collectors for redundancy
 
 Give both the same location and let each router peer with both. Every router's
 path counts once, however many collectors report it. If one collector stops,
 the other one's data stays, and no alarm says that routes were lost.
 
-## 4. Kubernetes
+## Kubernetes
 
 The Helm chart is in [deploy/helm/bgpexplorer](../deploy/helm/bgpexplorer).
 [values.yaml](../deploy/helm/bgpexplorer/values.yaml) explains every value.
@@ -161,9 +227,8 @@ to change. Renovate can do that:
   ```
 - **A chart of yours** that lists it under `dependencies` with
   `repository: oci://ghcr.io/jvoss/charts`. Renovate finds it by itself.
-- **Collectors on hosts of their own**, with the compose file in
-  [deploy/collector](../deploy/collector). Renovate finds that too. Merge the
-  server first.
+- **Compose files** in a repository of yours. Renovate finds them by itself. Merge
+  the server before collectors on other hosts.
 
 Upgrade the server first, then the collectors. Collectors keep what they receive
 on disk meanwhile. `bgpx-server migrate` updates the tables without starting,
@@ -173,7 +238,8 @@ for example as a job before a rollout.
 
 For maintainers. Publish a release on GitHub with a tag such as `v1.2.3`, on a
 commit of `main` that passed CI and Security. The workflow builds the images and
-the chart, and puts them into the registry of GitHub. A tag such as `v1.2.3-rc.1`
+the chart, puts them into the registry of GitHub, and adds the compose files to
+the release. A tag such as `v1.2.3-rc.1`
 does not move `latest`. The notes of the release are what Renovate shows people.
 In a public repository, `gh attestation verify` proves that an image or chart
 came from this workflow:

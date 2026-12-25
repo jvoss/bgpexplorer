@@ -31,7 +31,7 @@ jobs:
       - name: The schema of the last release is unchanged
         run: scripts/schema-frozen
       - name: Shell scripts
-        run: grep -lE '^#!.*bash' scripts/* | xargs shellcheck
+        run: grep -lE '^#!.*sh' scripts/* deploy/compose/* | xargs shellcheck
       - name: Workflows
         run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 -color
       - name: Helm chart
@@ -85,6 +85,17 @@ jobs:
         with: { go-version-file: go.mod }
       - name: Install the chart in a cluster and look up a route
         run: scripts/chart-test
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Set up everything on one machine and sign in
+        run: scripts/compose-test
+      - name: A collector on a host of its own
+        run: docker compose -f deploy/collector/compose.yaml config -q
 
   coverage:
     needs: [go, web]

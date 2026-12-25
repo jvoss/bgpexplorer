@@ -102,6 +102,17 @@ Then open <http://localhost:8080> and sign in as `admin` with the password
 `explorethelab`. The lab stages an incident every minute. It listens on this
 machine only. `make dev BIND=0.0.0.0` opens it to others.
 
+## Run it for real
+
+| Where | How |
+| --- | --- |
+| One machine with Docker | `./setup.sh bgp.example.net`, then `docker compose up -d`. Databases, certificates and a collector are included |
+| Your own hosts and databases | Two small containers: a server, and a collector wherever your routers are |
+| Kubernetes | A Helm chart, with replicas, network policies, and scraping and rules for Prometheus |
+
+[Installing](docs/INSTALL.md) has the steps for each. You can start small and add
+collectors at any time.
+
 ## How it fits together
 
 ```
@@ -122,7 +133,7 @@ until the server has stored them, so an outage of the server loses nothing.
 
 | Page | What it covers |
 | --- | --- |
-| [Installing](docs/INSTALL.md) | Certificates, server, collectors, Kubernetes, upgrades |
+| [Installing](docs/INSTALL.md) | Docker Compose, single containers, Kubernetes, upgrades |
 | [Settings](docs/SETTINGS.md) | Every setting of the server and the collector |
 | [Routers](docs/ROUTERS.md) | Router configuration, static and dynamic peers, locations, what each session type can show |
 | [Access](docs/ACCESS.md) | Accounts, single sign-on, guests, groups and API keys |
@@ -130,4 +141,10 @@ until the server has stored them, so an outage of the server loses nothing.
 | [Monitoring and integrations](docs/MONITORING.md) | Anomalies, monitors, alerts, outside sources, NetBox, Prometheus |
 | [Architecture](docs/ARCHITECTURE.md) | Data flow, storage, scale, behavior in outages |
 | [Security](SECURITY.md) | Threat model and how to report a problem |
+| [Contributing](CONTRIBUTING.md) | How to report, propose and change things |
 | [AGENTS.md](AGENTS.md) | Rules for people and agents who change the code |
+
+## Contributing and license
+
+Reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says
+how to start. bgpexplorer is open source under the [Apache License 2.0](LICENSE).

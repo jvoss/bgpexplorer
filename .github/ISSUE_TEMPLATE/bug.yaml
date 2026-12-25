@@ -1,0 +1,23 @@
+name: Something is wrong
+description: It fails, or it shows something that is not true
+labels: [bug]
+body:
+  - type: markdown
+    attributes: { value: "Is it a security problem? Report it privately instead, under Security." }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "What you did, what you expected, and what you saw. Leave out addresses that others should not see." }
+    validations: { required: true }
+  - type: textarea
+    id: router
+    attributes: { label: What the router says, description: "For a wrong route: the output of the router, its vendor and version, and whether it uses BGP or BMP.", render: text }
+  - type: input
+    id: version
+    attributes: { label: Version, description: "The tag of the images, or the commit." }
+    validations: { required: true }
+  - type: dropdown
+    id: setup
+    attributes: { label: How it runs, options: [Docker Compose, Helm chart, Single containers, Without containers, The lab] }
+  - type: textarea
+    id: logs
+    attributes: { label: Logs, render: text }

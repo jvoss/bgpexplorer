@@ -1,6 +1,7 @@
 {
   "name": "bgpexplorer-web",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "gen": "openapi-typescript openapi.yaml -o src/gen/api.ts",

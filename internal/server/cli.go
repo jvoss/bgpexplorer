@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -114,13 +116,32 @@ func withConfig(f func(*Config) error) error {
 	return f(c)
 }
 
+// readPassword reads a line. Somebody who types it gets a prompt, and nobody
+// sees what they type.
+func readPassword(in io.Reader) (string, error) {
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(os.Stderr, "Password: ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", fmt.Errorf("read password: %w", err)
+		}
+		return string(b), nil
+	}
+	password, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	return strings.TrimRight(password, "\r\n"), nil
+}
+
 func createUser(ctx context.Context, c *Config, name, role string, in io.Reader) error {
 	if !auth.Role(role).Allows(auth.Viewer) {
 		return errors.New("the role must be viewer, operator or admin")
 	}
-	password, err := bufio.NewReader(in).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read password: %w", err)
+	password, err := readPassword(in)
+	if err != nil {
+		return err
 	}
 	meta, err := metastore.Open(ctx, c.Postgres)
 	if err != nil {
@@ -130,7 +151,7 @@ func createUser(ctx context.Context, c *Config, name, role string, in io.Reader)
 	if err := meta.Migrate(ctx); err != nil {
 		return err
 	}
-	hash, err := auth.New(meta).HashPassword(ctx, name, strings.TrimRight(password, "\r\n"))
+	hash, err := auth.New(meta).HashPassword(ctx, name, password)
 	if err != nil {
 		return err
 	}

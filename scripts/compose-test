@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Sets up deploy/compose as its instructions say, in a throwaway folder, signs in
+# over HTTPS and waits for the collector. Needs docker and curl. KEEP=1 leaves it
+# running.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+export COMPOSE_PROJECT_NAME=bgpx-compose-test
+# shellcheck disable=SC2329 # The trap calls it.
+cleanup() {
+  code=$?
+  [[ $code -eq 0 ]] || (cd "$tmp" && docker compose logs --tail 40) || true
+  if [[ -n "${KEEP:-}" ]]; then echo "Left running in $tmp"; else
+    (cd "$tmp" && docker compose down -v --timeout 5 >/dev/null 2>&1) || true
+    rm -rf "$tmp"
+  fi
+  exit "$code"
+}
+trap cleanup EXIT
+cp -R deploy/compose/. "$tmp"
+for t in server collector; do
+  image=$(sed -n "s/^ *image: *\([^ ]*bgpx-$t:[^ ]*\).*/\1/p" "$tmp/compose.yaml")
+  docker build -q --target "$t" -t "$image" . >/dev/null
+done
+
+cd "$tmp"
+./setup.sh localhost >/dev/null
+before=$(cat secrets/* pki/*/*.key .env | sha256sum)
+./setup.sh localhost >/dev/null
+[[ $before == "$(cat secrets/* pki/*/*.key .env | sha256sum)" ]] || { echo "Running setup again replaced something" >&2; exit 1; }
+./setup.sh collector fra-1 >/dev/null
+[[ -s pki/fra-1/fra-1.key && -s pki/fra-1/ca.crt ]]
+
+# Ports that need no rights and that the machine is unlikely to use.
+cat >> .env <<'END'
+BIND=127.0.0.1
+HTTP_PORT=18080
+HTTPS_PORT=18443
+INGEST_PORT=17443
+METRICS_PORT=19100
+PUBLIC_URL=https://localhost:18443
+END
+sed -i -e 's/127.0.0.1:7443/127.0.0.1:17443/' -e 's/0.0.0.0:11019/127.0.0.1:21019/' -e 's/^  router_id.*/&\n  listen: ["127.0.0.1:21179"]/' config/collector.yaml
+docker compose up -d --wait --wait-timeout 180
+printf 'a long password\n' | docker compose exec -T server /bgpx-server user create ada admin
+site=https://localhost:18443/api/v1
+ask() { curl -fsS -k -b cookies -c cookies -H "Origin: https://localhost:18443" -H 'Content-Type: application/json' "$@"; }
+ask -o /dev/null -d '{"username":"ada","password":"a long password"}' "$site/auth/login"
+for _ in $(seq 30); do
+  if [[ $(ask "$site/collectors") == *'"connected":true'* ]]; then
+    echo "The site answers, and the collector is connected."
+    exit 0
+  fi
+  sleep 1
+done
+echo "The collector did not connect" >&2
+exit 1

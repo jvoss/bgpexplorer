@@ -7,4 +7,5 @@ appVersion: "0.1.0"
 kubeVersion: ">=1.29.0-0"
 home: https://github.com/jvoss/bgpexplorer
 sources: [https://github.com/jvoss/bgpexplorer]
+annotations: { artifacthub.io/license: Apache-2.0 }
 keywords: [bgp, bmp, evpn, looking-glass, networking]

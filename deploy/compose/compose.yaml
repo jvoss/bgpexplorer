@@ -1,0 +1,103 @@
+# Everything on one machine: web interface, databases and a collector. It needs
+# Docker and nothing else. Start with ./setup.sh, which writes .env, secrets/,
+# pki/ and config/. docs/INSTALL.md explains the steps.
+#
+# Settings of the server go into config/server.env. Other collectors, on hosts of
+# their own, connect to port 7443. See ../collector.
+name: bgpexplorer
+
+x-hardened: &hardened
+  user: "${BGPX_UID:?Run ./setup.sh first}:${BGPX_GID:?}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: &logging { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  # Ends TLS. SITE_TLS is "internal" for a certificate of its own, which browsers
+  # warn about, or an e-mail address to get one from Let's Encrypt. That works
+  # for a public name that leads here on port 80.
+  web:
+    image: caddy:2.10-alpine
+    environment: { SITE: "${SITE:?}", SITE_TLS: "${SITE_TLS:-internal}" }
+    depends_on: { server: { condition: service_healthy } }
+    ports: ["${BIND:-0.0.0.0}:${HTTP_PORT:-80}:80", "${BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    tmpfs: [/config]
+    restart: unless-stopped
+    logging: *logging
+
+  server:
+    <<: *hardened
+    image: ghcr.io/jvoss/bgpx-server:0.1.0 # Upgrade this one before the collector.
+    depends_on: { postgres: { condition: service_healthy }, clickhouse: { condition: service_healthy } }
+    env_file: [{ path: config/server.env, required: false }]
+    environment:
+      BGPX_PUBLIC_URL: "${PUBLIC_URL:-https://${SITE}}"
+      BGPX_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8 # Only "web" can reach port 8080.
+      BGPX_POSTGRES_DSN_FILE: /run/secrets/postgres_dsn
+      BGPX_CLICKHOUSE_DSN_FILE: /run/secrets/clickhouse_dsn
+      BGPX_SECRET_KEY_FILE: /run/secrets/secret_key
+      BGPX_INGEST_CA: /etc/bgpx/ca.crt
+      BGPX_INGEST_CERT: /etc/bgpx/server.crt
+      BGPX_INGEST_KEY: /etc/bgpx/server.key
+    secrets: [postgres_dsn, clickhouse_dsn, secret_key]
+    volumes: ["./pki/server:/etc/bgpx:ro"]
+    ports:
+      - "${BIND:-0.0.0.0}:${INGEST_PORT:-7443}:7443" # Collectors, with a certificate.
+      - "127.0.0.1:${METRICS_PORT:-9100}:9100" # Prometheus. Has no password.
+    stop_grace_period: 30s
+
+  # Speaks BGP and BMP with the routers. It uses the network of the host, so that
+  # it sees their real addresses, and MD5 passwords and TTL security work. To run
+  # no collector here, take "collector" out of COMPOSE_PROFILES in .env.
+  collector:
+    <<: *hardened
+    image: ghcr.io/jvoss/bgpx-collector:0.1.0
+    profiles: [collector]
+    depends_on: { server: { condition: service_healthy } }
+    network_mode: host
+    command: ["-config", /etc/bgpx/collector.yaml]
+    volumes:
+      - ./config/collector.yaml:/etc/bgpx/collector.yaml:ro
+      - ./pki/local:/etc/bgpx/pki:ro
+      - ./spool:/var/lib/bgpx
+    ulimits: { nofile: 65536 }
+    stop_grace_period: 30s
+
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: bgpx, POSTGRES_DB: bgpx, POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password }
+    secrets: [postgres_password]
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: [CMD, pg_isready, -h, 127.0.0.1, -U, bgpx], interval: 10s, start_period: 60s, start_interval: 1s }
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    environment: { CLICKHOUSE_USER: bgpx, CLICKHOUSE_DB: bgpx, CLICKHOUSE_PASSWORD_FILE: /run/secrets/clickhouse_password }
+    secrets: [clickhouse_password]
+    volumes: ["clickhouse:/var/lib/clickhouse"]
+    tmpfs: [/var/log/clickhouse-server]
+    healthcheck: { test: [CMD, wget, -qO-, "http://127.0.0.1:8123/ping"], interval: 10s, start_period: 60s, start_interval: 1s }
+    security_opt: ["no-new-privileges:true"]
+    ulimits: { nofile: 262144 }
+    restart: unless-stopped
+    logging: *logging
+
+secrets:
+  postgres_password: { file: secrets/postgres_password }
+  postgres_dsn: { file: secrets/postgres_dsn }
+  clickhouse_password: { file: secrets/clickhouse_password }
+  clickhouse_dsn: { file: secrets/clickhouse_dsn }
+  secret_key: { file: secrets/secret_key }
+
+volumes: { caddy: , postgres: , clickhouse: }

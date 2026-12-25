@@ -1,0 +1,10 @@
+{
+	admin off
+	skip_install_trust
+	default_sni {$SITE}
+}
+
+{$SITE} {
+	tls {$SITE_TLS}
+	reverse_proxy server:8080
+}

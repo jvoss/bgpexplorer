@@ -22,6 +22,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/ 
 FROM gcr.io/distroless/static-debian12:nonroot AS base
 # A volume mounted here starts out writable for the unprivileged user.
 COPY --from=build --chown=65532:65532 /out/data /var/lib/bgpx
+COPY LICENSE NOTICE /licenses/
+LABEL org.opencontainers.image.licenses=Apache-2.0
 USER 65532:65532
 
 FROM base AS collector

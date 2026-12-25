@@ -1,6 +1,7 @@
 # Security
 
-Report problems privately to the maintainers, not in a public issue.
+Report problems privately, not in a public issue: on GitHub under Security,
+"Report a vulnerability".
 
 ## What it protects
 

@@ -110,6 +110,10 @@ test-web: ## Run the web tests
 chart-test: ## Install the Helm chart in a throwaway cluster (kind) and look up a route
 	scripts/chart-test
 
+.PHONY: compose-test
+compose-test: ## Set up deploy/compose in a throwaway folder and sign in
+	scripts/compose-test
+
 .PHONY: test-clean
 test-clean: ## Remove the databases that the Go tests use
 	scripts/devdb down

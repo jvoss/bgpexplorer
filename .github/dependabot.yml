@@ -4,4 +4,5 @@ updates:
   - { package-ecosystem: gomod, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { go: { patterns: ["*"] } } }
   - { package-ecosystem: npm, directory: /web, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { web: { patterns: ["*"] } } }
   - { package-ecosystem: docker, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { images: { patterns: ["*"] } } }
+  - { package-ecosystem: docker-compose, directories: [/deploy/compose, /deploy/dev], schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { compose: { patterns: ["*"] } }, ignore: [{ dependency-name: "ghcr.io/jvoss/*" }, { dependency-name: "postgres", update-types: ["version-update:semver-major"] }] }
   - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { actions: { patterns: ["*"] } } }
