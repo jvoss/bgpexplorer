@@ -1,1 +1,5285 @@
-{}
+{
+  "GET /access-rules": {
+    "items": [
+      {
+        "enabled": true,
+        "global": true,
+        "groups": [],
+        "guests": true,
+        "history": true,
+        "id": 1,
+        "name": "Public view",
+        "private": true,
+        "ranges": [],
+        "role": "limited",
+        "search": true,
+        "updated_at": "2026-12-25T19:00:35.743897Z",
+        "updated_by": "admin",
+        "vrfs": []
+      },
+      {
+        "enabled": true,
+        "global": false,
+        "groups": ["network-engineering"],
+        "guests": false,
+        "history": false,
+        "id": 2,
+        "name": "Network engineers",
+        "private": false,
+        "ranges": [],
+        "role": "operator",
+        "search": false,
+        "updated_at": "2026-12-25T18:33:02.644869Z",
+        "updated_by": "admin",
+        "vrfs": []
+      },
+      {
+        "enabled": true,
+        "global": false,
+        "groups": ["support"],
+        "guests": false,
+        "history": false,
+        "id": 3,
+        "name": "Support",
+        "private": false,
+        "ranges": [],
+        "role": "viewer",
+        "search": false,
+        "updated_at": "2026-12-25T18:33:02.653423Z",
+        "updated_by": "admin",
+        "vrfs": []
+      },
+      {
+        "enabled": true,
+        "global": false,
+        "groups": ["customer-acme"],
+        "guests": false,
+        "history": true,
+        "id": 4,
+        "name": "Acme",
+        "private": false,
+        "ranges": [],
+        "role": "limited",
+        "search": true,
+        "updated_at": "2026-12-25T18:33:02.666686Z",
+        "updated_by": "admin",
+        "vrfs": [1, 2]
+      }
+    ]
+  },
+  "GET /alerts/destinations": {
+    "items": []
+  },
+  "GET /alerts/log": {
+    "items": [
+      {
+        "about": "customer-leak|10.255.0.1:200",
+        "anomaly_id": 1876,
+        "count": 1,
+        "id": 1061,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "critical",
+        "status": "firing",
+        "time": "2026-12-25T19:05:05.956876Z",
+        "title": "RD 10.255.0.1:200 exports into VRFs of Globex and Initech",
+        "type": "anomaly.open"
+      },
+      {
+        "about": "mac-flapping|00:50:56:10:00:01|64500:10010",
+        "anomaly_id": 1870,
+        "count": 1,
+        "id": 1060,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "critical",
+        "status": "firing",
+        "time": "2026-12-25T19:04:05.957046Z",
+        "title": "MAC 00:50:56:10:00:01 moved 8 times between 2 VTEPs",
+        "type": "anomaly.open"
+      },
+      {
+        "about": "unassigned-space|455666",
+        "anomaly_id": 1858,
+        "count": 1,
+        "id": 1059,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "warning",
+        "status": "firing",
+        "time": "2026-12-25T19:01:35.957273Z",
+        "title": "AS455666 announces a prefix in address space that nobody was given",
+        "type": "anomaly.open"
+      },
+      {
+        "about": "origin-change|2a00:86:f000::/44|420007",
+        "anomaly_id": 1841,
+        "count": 28,
+        "id": 1058,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "critical",
+        "status": "firing",
+        "time": "2026-12-25T18:59:35.957459Z",
+        "title": "2a00:86:f000::/44 is now originated by AS420007, previously AS427380",
+        "type": "anomaly.open"
+      },
+      {
+        "about": "origin-change|2a00:7e:d000::/44|420007",
+        "anomaly_id": 1840,
+        "count": 12,
+        "id": 1057,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "warning",
+        "status": "firing",
+        "time": "2026-12-25T18:59:35.957459Z",
+        "title": "2a00:7e:d000::/44 is now originated by AS420007, previously AS420260",
+        "type": "anomaly.open"
+      },
+      {
+        "about": "aspa-invalid|455100",
+        "anomaly_id": 1801,
+        "count": 1,
+        "id": 1018,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "warning",
+        "status": "firing",
+        "time": "2026-12-25T18:59:35.957459Z",
+        "title": "AS455100 passes on routes that the networks before it did not give it to pass on",
+        "type": "anomaly.open"
+      }
+    ]
+  },
+  "GET /alerts/log/{id}/alike": {
+    "items": [
+      {
+        "about": "customer-leak|10.255.0.1:200",
+        "anomaly_id": 1876,
+        "count": 1,
+        "id": 1061,
+        "rule": "All anomalies and monitors",
+        "rule_id": 1,
+        "severity": "critical",
+        "status": "firing",
+        "time": "2026-12-25T19:05:05.956876Z",
+        "title": "RD 10.255.0.1:200 exports into VRFs of Globex and Initech",
+        "type": "anomaly.open"
+      }
+    ]
+  },
+  "GET /alerts/rules": {
+    "items": [
+      {
+        "created_by": "admin",
+        "delivered": 736,
+        "enabled": true,
+        "failures": 0,
+        "id": 1,
+        "last_delivery": "2026-12-25T19:05:15.957617Z",
+        "name": "All anomalies and monitors",
+        "selector": {},
+        "source": "anomaly"
+      },
+      {
+        "created_by": "admin",
+        "delivered": 325,
+        "enabled": true,
+        "failures": 0,
+        "id": 2,
+        "last_delivery": "2026-12-25T18:52:48.112367Z",
+        "name": "Router sessions",
+        "selector": {},
+        "source": "session"
+      }
+    ]
+  },
+  "GET /analytics/churn": {
+    "items": [
+      {
+        "announces": 0,
+        "time": "2026-12-24T19:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T19:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T19:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T19:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T19:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T20:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T20:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T20:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T20:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T20:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T21:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T21:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T21:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T21:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T21:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T22:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T22:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T22:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T22:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T22:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T23:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T23:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T23:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T23:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-24T23:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T00:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T00:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T00:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T00:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T00:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T01:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T01:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T01:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T01:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T01:48:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T02:00:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T02:12:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T02:24:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T02:36:00Z",
+        "withdraws": 0
+      },
+      {
+        "announces": 0,
+        "time": "2026-12-25T02:48:00Z",
+        "withdraws": 0
+      }
+    ]
+  },
+  "GET /analytics/distribution/community": {
+    "items": [
+      {
+        "count": 3971,
+        "key": "64500:100"
+      },
+      {
+        "count": 3719,
+        "key": "64500:1000"
+      },
+      {
+        "count": 3719,
+        "key": "64500:1:1"
+      },
+      {
+        "count": 3626,
+        "key": "64500:1001"
+      },
+      {
+        "count": 3626,
+        "key": "64500:1:2"
+      },
+      {
+        "count": 1230,
+        "key": "64500:1002"
+      }
+    ]
+  },
+  "GET /analytics/distribution/next_hop": {
+    "items": [
+      {
+        "count": 3260,
+        "key": "203.0.113.9"
+      },
+      {
+        "count": 3205,
+        "key": "203.0.113.1"
+      },
+      {
+        "count": 2162,
+        "key": "10.255.0.1"
+      },
+      {
+        "count": 1121,
+        "key": "10.255.0.3"
+      },
+      {
+        "count": 1085,
+        "key": "203.0.113.5"
+      },
+      {
+        "count": 1042,
+        "key": "10.255.0.4"
+      }
+    ]
+  },
+  "GET /analytics/distribution/origin_as": {
+    "items": [
+      {
+        "count": 14,
+        "key": "65010"
+      },
+      {
+        "count": 13,
+        "key": "65020"
+      },
+      {
+        "count": 3,
+        "key": "420995"
+      },
+      {
+        "count": 3,
+        "key": "422423"
+      },
+      {
+        "count": 3,
+        "key": "443376"
+      },
+      {
+        "count": 3,
+        "key": "444804"
+      }
+    ]
+  },
+  "GET /analytics/distribution/prefix_length": {
+    "items": [
+      {
+        "count": 4,
+        "key": "0"
+      },
+      {
+        "count": 252,
+        "key": "16"
+      },
+      {
+        "count": 251,
+        "key": "17"
+      },
+      {
+        "count": 253,
+        "key": "18"
+      },
+      {
+        "count": 261,
+        "key": "19"
+      },
+      {
+        "count": 257,
+        "key": "20"
+      }
+    ]
+  },
+  "GET /analytics/distribution/route_target": {
+    "items": [
+      {
+        "count": 119,
+        "key": "64500:50001"
+      },
+      {
+        "count": 31,
+        "key": "64500:10010"
+      },
+      {
+        "count": 28,
+        "key": "64500:10020"
+      },
+      {
+        "count": 13,
+        "key": "64500:2001"
+      },
+      {
+        "count": 12,
+        "key": "64500:1002"
+      },
+      {
+        "count": 12,
+        "key": "64500:3001"
+      }
+    ]
+  },
+  "GET /analytics/distribution/transit_as": {
+    "items": [
+      {
+        "count": 3624,
+        "key": "3356"
+      },
+      {
+        "count": 3570,
+        "key": "1299"
+      },
+      {
+        "count": 1230,
+        "key": "2914"
+      },
+      {
+        "count": 1198,
+        "key": "6939"
+      },
+      {
+        "count": 1143,
+        "key": "174"
+      },
+      {
+        "count": 216,
+        "key": "450118"
+      }
+    ]
+  },
+  "GET /analytics/egress": {
+    "items": [
+      {
+        "destinations": 5751,
+        "location": "Amsterdam",
+        "router": "ams-edge1",
+        "uses": [
+          {
+            "destinations": 4308,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      },
+      {
+        "destinations": 3597,
+        "location": "Amsterdam",
+        "router": "ams-pe1",
+        "uses": [
+          {
+            "destinations": 2154,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      },
+      {
+        "destinations": 3597,
+        "location": "Amsterdam",
+        "router": "ams-pe2",
+        "uses": [
+          {
+            "destinations": 2154,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      },
+      {
+        "destinations": 3597,
+        "location": "Amsterdam",
+        "router": "ams-pe3",
+        "uses": [
+          {
+            "destinations": 2154,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      },
+      {
+        "destinations": 3597,
+        "location": "Amsterdam",
+        "router": "ams-pe4",
+        "uses": [
+          {
+            "destinations": 2154,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      },
+      {
+        "destinations": 3597,
+        "location": "Amsterdam",
+        "router": "ams-pe5",
+        "uses": [
+          {
+            "destinations": 2154,
+            "egress": "ams-edge1",
+            "known": true
+          },
+          {
+            "destinations": 667,
+            "egress": "fra-edge1",
+            "known": true
+          },
+          {
+            "destinations": 470,
+            "egress": "lon-edge1",
+            "known": true
+          },
+          {
+            "destinations": 306,
+            "egress": "nyc-edge1",
+            "known": true
+          }
+        ]
+      }
+    ]
+  },
+  "GET /analytics/flapping": {
+    "items": [
+      {
+        "changes": 44,
+        "family": "ipv4-unicast",
+        "last": "2026-12-25T18:52:47.237306Z",
+        "nlri": "29.134.0.0/21",
+        "peers": 160,
+        "withdraws": 3206
+      },
+      {
+        "changes": 28,
+        "family": "ipv4-unicast",
+        "last": "2026-12-25T19:02:59.114717Z",
+        "nlri": "29.151.0.0/24",
+        "peers": 161,
+        "withdraws": 1779
+      },
+      {
+        "changes": 18,
+        "family": "l2vpn-evpn",
+        "last": "2026-12-25T19:04:01.447139Z",
+        "nlri": "[2]:[0]:[48]:[00:50:56:10:00:01]:[32]:[10.50.10.200]",
+        "peers": 1,
+        "rd": "10.255.1.1:10010",
+        "withdraws": 9
+      },
+      {
+        "changes": 17,
+        "family": "l2vpn-evpn",
+        "last": "2026-12-25T19:04:01.447148Z",
+        "nlri": "[2]:[0]:[48]:[00:50:56:10:00:01]:[32]:[10.50.10.200]",
+        "peers": 1,
+        "rd": "10.255.1.3:10010",
+        "withdraws": 8
+      },
+      {
+        "changes": 8,
+        "family": "ipv4-unicast",
+        "last": "2026-12-25T19:01:29.41278Z",
+        "nlri": "26.184.0.0/24",
+        "peers": 161,
+        "withdraws": 3
+      },
+      {
+        "changes": 8,
+        "family": "ipv4-unicast",
+        "last": "2026-12-25T19:00:29.516833Z",
+        "nlri": "28.20.0.0/16",
+        "peers": 160,
+        "withdraws": 0
+      }
+    ]
+  },
+  "GET /analytics/sizes": {
+    "items": [
+      {
+        "family": "ipv4-unicast",
+        "routes": 576208,
+        "time": "2026-12-25T18:24:00Z"
+      },
+      {
+        "family": "ipv6-unicast",
+        "routes": 64212,
+        "time": "2026-12-25T18:24:00Z"
+      },
+      {
+        "family": "l2vpn-evpn",
+        "routes": 964,
+        "time": "2026-12-25T18:24:00Z"
+      },
+      {
+        "family": "vpnv4",
+        "routes": 6013,
+        "time": "2026-12-25T18:24:00Z"
+      },
+      {
+        "family": "vpnv6",
+        "routes": 7,
+        "time": "2026-12-25T18:24:00Z"
+      },
+      {
+        "family": "ipv4-unicast",
+        "routes": 575920,
+        "time": "2026-12-25T18:36:00Z"
+      },
+      {
+        "family": "ipv6-unicast",
+        "routes": 64173,
+        "time": "2026-12-25T18:36:00Z"
+      },
+      {
+        "family": "l2vpn-evpn",
+        "routes": 964,
+        "time": "2026-12-25T18:36:00Z"
+      },
+      {
+        "family": "vpnv4",
+        "routes": 6013,
+        "time": "2026-12-25T18:36:00Z"
+      },
+      {
+        "family": "vpnv6",
+        "routes": 7,
+        "time": "2026-12-25T18:36:00Z"
+      },
+      {
+        "family": "ipv4-unicast",
+        "routes": 575713,
+        "time": "2026-12-25T18:48:00Z"
+      },
+      {
+        "family": "ipv6-unicast",
+        "routes": 64260,
+        "time": "2026-12-25T18:48:00Z"
+      },
+      {
+        "family": "l2vpn-evpn",
+        "routes": 964,
+        "time": "2026-12-25T18:48:00Z"
+      },
+      {
+        "family": "vpnv4",
+        "routes": 6013,
+        "time": "2026-12-25T18:48:00Z"
+      },
+      {
+        "family": "vpnv6",
+        "routes": 7,
+        "time": "2026-12-25T18:48:00Z"
+      },
+      {
+        "family": "ipv4-unicast",
+        "routes": 575882,
+        "time": "2026-12-25T19:00:00Z"
+      },
+      {
+        "family": "ipv6-unicast",
+        "routes": 64364,
+        "time": "2026-12-25T19:00:00Z"
+      },
+      {
+        "family": "l2vpn-evpn",
+        "routes": 964,
+        "time": "2026-12-25T19:00:00Z"
+      },
+      {
+        "family": "vpnv4",
+        "routes": 6013,
+        "time": "2026-12-25T19:00:00Z"
+      },
+      {
+        "family": "vpnv6",
+        "routes": 7,
+        "time": "2026-12-25T19:00:00Z"
+      }
+    ]
+  },
+  "GET /anomalies": {
+    "items": [
+      {
+        "details": {
+          "customers": ["Globex", "Initech"],
+          "next_hops": ["10.255.0.1"],
+          "route_targets": ["64500:2001", "64500:3001"],
+          "vrfs": ["GLOBEX", "INITECH"]
+        },
+        "first_seen": "2026-12-25T19:05:05.956876Z",
+        "id": 1876,
+        "kind": "customer-leak",
+        "last_seen": "2026-12-25T19:06:00.610168Z",
+        "occurrences": 3,
+        "rd": "10.255.0.1:200",
+        "severity": "critical",
+        "status": "open",
+        "title": "RD 10.255.0.1:200 exports into VRFs of Globex and Initech"
+      },
+      {
+        "details": {
+          "mac": "00:50:56:10:00:01",
+          "moves": 7,
+          "next_hops": ["10.255.1.1", "10.255.1.3"],
+          "route_target": "64500:10010"
+        },
+        "family": "l2vpn-evpn",
+        "first_seen": "2026-12-25T19:04:05.957046Z",
+        "id": 1870,
+        "kind": "mac-flapping",
+        "last_seen": "2026-12-25T19:06:30.609221Z",
+        "occurrences": 6,
+        "severity": "critical",
+        "status": "open",
+        "title": "MAC 00:50:56:10:00:01 moved 7 times between 2 VTEPs"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "examples": ["5.45.8.0/22"],
+          "origin": 455666,
+          "prefixes": 1,
+          "routers": [
+            "ams-edge1",
+            "ams-pe1",
+            "ams-pe2",
+            "ams-pe3",
+            "ams-pe4",
+            "ams-pe5",
+            "ams-pe6",
+            "ams-pe7",
+            "ash-pe1",
+            "ash-pe2"
+          ]
+        },
+        "first_seen": "2026-12-25T19:01:35.957273Z",
+        "id": 1858,
+        "kind": "unassigned-space",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "occurrences": 2,
+        "peer_id": "02af23cf0c639c01",
+        "severity": "warning",
+        "status": "open",
+        "title": "AS455666 announces a prefix in address space that nobody was given"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "2a00:86:f000::/44",
+          "known_origins": [427380],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv6-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1841,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "2a00:86:f000::/44",
+        "occurrences": 2,
+        "peer_id": "23d956092427c714",
+        "severity": "critical",
+        "status": "open",
+        "title": "2a00:86:f000::/44 is now originated by AS420007, previously AS427380"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "2a00:7e:d000::/44",
+          "known_origins": [420260],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv6-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1840,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "2a00:7e:d000::/44",
+        "occurrences": 2,
+        "peer_id": "a4dead663a2fdc85",
+        "severity": "warning",
+        "status": "open",
+        "title": "2a00:7e:d000::/44 is now originated by AS420007, previously AS420260"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "2a00:76:b000::/46",
+          "known_origins": [429772],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv6-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1839,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "2a00:76:b000::/46",
+        "occurrences": 2,
+        "peer_id": "a4dead663a2fdc85",
+        "severity": "critical",
+        "status": "open",
+        "title": "2a00:76:b000::/46 is now originated by AS420007, previously AS429772"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "2a00:6e:9000::/48",
+          "known_origins": [428334],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv6-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1838,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "2a00:6e:9000::/48",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "2a00:6e:9000::/48 is now originated by AS420007, previously AS428334"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.98.0.0/24",
+          "known_origins": [436476],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1837,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.98.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.98.0.0/24 is now originated by AS420007, previously AS436476"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.85.0.0/21",
+          "known_origins": [430208],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1836,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.85.0.0/21",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.85.0.0/21 is now originated by AS420007, previously AS430208"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.72.0.0/24",
+          "known_origins": [442320],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1835,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.72.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.72.0.0/24 is now originated by AS420007, previously AS442320"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.7.0.0/18",
+          "known_origins": [425999],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1834,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.7.0.0/18",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.7.0.0/18 is now originated by AS420007, previously AS425999"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.59.0.0/18",
+          "known_origins": [427779],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1833,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.59.0.0/18",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.59.0.0/18 is now originated by AS420007, previously AS427779"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.46.0.0/19",
+          "known_origins": [441920],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1832,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.46.0.0/19",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.46.0.0/19 is now originated by AS420007, previously AS441920"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.33.0.0/19",
+          "known_origins": [447586],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1831,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.33.0.0/19",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "warning",
+        "status": "open",
+        "title": "28.33.0.0/19 is now originated by AS420007, previously AS447586"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.20.0.0/16",
+          "known_origins": [425379],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1830,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.20.0.0/16",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.20.0.0/16 is now originated by AS420007, previously AS425379"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.150.0.0/22",
+          "known_origins": [435595],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1829,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.150.0.0/22",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.150.0.0/22 is now originated by AS420007, previously AS435595"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.137.0.0/20",
+          "known_origins": [434849],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1828,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.137.0.0/20",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "warning",
+        "status": "open",
+        "title": "28.137.0.0/20 is now originated by AS420007, previously AS434849"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "28.124.0.0/24",
+          "known_origins": [426999],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1827,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "28.124.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "28.124.0.0/24 is now originated by AS420007, previously AS426999"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.94.0.0/24",
+          "known_origins": [425540],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1826,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.94.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.94.0.0/24 is now originated by AS420007, previously AS425540"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.81.0.0/21",
+          "known_origins": [427440],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1825,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.81.0.0/21",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.81.0.0/21 is now originated by AS420007, previously AS427440"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.68.0.0/24",
+          "known_origins": [422256],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1824,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.68.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.68.0.0/24 is now originated by AS420007, previously AS422256"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.55.0.0/18",
+          "known_origins": [425011],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1823,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.55.0.0/18",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "warning",
+        "status": "open",
+        "title": "27.55.0.0/18 is now originated by AS420007, previously AS425011"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.42.0.0/23",
+          "known_origins": [438993],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1822,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.42.0.0/23",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "warning",
+        "status": "open",
+        "title": "27.42.0.0/23 is now originated by AS420007, previously AS438993"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.3.0.0/16",
+          "known_origins": [448333],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1821,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.3.0.0/16",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.3.0.0/16 is now originated by AS420007, previously AS448333"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.29.0.0/18",
+          "known_origins": [436343],
+          "new_origin": 420007,
+          "rpki": "not-found"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1820,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.29.0.0/18",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "warning",
+        "status": "open",
+        "title": "27.29.0.0/18 is now originated by AS420007, previously AS436343"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.250.0.0/24",
+          "known_origins": [445475],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1819,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.250.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.250.0.0/24 is now originated by AS420007, previously AS445475"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.224.0.0/19",
+          "known_origins": [439134],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1818,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.224.0.0/19",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.224.0.0/19 is now originated by AS420007, previously AS439134"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.211.0.0/24",
+          "known_origins": [427028],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1817,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.211.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.211.0.0/24 is now originated by AS420007, previously AS427028"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.198.0.0/24",
+          "known_origins": [445136],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1816,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.198.0.0/24",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.198.0.0/24 is now originated by AS420007, previously AS445136"
+      },
+      {
+        "collector": "edge-1",
+        "details": {
+          "as_path": "6939 455100 6453 420007",
+          "covering_prefix": "27.185.0.0/22",
+          "known_origins": [426039],
+          "new_origin": 420007,
+          "rpki": "invalid"
+        },
+        "family": "ipv4-unicast",
+        "first_seen": "2026-12-25T18:59:35.957459Z",
+        "id": 1815,
+        "kind": "origin-change",
+        "last_seen": "2026-12-25T19:05:30.60921Z",
+        "nlri": "27.185.0.0/22",
+        "occurrences": 2,
+        "peer_id": "ce8299c9ba15d44d",
+        "severity": "critical",
+        "status": "open",
+        "title": "27.185.0.0/22 is now originated by AS420007, previously AS426039"
+      }
+    ]
+  },
+  "GET /anomalies/kinds": {
+    "items": [
+      {
+        "enabled": true,
+        "kind": "route-flapping"
+      },
+      {
+        "enabled": true,
+        "kind": "update-storm"
+      },
+      {
+        "enabled": true,
+        "kind": "mac-flapping"
+      },
+      {
+        "enabled": true,
+        "kind": "duplicate-ip"
+      },
+      {
+        "enabled": true,
+        "kind": "customer-leak"
+      },
+      {
+        "enabled": true,
+        "kind": "unknown-route-target"
+      },
+      {
+        "enabled": true,
+        "kind": "session-down"
+      },
+      {
+        "enabled": true,
+        "kind": "session-flapping"
+      },
+      {
+        "enabled": true,
+        "kind": "collector-offline"
+      },
+      {
+        "enabled": true,
+        "kind": "egress-down"
+      },
+      {
+        "enabled": false,
+        "kind": "location-outlier",
+        "updated_at": "2026-12-25T18:32:58.918539Z"
+      },
+      {
+        "enabled": true,
+        "kind": "own-prefix-invalid"
+      },
+      {
+        "enabled": true,
+        "kind": "own-prefix-uncovered"
+      },
+      {
+        "enabled": true,
+        "kind": "origin-change"
+      },
+      {
+        "enabled": true,
+        "kind": "sub-prefix-origin"
+      },
+      {
+        "enabled": true,
+        "kind": "rpki-invalid"
+      },
+      {
+        "enabled": true,
+        "kind": "route-leak"
+      },
+      {
+        "enabled": true,
+        "kind": "filter-hygiene"
+      },
+      {
+        "enabled": true,
+        "kind": "mass-withdrawal"
+      },
+      {
+        "enabled": true,
+        "kind": "table-growth"
+      },
+      {
+        "enabled": true,
+        "kind": "default-route-lost"
+      },
+      {
+        "enabled": true,
+        "kind": "egress-shift"
+      },
+      {
+        "enabled": true,
+        "kind": "aspa-invalid"
+      },
+      {
+        "enabled": true,
+        "kind": "unassigned-space"
+      }
+    ]
+  },
+  "GET /api-keys": {
+    "items": [],
+    "lasting_allowed": false
+  },
+  "GET /as-names": {
+    "items": [
+      {
+        "asn": 174,
+        "name": "COGENT-174, US",
+        "source": "public"
+      },
+      {
+        "asn": 3356,
+        "description": "Transit in Frankfurt",
+        "name": "Lumen",
+        "public": "LEVEL3, US",
+        "source": "own"
+      }
+    ]
+  },
+  "GET /as-names/own": {
+    "items": [
+      {
+        "description": "Transit in Frankfurt",
+        "first": 3356,
+        "id": 4,
+        "last": 3356,
+        "name": "Lumen",
+        "ours": false,
+        "updated_at": "2026-12-25T18:52:41.637317Z"
+      },
+      {
+        "description": "Our own network",
+        "first": 64500,
+        "id": 1,
+        "last": 64500,
+        "name": "Lab backbone",
+        "ours": true,
+        "updated_at": "2026-12-25T18:52:41.637317Z"
+      },
+      {
+        "description": "Private numbers for customer edge routers",
+        "first": 65000,
+        "id": 2,
+        "last": 65099,
+        "name": "Customer sites",
+        "ours": false,
+        "updated_at": "2026-12-25T18:52:41.637317Z"
+      },
+      {
+        "description": "",
+        "first": 65010,
+        "id": 3,
+        "last": 65010,
+        "name": "Acme headquarters",
+        "ours": false,
+        "updated_at": "2026-12-25T18:52:41.637317Z"
+      }
+    ],
+    "public": 6,
+    "public_loaded_at": "2026-12-25T18:52:41.598121Z"
+  },
+  "GET /audit": {
+    "items": [
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 137,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:07:08.797803Z"
+      },
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 136,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:06:51.982598Z"
+      },
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 135,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:06:43.113222Z"
+      },
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 134,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:06:33.366977Z"
+      },
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 133,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:06:19.251829Z"
+      },
+      {
+        "action": "login",
+        "actor": "admin",
+        "detail": {},
+        "id": 132,
+        "ip": "192.0.2.1",
+        "target": "",
+        "time": "2026-12-25T19:05:59.713704Z"
+      }
+    ]
+  },
+  "GET /auth/keys": {
+    "allowed": true,
+    "items": [],
+    "lasting_allowed": false,
+    "pause_after_days": 0
+  },
+  "GET /auth/me": {
+    "name": "admin",
+    "role": "admin",
+    "via": "session"
+  },
+  "GET /auth/options": {
+    "password": true,
+    "public": true
+  },
+  "GET /collectors": {
+    "items": [
+      {
+        "config_state": "applied",
+        "connected": true,
+        "connected_at": "2026-12-25T19:05:35.746564Z",
+        "id": "edge-1",
+        "last_seen": "2026-12-25T19:07:05.74986Z",
+        "location": "Amsterdam",
+        "remote_address": "172.18.0.6:37694",
+        "version": "dev"
+      },
+      {
+        "config_state": "applied",
+        "connected": true,
+        "connected_at": "2026-12-25T19:05:35.680976Z",
+        "id": "edge-2",
+        "last_seen": "2026-12-25T19:07:05.685301Z",
+        "location": "Frankfurt",
+        "remote_address": "172.18.0.6:37692",
+        "version": "dev"
+      }
+    ]
+  },
+  "GET /communities": {
+    "items": [
+      {
+        "community": "64500:1001",
+        "text": "Came in at edge router 1"
+      },
+      {
+        "community": "64500:100",
+        "text": "Learned from transit"
+      }
+    ]
+  },
+  "GET /communities/own": {
+    "items": [
+      {
+        "id": 1,
+        "pattern": "64500:100",
+        "text": "Learned from transit",
+        "updated_at": "2026-12-25T18:52:41.651393Z"
+      },
+      {
+        "id": 3,
+        "pattern": "64500:100x",
+        "text": "Came in at edge router $0",
+        "updated_at": "2026-12-25T18:52:41.651393Z"
+      },
+      {
+        "id": 4,
+        "pattern": "64500:1:nnn",
+        "text": "Came in at location $0",
+        "updated_at": "2026-12-25T18:52:41.651393Z"
+      },
+      {
+        "id": 2,
+        "pattern": "64500:200",
+        "text": "Learned from a peer",
+        "updated_at": "2026-12-25T18:52:41.651393Z"
+      }
+    ],
+    "public": 6,
+    "public_loaded_at": "2026-12-25T18:52:41.683076Z"
+  },
+  "GET /diff": {
+    "items": [
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "1299 447941",
+        "new_next_hop": "10.255.0.1",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "06eafd9348dc83bd",
+        "router_name": "sto-pe6"
+      },
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "1299 447941",
+        "new_next_hop": "10.255.0.1",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "63ecb1ea991392c1",
+        "router_name": "vie-pe6"
+      },
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "174 447941",
+        "new_next_hop": "10.255.0.4",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "999f42151e7da4d3",
+        "router_name": "dal-pe3"
+      },
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "1299 447941",
+        "new_next_hop": "10.255.0.1",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "6c74ed24aa5a53ee",
+        "router_name": "waw-pe3"
+      },
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "1299 447941",
+        "new_next_hop": "10.255.0.1",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "b2638a4525ed07db",
+        "router_name": "prg-pe3"
+      },
+      {
+        "change": "changed",
+        "collector": "edge-1",
+        "family": "ipv4-unicast",
+        "new_as_path": "1299 447941",
+        "new_next_hop": "10.255.0.1",
+        "nlri": "20.8.0.0/16",
+        "old_as_path": "6939 450065 447941",
+        "old_next_hop": "10.255.0.1",
+        "peer_id": "8026384b72627e45",
+        "router_name": "bru-pe3"
+      }
+    ]
+  },
+  "GET /events": {
+    "items": [
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.773355Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773355000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.3",
+        "peer_as": 64500,
+        "peer_id": "abd875ec51409f6d",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.3",
+        "router_name": "lon-edge1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.773355Z"
+      },
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.77335Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773350000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.4",
+        "peer_as": 64500,
+        "peer_id": "414ce3fcf64b573a",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.4",
+        "router_name": "nyc-edge1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.77335Z"
+      },
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.773342Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773342000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.1",
+        "peer_as": 64500,
+        "peer_id": "326281d47a2aacbe",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.773342Z"
+      },
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.773337Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773337000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.5",
+        "peer_as": 64500,
+        "peer_id": "0fa69554b9d17140",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.5",
+        "router_name": "par-core1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.773337Z"
+      },
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.773333Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773333000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.2",
+        "peer_as": 64500,
+        "peer_id": "4689314dc46444ac",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.2",
+        "router_name": "fra-edge1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.773333Z"
+      },
+      {
+        "as_path": "6939 423597",
+        "as_path_asns": [6939, 423597],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T19:07:12.773324Z",
+        "cluster_list": [],
+        "collector": "edge-2",
+        "communities": ["64500:200", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798225632773324000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 200,
+        "next_hop": "10.255.0.1",
+        "nlri": "35.80.0.0/24",
+        "origin": "igp",
+        "origin_as": 423597,
+        "other_attributes": [
+          {
+            "flags": ["optional", "transitive"],
+            "name": "Only to customer",
+            "raw": "00001b1b",
+            "type": 35,
+            "value": "AS6939 marked the route as for its customers only"
+          }
+        ],
+        "peer_address": "127.0.1.6",
+        "peer_as": 64500,
+        "peer_id": "d8ecb2ae3bd564ab",
+        "prefix": "35.80.0.0/24",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.1.6",
+        "router_name": "mad-core1",
+        "source": "bgp",
+        "time": "2026-12-25T19:07:12.773324Z"
+      }
+    ]
+  },
+  "GET /groups": {
+    "items": [
+      {
+        "access": "limited",
+        "name": "customer-acme",
+        "people": 407,
+        "rule_id": 4,
+        "rule_name": "Acme"
+      },
+      {
+        "access": "operator",
+        "name": "network-engineering",
+        "people": 150,
+        "rule_id": 2,
+        "rule_name": "Network engineers"
+      },
+      {
+        "access": "none",
+        "name": "office-0",
+        "people": 164
+      },
+      {
+        "access": "none",
+        "name": "office-1",
+        "people": 187
+      },
+      {
+        "access": "none",
+        "name": "office-10",
+        "people": 139
+      },
+      {
+        "access": "none",
+        "name": "office-11",
+        "people": 163
+      }
+    ],
+    "total": 89
+  },
+  "GET /insights/neighbors": {
+    "items": [
+      {
+        "asn": 3356,
+        "destinations": 3258,
+        "only": 39,
+        "originated": 1,
+        "path_length": 2.299372810797924,
+        "paths": 109058,
+        "routers": 156
+      },
+      {
+        "asn": 1299,
+        "destinations": 3209,
+        "only": 36,
+        "originated": 1,
+        "path_length": 2.2990743557429054,
+        "paths": 115055,
+        "routers": 156
+      },
+      {
+        "asn": 2914,
+        "destinations": 1112,
+        "only": 14,
+        "originated": 1,
+        "path_length": 2.3096896194337875,
+        "paths": 109994,
+        "routers": 156
+      },
+      {
+        "asn": 6939,
+        "destinations": 1081,
+        "only": 17,
+        "originated": 0,
+        "path_length": 3.143385753931545,
+        "paths": 178365,
+        "routers": 156
+      },
+      {
+        "asn": 174,
+        "destinations": 1035,
+        "only": 18,
+        "originated": 1,
+        "path_length": 2.2997518965599504,
+        "paths": 83836,
+        "routers": 156
+      }
+    ]
+  },
+  "GET /insights/own-prefixes": {
+    "invalid": 1,
+    "items": [
+      {
+        "family": "ipv4-unicast",
+        "origins": [64500],
+        "prefix": "5.44.0.0/20",
+        "roas": [
+          {
+            "asn": 64500,
+            "max_length": 20,
+            "prefix": "5.44.0.0/20",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937373Z",
+        "state": "valid"
+      },
+      {
+        "family": "ipv4-unicast",
+        "origins": [64500],
+        "prefix": "5.44.16.0/20",
+        "roas": [
+          {
+            "asn": 64500,
+            "max_length": 20,
+            "prefix": "5.44.16.0/20",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937374Z",
+        "state": "valid"
+      },
+      {
+        "family": "ipv4-unicast",
+        "origins": [64500],
+        "prefix": "5.44.32.0/21",
+        "roas": [
+          {
+            "asn": 64500,
+            "max_length": 21,
+            "prefix": "5.44.32.0/21",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937375Z",
+        "state": "valid"
+      },
+      {
+        "family": "ipv4-unicast",
+        "loose": "5.44.40.0/22 up to /24",
+        "origins": [64500],
+        "prefix": "5.44.40.0/22",
+        "roas": [
+          {
+            "asn": 64500,
+            "max_length": 24,
+            "prefix": "5.44.40.0/22",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937376Z",
+        "state": "valid"
+      },
+      {
+        "family": "ipv4-unicast",
+        "origins": [64500],
+        "prefix": "5.44.44.0/23",
+        "roas": [],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937377Z",
+        "state": "not-found"
+      },
+      {
+        "family": "ipv4-unicast",
+        "origins": [64500],
+        "prefix": "5.44.46.0/24",
+        "roas": [
+          {
+            "asn": 64501,
+            "max_length": 24,
+            "prefix": "5.44.46.0/24",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "routers": 156,
+        "since": "2026-12-25T18:52:41.937378Z",
+        "state": "invalid"
+      }
+    ],
+    "loose": 1,
+    "networks": [
+      {
+        "description": "Our own network",
+        "first": 64500,
+        "id": 1,
+        "last": 64500,
+        "name": "Lab backbone",
+        "ours": true,
+        "updated_at": "2026-12-25T18:52:41.637317Z"
+      }
+    ],
+    "not_found": 2,
+    "total": 9,
+    "unknown": 0,
+    "valid": 6
+  },
+  "GET /insights/peering-candidates": {
+    "asn": 64500,
+    "exchanges": 0,
+    "items": [],
+    "state": "private"
+  },
+  "GET /insights/what-if": {
+    "alternatives": [
+      {
+        "destinations": 1429,
+        "family": "ipv4-unicast",
+        "to": "fra-edge1"
+      },
+      {
+        "destinations": 414,
+        "family": "ipv4-unicast",
+        "to": "lon-edge1"
+      },
+      {
+        "destinations": 179,
+        "family": "ipv4-unicast",
+        "to": "nyc-edge1"
+      },
+      {
+        "destinations": 149,
+        "family": "ipv6-unicast",
+        "to": "2001:db8:ffff::cb00:7109"
+      },
+      {
+        "destinations": 53,
+        "family": "ipv6-unicast",
+        "to": "lon-edge1"
+      },
+      {
+        "destinations": 19,
+        "family": "ipv6-unicast",
+        "to": "nyc-edge1"
+      }
+    ],
+    "hidden": true,
+    "outcomes": [
+      {
+        "affected": 2144,
+        "examples": ["20.23.0.0/24", "20.48.0.0/23", "20.70.0.0/22", "21.204.0.0/24", "21.50.0.0/17", "22.186.0.0/24"],
+        "family": "ipv4-unicast",
+        "lost": 122,
+        "move": 1297,
+        "stay": 725
+      },
+      {
+        "affected": 248,
+        "examples": [
+          "2a00:16:7000::/46",
+          "2a00:54:5000::/47",
+          "2a00:67:b000::/45",
+          "2a00:a4:f000::/48",
+          "2a00:af:9000::/44",
+          "2a00:b4:9000::/45"
+        ],
+        "family": "ipv6-unicast",
+        "lost": 13,
+        "move": 149,
+        "stay": 86
+      },
+      {
+        "affected": 11,
+        "examples": [
+          "10.255.0.1:101 0.0.0.0/0",
+          "10.255.0.1:101 10.10.0.0/16",
+          "10.255.0.1:102 10.10.1.0/24",
+          "10.255.0.1:102 10.10.7.0/24",
+          "10.255.0.1:200 10.20.1.0/24",
+          "10.255.0.1:200 10.20.5.0/24"
+        ],
+        "family": "vpnv4",
+        "lost": 11,
+        "move": 0,
+        "stay": 0
+      }
+    ]
+  },
+  "GET /locations": {
+    "items": [
+      {
+        "id": 1,
+        "name": "Amsterdam",
+        "ranges": ["127.0.16.0/24"],
+        "updated_at": "2026-12-25T18:52:41.694598Z"
+      },
+      {
+        "id": 19,
+        "name": "Ashburn",
+        "ranges": ["127.0.34.0/24"],
+        "updated_at": "2026-12-25T18:52:41.696253Z"
+      },
+      {
+        "id": 16,
+        "name": "Berlin",
+        "ranges": ["127.0.31.0/24"],
+        "updated_at": "2026-12-25T18:52:41.696044Z"
+      },
+      {
+        "id": 15,
+        "name": "Brussels",
+        "ranges": ["127.0.30.0/24"],
+        "updated_at": "2026-12-25T18:52:41.695971Z"
+      },
+      {
+        "id": 20,
+        "name": "Chicago",
+        "ranges": ["127.0.35.0/24"],
+        "updated_at": "2026-12-25T18:52:41.696329Z"
+      },
+      {
+        "id": 13,
+        "name": "Copenhagen",
+        "ranges": ["127.0.28.0/24"],
+        "updated_at": "2026-12-25T18:52:41.695836Z"
+      }
+    ]
+  },
+  "GET /lookup/as/{id}": {
+    "items": [
+      {
+        "as": {
+          "facts": [
+            {
+              "name": "Announces prefixes",
+              "value": "yes"
+            }
+          ],
+          "name": "COGENT-174 - Cogent Communications, LLC"
+        },
+        "source": "ripestat",
+        "state": "answered",
+        "title": "RIPEstat"
+      },
+      {
+        "as": {
+          "facts": [
+            {
+              "name": "Type",
+              "value": "NSP"
+            },
+            {
+              "name": "Scope",
+              "value": "Global"
+            },
+            {
+              "name": "Peering policy",
+              "value": "No"
+            },
+            {
+              "name": "Website",
+              "value": "http://www.cogentco.com/"
+            },
+            {
+              "name": "Expected IPv4 prefixes",
+              "value": "700000"
+            },
+            {
+              "name": "Expected IPv6 prefixes",
+              "value": "180000"
+            }
+          ],
+          "name": "Cogent Communications, Inc."
+        },
+        "source": "peeringdb",
+        "state": "answered",
+        "title": "PeeringDB"
+      }
+    ]
+  },
+  "GET /lookup/prefix": {
+    "items": [
+      {
+        "prefix": {
+          "facts": [
+            {
+              "name": "Route object for AS15169",
+              "value": "RADB"
+            }
+          ],
+          "first_seen": "2002-11-06T16:00:00Z",
+          "more_specific": [],
+          "origins": [
+            {
+              "asn": 15169
+            }
+          ],
+          "paths": [
+            {
+              "as_path": "15692 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.80.113"
+            },
+            {
+              "as_path": "8218 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.80.210"
+            },
+            {
+              "as_path": "48070 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.81.127"
+            },
+            {
+              "as_path": "6894 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.81.186"
+            },
+            {
+              "as_path": "31742 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.81.210"
+            },
+            {
+              "as_path": "35266 15169",
+              "collector": "RRC01",
+              "location": "London, GB",
+              "peer": "5.57.81.216"
+            }
+          ],
+          "prefix": "8.8.8.0/24",
+          "routing": true,
+          "seeing": 363,
+          "total": 363
+        },
+        "source": "ripestat",
+        "state": "answered",
+        "title": "RIPEstat"
+      },
+      {
+        "prefix": {
+          "facts": [
+            {
+              "name": "Route object in RADB",
+              "value": "AS15169"
+            },
+            {
+              "name": "Verdict",
+              "value": "Expected route object in ARIN, but only found in other IRRs"
+            }
+          ],
+          "more_specific": [],
+          "origins": [],
+          "paths": [],
+          "prefix": "8.8.8.0/24",
+          "routing": false,
+          "seeing": 0,
+          "total": 0
+        },
+        "source": "irrexplorer",
+        "state": "answered",
+        "title": "IRR Explorer"
+      }
+    ]
+  },
+  "GET /maintenance": {
+    "items": []
+  },
+  "GET /monitors": {
+    "items": [
+      {
+        "config": {
+          "origins": [13335],
+          "prefixes": ["1.1.1.0/24"]
+        },
+        "enabled": true,
+        "id": 4,
+        "kind": "public",
+        "last_run": "2026-12-25T19:05:36.389652Z",
+        "name": "Example public prefix",
+        "open": 0,
+        "severity": "critical",
+        "updated_at": "2026-12-25T18:33:02.181128Z",
+        "updated_by": "admin"
+      },
+      {
+        "config": {
+          "attributes": ["as_path", "origin_as", "presence"],
+          "query": "within:8.8.8.0/24"
+        },
+        "enabled": true,
+        "id": 2,
+        "kind": "change",
+        "last_run": "2026-12-25T19:06:35.824093Z",
+        "name": "Paths of 8.8.8.0/24",
+        "open": 4,
+        "severity": "warning",
+        "updated_at": "2026-12-25T18:33:02.11974Z",
+        "updated_by": "admin"
+      },
+      {
+        "config": {
+          "drops_percent": 20,
+          "metric": "routes",
+          "per": "router",
+          "window_minutes": 10
+        },
+        "enabled": true,
+        "id": 1,
+        "kind": "threshold",
+        "last_run": "2026-12-25T19:06:35.798858Z",
+        "name": "Peer loses routes",
+        "open": 0,
+        "severity": "critical",
+        "updated_at": "2026-12-25T18:33:02.077517Z",
+        "updated_by": "admin"
+      },
+      {
+        "config": {
+          "above": 2000,
+          "metric": "updates",
+          "per": "router"
+        },
+        "enabled": true,
+        "id": 3,
+        "kind": "threshold",
+        "last_run": "2026-12-25T19:06:35.654878Z",
+        "name": "Update rate",
+        "open": 0,
+        "severity": "warning",
+        "updated_at": "2026-12-25T18:33:02.139093Z",
+        "updated_by": "admin"
+      }
+    ]
+  },
+  "GET /monitors/{id}/updates": {
+    "items": [],
+    "marks": []
+  },
+  "GET /monitors/{id}/values": {
+    "items": [
+      {
+        "subject": "ams-edge1",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 2872.133333333333
+      },
+      {
+        "subject": "fra-edge1",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 2604.733333333333
+      },
+      {
+        "subject": "ham-pe6",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 836.0666666666666
+      },
+      {
+        "subject": "lon-edge1",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 1008.6666666666666
+      },
+      {
+        "subject": "lon-pe5",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 836.2666666666668
+      },
+      {
+        "subject": "mad-core1",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 1008.6666666666666
+      },
+      {
+        "subject": "mad-pe5",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 835.8666666666667
+      },
+      {
+        "subject": "muc-pe5",
+        "time": "2026-12-25T18:24:00Z",
+        "value": 835.8666666666667
+      },
+      {
+        "subject": "ams-edge1",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 845.35
+      },
+      {
+        "subject": "fra-edge1",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 804.8000000000001
+      },
+      {
+        "subject": "ham-pe6",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 248.8166666666666
+      },
+      {
+        "subject": "lon-edge1",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 268.31666666666666
+      },
+      {
+        "subject": "lon-pe5",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 239.41666666666674
+      },
+      {
+        "subject": "mad-core1",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 268.2833333333333
+      },
+      {
+        "subject": "mad-pe5",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 239.3666666666667
+      },
+      {
+        "subject": "muc-pe5",
+        "time": "2026-12-25T18:36:00Z",
+        "value": 248.76666666666662
+      },
+      {
+        "subject": "ams-edge1",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 1801.6499999999999
+      },
+      {
+        "subject": "fra-edge1",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 2195.0833333333335
+      },
+      {
+        "subject": "ham-pe6",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 925.9166666666666
+      },
+      {
+        "subject": "lon-edge1",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 578.9499999999999
+      },
+      {
+        "subject": "lon-pe5",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 838.6500000000001
+      },
+      {
+        "subject": "mad-core1",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 588.0833333333333
+      },
+      {
+        "subject": "mad-pe5",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 847.4333333333334
+      },
+      {
+        "subject": "muc-pe5",
+        "time": "2026-12-25T18:48:00Z",
+        "value": 944.5166666666668
+      },
+      {
+        "subject": "ams-edge1",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 391.3999999999999
+      },
+      {
+        "subject": "fra-edge1",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 308.9
+      },
+      {
+        "subject": "ham-pe6",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.8
+      },
+      {
+        "subject": "lon-edge1",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.64999999999999
+      },
+      {
+        "subject": "lon-pe5",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.575
+      },
+      {
+        "subject": "mad-core1",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.64999999999999
+      },
+      {
+        "subject": "mad-pe5",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.575
+      },
+      {
+        "subject": "muc-pe5",
+        "time": "2026-12-25T19:00:00Z",
+        "value": 102.8
+      }
+    ]
+  },
+  "GET /neighbors": {
+    "items": [
+      {
+        "add_path": false,
+        "address": "127.0.16.0/20",
+        "addresses": [],
+        "asn": 64500,
+        "collectors": ["edge-1"],
+        "connect": false,
+        "description": "Any provider edge router",
+        "dynamic": true,
+        "enabled": true,
+        "families": [],
+        "has_password": false,
+        "hold_time": 0,
+        "id": 1,
+        "local_asn": 0,
+        "location": "",
+        "name": "Access routers",
+        "port": 0,
+        "protocol": "bgp",
+        "routers": 102,
+        "routers_up": 102,
+        "ttl_security": 0,
+        "updated_at": "2026-12-25T18:52:41.768427Z"
+      },
+      {
+        "add_path": false,
+        "address": "127.0.32.0/20",
+        "addresses": [],
+        "asn": 64500,
+        "collectors": ["edge-1"],
+        "connect": false,
+        "description": "",
+        "dynamic": true,
+        "enabled": true,
+        "families": [],
+        "has_password": false,
+        "hold_time": 0,
+        "id": 2,
+        "local_asn": 0,
+        "location": "",
+        "name": "Access routers, second range",
+        "port": 0,
+        "protocol": "bgp",
+        "routers": 48,
+        "routers_up": 48,
+        "ttl_security": 0,
+        "updated_at": "2026-12-25T18:52:41.770151Z"
+      }
+    ]
+  },
+  "GET /netbox": {
+    "ca": "",
+    "enabled": false,
+    "has_token": false,
+    "ranges": [],
+    "url": ""
+  },
+  "GET /overview": {
+    "collectors_offline": 0,
+    "collectors_online": 2,
+    "degraded": [],
+    "families": [
+      {
+        "destinations": 3597,
+        "family": "ipv4-unicast",
+        "paths": 575859,
+        "peers": 161
+      },
+      {
+        "destinations": 402,
+        "family": "ipv6-unicast",
+        "paths": 64370,
+        "peers": 161
+      },
+      {
+        "destinations": 859,
+        "family": "vpnv4",
+        "paths": 6013,
+        "peers": 7
+      },
+      {
+        "destinations": 964,
+        "family": "l2vpn-evpn",
+        "paths": 964,
+        "peers": 1
+      },
+      {
+        "destinations": 1,
+        "family": "vpnv6",
+        "paths": 7,
+        "peers": 7
+      }
+    ],
+    "history": {
+      "bytes": 20247023,
+      "events": 2094779,
+      "oldest": "2026-12-25T18:33:02Z"
+    },
+    "open_anomalies": [
+      {
+        "count": 33,
+        "severity": "critical"
+      },
+      {
+        "count": 1,
+        "severity": "info"
+      },
+      {
+        "count": 22,
+        "severity": "warning"
+      }
+    ],
+    "peers_down": 0,
+    "peers_up": 169,
+    "roas": 2665,
+    "roas_loaded_at": "2026-12-25T19:05:35.581574538Z",
+    "vrfs": 308
+  },
+  "GET /peers": {
+    "items": [
+      {
+        "address": "127.0.1.1",
+        "addresses": ["2001:db8:ffff::aff:1"],
+        "asn": 64500,
+        "bgp_id": "10.255.0.1",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast", "vpnv4", "vpnv6"],
+        "flaps": 0,
+        "id": "326281d47a2aacbe",
+        "live_copies": 2,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "adj-in-pre",
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "routes": {
+          "ipv4-unicast": 3597,
+          "ipv6-unicast": 402,
+          "vpnv4": 859,
+          "vpnv6": 1
+        },
+        "since": "2026-12-25T18:52:41.498173Z",
+        "source": "bgp",
+        "speaker": "edge-2",
+        "synced": true,
+        "up": true
+      },
+      {
+        "address": "127.0.1.1",
+        "addresses": [],
+        "asn": 64500,
+        "bgp_id": "10.255.0.1",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast"],
+        "flaps": 0,
+        "id": "c5e9a7aa35ee8242",
+        "live_copies": 1,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "loc-rib",
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "routes": {
+          "ipv4-unicast": 3597,
+          "ipv6-unicast": 402
+        },
+        "since": "2026-12-25T18:52:41.422796Z",
+        "source": "bmp",
+        "speaker": "edge-1",
+        "synced": true,
+        "up": true
+      },
+      {
+        "address": "203.0.113.1",
+        "addresses": [],
+        "asn": 1299,
+        "bgp_id": "203.0.113.1",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast"],
+        "flaps": 0,
+        "id": "b7e270401357f2e9",
+        "live_copies": 1,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "adj-in-pre",
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "routes": {
+          "ipv4-unicast": 3205,
+          "ipv6-unicast": 366
+        },
+        "since": "2026-12-25T18:52:41.630862Z",
+        "source": "bmp",
+        "speaker": "edge-1",
+        "synced": true,
+        "up": true
+      },
+      {
+        "address": "203.0.113.5",
+        "addresses": [],
+        "asn": 6939,
+        "bgp_id": "203.0.113.5",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast"],
+        "flaps": 0,
+        "id": "fa89bce03a7d953b",
+        "live_copies": 1,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "adj-in-pre",
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "routes": {
+          "ipv4-unicast": 1079,
+          "ipv6-unicast": 121
+        },
+        "since": "2026-12-25T18:52:41.628425Z",
+        "source": "bmp",
+        "speaker": "edge-1",
+        "synced": true,
+        "up": true
+      },
+      {
+        "address": "127.0.16.1",
+        "addresses": [],
+        "asn": 64500,
+        "bgp_id": "10.255.16.0",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast"],
+        "flaps": 0,
+        "id": "6a22095e039b57b4",
+        "live_copies": 1,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "adj-in-pre",
+        "router": "127.0.16.1",
+        "router_name": "ams-pe1",
+        "routes": {
+          "ipv4-unicast": 3597,
+          "ipv6-unicast": 402
+        },
+        "since": "2026-12-25T18:52:41.426314Z",
+        "source": "bgp",
+        "speaker": "edge-1",
+        "synced": true,
+        "up": true
+      },
+      {
+        "address": "127.0.16.2",
+        "addresses": [],
+        "asn": 64500,
+        "bgp_id": "10.255.16.24",
+        "collector": "edge-1",
+        "families": ["ipv4-unicast", "ipv6-unicast"],
+        "flaps": 0,
+        "id": "4756ab2495217c7c",
+        "live_copies": 1,
+        "local_asn": 64500,
+        "location": "Amsterdam",
+        "rib": "adj-in-pre",
+        "router": "127.0.16.2",
+        "router_name": "ams-pe2",
+        "routes": {
+          "ipv4-unicast": 3597,
+          "ipv6-unicast": 402
+        },
+        "since": "2026-12-25T18:52:41.574429Z",
+        "source": "bgp",
+        "speaker": "edge-1",
+        "synced": true,
+        "up": true
+      }
+    ]
+  },
+  "GET /peers/events": {
+    "items": [
+      {
+        "address": "127.0.18.7",
+        "collector": "edge-1",
+        "id": 344,
+        "peer_id": "ecd875e85c47330d",
+        "reason": "",
+        "router_name": "lon-pe7",
+        "time": "2026-12-25T18:52:41.893876Z",
+        "up": true
+      },
+      {
+        "address": "127.0.20.7",
+        "collector": "edge-1",
+        "id": 343,
+        "peer_id": "ca7dd8d2c5dae010",
+        "reason": "",
+        "router_name": "par-pe7",
+        "time": "2026-12-25T18:52:41.891513Z",
+        "up": true
+      },
+      {
+        "address": "127.0.21.7",
+        "collector": "edge-1",
+        "id": 342,
+        "peer_id": "f7bdadef7d734d7e",
+        "reason": "",
+        "router_name": "mad-pe7",
+        "time": "2026-12-25T18:52:41.889355Z",
+        "up": true
+      },
+      {
+        "address": "127.0.34.3",
+        "collector": "edge-1",
+        "id": 341,
+        "peer_id": "a56c61458c48aaf6",
+        "reason": "",
+        "router_name": "ash-pe3",
+        "time": "2026-12-25T18:52:41.88718Z",
+        "up": true
+      },
+      {
+        "address": "127.0.29.2",
+        "collector": "edge-1",
+        "id": 340,
+        "peer_id": "b85a95aa238a8e10",
+        "reason": "",
+        "router_name": "dub-pe2",
+        "time": "2026-12-25T18:52:41.885097Z",
+        "up": true
+      },
+      {
+        "address": "127.0.32.3",
+        "collector": "edge-1",
+        "id": 339,
+        "peer_id": "f497ef847b5169c2",
+        "reason": "",
+        "router_name": "ham-pe3",
+        "time": "2026-12-25T18:52:41.882876Z",
+        "up": true
+      }
+    ]
+  },
+  "GET /route-targets": {
+    "items": [
+      {
+        "exported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 6,
+            "name": "TENANT-BLUE"
+          }
+        ],
+        "families": ["l2vpn-evpn"],
+        "imported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 6,
+            "name": "TENANT-BLUE"
+          }
+        ],
+        "next_hops": ["10.255.1.1", "10.255.1.2", "10.255.1.3", "10.255.1.4"],
+        "rds": [
+          "10.255.1.1:10010",
+          "10.255.1.1:10020",
+          "10.255.1.1:501",
+          "10.255.1.2:10010",
+          "10.255.1.2:10020",
+          "10.255.1.2:501"
+        ],
+        "route_target": "64500:50001",
+        "routes": 119
+      },
+      {
+        "exported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 7,
+            "name": "BLUE-WEB"
+          }
+        ],
+        "families": ["l2vpn-evpn"],
+        "imported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 7,
+            "name": "BLUE-WEB"
+          }
+        ],
+        "next_hops": ["10.255.1.1", "10.255.1.2", "10.255.1.3", "10.255.1.4"],
+        "rds": ["10.255.1.1:10010", "10.255.1.2:10010", "10.255.1.3:10010", "10.255.1.4:10010"],
+        "route_target": "64500:10010",
+        "routes": 31
+      },
+      {
+        "exported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 8,
+            "name": "BLUE-DB"
+          }
+        ],
+        "families": ["l2vpn-evpn"],
+        "imported_by": [
+          {
+            "customer": "Umbrella",
+            "id": 8,
+            "name": "BLUE-DB"
+          }
+        ],
+        "next_hops": ["10.255.1.1", "10.255.1.2", "10.255.1.3", "10.255.1.4"],
+        "rds": ["10.255.1.1:10020", "10.255.1.2:10020", "10.255.1.3:10020", "10.255.1.4:10020"],
+        "route_target": "64500:10020",
+        "routes": 28
+      },
+      {
+        "exported_by": [
+          {
+            "customer": "Globex",
+            "id": 3,
+            "name": "GLOBEX"
+          }
+        ],
+        "families": ["vpnv4", "vpnv6"],
+        "imported_by": [
+          {
+            "customer": "Globex",
+            "id": 3,
+            "name": "GLOBEX"
+          },
+          {
+            "customer": "Provider",
+            "id": 5,
+            "name": "SHARED-SERVICES"
+          }
+        ],
+        "next_hops": ["10.255.0.1", "10.255.0.2", "10.255.0.3", "10.255.0.4"],
+        "rds": ["10.255.0.1:200", "10.255.0.2:200", "10.255.0.3:200", "10.255.0.4:200"],
+        "route_target": "64500:2001",
+        "routes": 13
+      },
+      {
+        "exported_by": [
+          {
+            "customer": "Acme",
+            "id": 2,
+            "name": "ACME-BRANCH"
+          }
+        ],
+        "families": ["vpnv4"],
+        "imported_by": [
+          {
+            "customer": "Acme",
+            "id": 1,
+            "name": "ACME-HUB"
+          },
+          {
+            "customer": "Provider",
+            "id": 5,
+            "name": "SHARED-SERVICES"
+          }
+        ],
+        "next_hops": ["10.255.0.1", "10.255.0.2", "10.255.0.3", "10.255.0.4", "10.255.0.5", "10.255.0.6"],
+        "rds": [
+          "10.255.0.1:102",
+          "10.255.0.2:102",
+          "10.255.0.3:102",
+          "10.255.0.4:102",
+          "10.255.0.5:102",
+          "10.255.0.6:102"
+        ],
+        "route_target": "64500:1002",
+        "routes": 12
+      },
+      {
+        "exported_by": [
+          {
+            "customer": "Initech",
+            "id": 4,
+            "name": "INITECH"
+          }
+        ],
+        "families": ["vpnv4"],
+        "imported_by": [
+          {
+            "customer": "Initech",
+            "id": 4,
+            "name": "INITECH"
+          }
+        ],
+        "next_hops": ["10.255.0.1", "10.255.0.2", "10.255.0.3"],
+        "rds": ["10.255.0.1:300", "10.255.0.2:300", "10.255.0.3:300"],
+        "route_target": "64500:3001",
+        "routes": 12
+      }
+    ],
+    "total": 309,
+    "unknown": 1
+  },
+  "GET /routes": {
+    "items": [
+      {
+        "as_path": "1299 448893",
+        "as_path_asns": [1299, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:44.124095Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224764124095000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.1",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.1",
+        "other_attributes": [],
+        "peer_address": "127.0.29.1",
+        "peer_as": 64500,
+        "peer_id": "02af23cf0c639c01",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.29.1",
+        "router_name": "dub-pe1",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:44.124095Z"
+      },
+      {
+        "as_path": "174 448893",
+        "as_path_asns": [174, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:44.603493Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1003"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224764603493000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:4"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.4",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.4",
+        "other_attributes": [],
+        "peer_address": "127.0.35.6",
+        "peer_as": 64500,
+        "peer_id": "056c4ce645c622a1",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.35.6",
+        "router_name": "chi-pe6",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:44.603493Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "as_path_asns": [3356, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:43.846172Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1001"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224763846172000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:2"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.2",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.2",
+        "other_attributes": [],
+        "peer_address": "127.0.27.6",
+        "peer_as": 64500,
+        "peer_id": "06eafd9348dc83bd",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.27.6",
+        "router_name": "sto-pe6",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:43.846172Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "as_path_asns": [3356, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:44.148897Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1001"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224764148897000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:2"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.2",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.2",
+        "other_attributes": [],
+        "peer_address": "127.0.22.4",
+        "peer_as": 64500,
+        "peer_id": "08a88e0fecb133b7",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.22.4",
+        "router_name": "mil-pe4",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:44.148897Z"
+      },
+      {
+        "as_path": "1299 448893",
+        "as_path_asns": [1299, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:42.995209Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224762995209000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.1",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.1",
+        "other_attributes": [],
+        "peer_address": "127.0.29.6",
+        "peer_as": 64500,
+        "peer_id": "08f1716a9dd5619d",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.29.6",
+        "router_name": "dub-pe6",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:42.995209Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "as_path_asns": [3356, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:46.292465Z",
+        "cluster_list": ["10.255.0.10"],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1001"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224766292465000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:2"],
+        "local_pref": 100,
+        "next_hop": "10.255.0.2",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "originator_id": "10.255.0.2",
+        "other_attributes": [],
+        "peer_address": "127.0.23.3",
+        "peer_as": 64500,
+        "peer_id": "0ae48919c6311d90",
+        "prefix": "20.0.0.0/18",
+        "rib": "adj-in-pre",
+        "route_targets": [],
+        "router": "127.0.23.3",
+        "router_name": "zrh-pe3",
+        "source": "bgp",
+        "time": "2026-12-25T18:52:46.292465Z"
+      }
+    ],
+    "next_cursor": "eyJmIjoiaXB2NC11bmljYXN0IiwiYSI6Ijo6ZmZmZjoyMC4wLjAuMCIsImwiOjE4LCJuIjoiMjAuMC4wLjAvMTgiLCJyIjoiIiwiYyI6ImVkZ2UtMSIsInAiOiIwZDQzNGFkZDAzYjIwYjg1IiwiaSI6MH0"
+  },
+  "GET /routes/count": {
+    "destinations": 5823,
+    "paths": 647213
+  },
+  "GET /routes/destinations": {
+    "items": [
+      {
+        "as_path_count": 3,
+        "as_paths": ["3356 448893", "1299 448893", "174 448893"],
+        "changed_at": "2026-12-25T18:52:47.216517Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 5,
+        "nlri": "20.0.0.0/18",
+        "origin_asns": [448893],
+        "paths": 160,
+        "route_targets": [],
+        "routers": 156
+      },
+      {
+        "as_path_count": 3,
+        "as_paths": ["174 441274", "3356 450030 441274", "1299 450051 450032 441274"],
+        "changed_at": "2026-12-25T18:52:47.214337Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 3,
+        "nlri": "20.1.0.0/22",
+        "origin_asns": [441274],
+        "paths": 160,
+        "route_targets": [],
+        "routers": 156
+      },
+      {
+        "as_path_count": 3,
+        "as_paths": ["6939 450122 450141 433655", "3356 450078 450130 433655", "1299 433655"],
+        "changed_at": "2026-12-25T18:52:47.320255Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 4,
+        "nlri": "20.2.0.0/24",
+        "origin_asns": [433655],
+        "paths": 161,
+        "route_targets": [],
+        "routers": 156
+      },
+      {
+        "as_path_count": 2,
+        "as_paths": ["6939 450105 426036", "3356 450121 450102 426036"],
+        "changed_at": "2026-12-25T18:52:47.304909Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 3,
+        "nlri": "20.3.0.0/19",
+        "origin_asns": [426036],
+        "paths": 160,
+        "route_targets": [],
+        "routers": 156
+      },
+      {
+        "as_path_count": 2,
+        "as_paths": ["3356 448417", "1299 450034 448417"],
+        "changed_at": "2026-12-25T18:52:47.238473Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 3,
+        "nlri": "20.4.0.0/23",
+        "origin_asns": [448417],
+        "paths": 160,
+        "route_targets": [],
+        "routers": 156
+      },
+      {
+        "as_path_count": 3,
+        "as_paths": ["174 440798", "3356 450121 440798", "1299 450101 440798"],
+        "changed_at": "2026-12-25T18:53:38.735411Z",
+        "family": "ipv4-unicast",
+        "next_hop_count": 3,
+        "nlri": "20.5.0.0/24",
+        "origin_asns": [440798],
+        "paths": 160,
+        "route_targets": [],
+        "routers": 156
+      }
+    ],
+    "next_cursor": "eyJmIjoiaXB2NC11bmljYXN0IiwiYSI6Ijo6ZmZmZjoyMC43LjAuMCIsImwiOjI0LCJuIjoiMjAuNy4wLjAvMjQiLCJyIjoiIiwiYyI6IiIsInAiOiIiLCJpIjowfQ"
+  },
+  "GET /routes/detail": {
+    "exported_by": [],
+    "family": "ipv4-unicast",
+    "imported_by": [],
+    "nlri": "20.0.0.0/18",
+    "origins": [
+      {
+        "asn": 448893,
+        "roas": [
+          {
+            "asn": 448893,
+            "max_length": 18,
+            "prefix": "20.0.0.0/18",
+            "trust_anchor": "simulated"
+          }
+        ],
+        "state": "valid"
+      }
+    ],
+    "paths": [
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:46.260747Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224766260747000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.1",
+          "peer_as": 64500,
+          "peer_id": "6a22095e039b57b4",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.1",
+          "router_name": "ams-pe1",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:46.260747Z"
+        },
+        "verdict": {
+          "best": true,
+          "rank": 1,
+          "reason": "Best path",
+          "step": "best"
+        }
+      },
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:43.42799Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224763427990000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.2",
+          "peer_as": 64500,
+          "peer_id": "4756ab2495217c7c",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.2",
+          "router_name": "ams-pe2",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:43.42799Z"
+        },
+        "verdict": {
+          "best": false,
+          "rank": 2,
+          "reason": "Higher peer address",
+          "step": "peer-address"
+        }
+      },
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:44.068877Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224764068877000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.3",
+          "peer_as": 64500,
+          "peer_id": "3d930bbe323736ea",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.3",
+          "router_name": "ams-pe3",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:44.068877Z"
+        },
+        "verdict": {
+          "best": false,
+          "rank": 3,
+          "reason": "Higher peer address",
+          "step": "peer-address"
+        }
+      },
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:46.83819Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224766838190000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.4",
+          "peer_as": 64500,
+          "peer_id": "f875fda977b55a8f",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.4",
+          "router_name": "ams-pe4",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:46.83819Z"
+        },
+        "verdict": {
+          "best": false,
+          "rank": 4,
+          "reason": "Higher peer address",
+          "step": "peer-address"
+        }
+      },
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:45.807213Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224765807213000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.5",
+          "peer_as": 64500,
+          "peer_id": "48e13081337a4527",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.5",
+          "router_name": "ams-pe5",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:45.807213Z"
+        },
+        "verdict": {
+          "best": false,
+          "rank": 5,
+          "reason": "Higher peer address",
+          "step": "peer-address"
+        }
+      },
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:46.016764Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224766016764000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.1",
+          "other_attributes": [],
+          "peer_address": "127.0.16.6",
+          "peer_as": 64500,
+          "peer_id": "ce8299c9ba15d44d",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.16.6",
+          "router_name": "ams-pe6",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:46.016764Z"
+        },
+        "verdict": {
+          "best": false,
+          "rank": 6,
+          "reason": "Higher peer address",
+          "step": "peer-address"
+        }
+      }
+    ],
+    "prefix": "20.0.0.0/18",
+    "rds": []
+  },
+  "GET /routes/history": {
+    "marks": [],
+    "moments": [
+      {
+        "as_path": "174 448893",
+        "began": "2026-12-25T18:52:42.054335Z",
+        "changes": 45,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.4"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["chi-pe6", "dal-pe5", "nyc-pe1", "sea-pe5", "waw-pe4"],
+        "routers": 45,
+        "time": "2026-12-25T18:52:47.216517Z"
+      },
+      {
+        "as_path": "1299 448893",
+        "began": "2026-12-25T18:52:42.185006Z",
+        "changes": 47,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.1", "203.0.113.1"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ams-pe3", "bru-pe2", "dub-pe1", "dub-pe6", "lon-pe1"],
+        "routers": 45,
+        "time": "2026-12-25T18:52:47.103989Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "began": "2026-12-25T18:52:41.900168Z",
+        "changes": 68,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.2", "203.0.113.9"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ber-pe6", "ham-pe5", "mil-pe4", "sto-pe6", "vie-pe3"],
+        "routers": 66,
+        "time": "2026-12-25T18:52:46.983447Z"
+      },
+      {
+        "as_path": "",
+        "began": "2026-12-25T18:52:40.373874Z",
+        "changes": 4,
+        "family": "ipv4-unicast",
+        "kind": "withdraw",
+        "next_hops": [],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ham-pe6", "lon-pe5", "mad-pe5", "muc-pe5"],
+        "routers": 4,
+        "time": "2026-12-25T18:52:40.382414Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "began": "2026-12-25T18:49:10.004526Z",
+        "changes": 12,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.2"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["fra-pe6", "mil-pe2", "mil-pe4", "mil-pe6", "sto-pe3"],
+        "routers": 12,
+        "time": "2026-12-25T18:49:10.564646Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "began": "2026-12-25T18:49:07.141566Z",
+        "changes": 56,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.2", "203.0.113.9"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ham-pe5", "sto-pe6", "zrh-pe2", "zrh-pe3", "zrh-pe6"],
+        "routers": 54,
+        "time": "2026-12-25T18:49:09.963197Z"
+      },
+      {
+        "as_path": "1299 448893",
+        "began": "2026-12-25T18:47:40.161064Z",
+        "changes": 2,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.1"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["cph-pe2", "mil-pe5"],
+        "routers": 2,
+        "time": "2026-12-25T18:47:40.24528Z"
+      },
+      {
+        "as_path": "1299 448893",
+        "began": "2026-12-25T18:47:36.537486Z",
+        "changes": 65,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.1"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ham-pe5", "mil-pe4", "sto-pe3", "sto-pe6", "zrh-pe3"],
+        "routers": 64,
+        "time": "2026-12-25T18:47:39.8115Z"
+      },
+      {
+        "as_path": "",
+        "began": "2026-12-25T18:47:36.015397Z",
+        "changes": 1,
+        "family": "ipv4-unicast",
+        "kind": "withdraw",
+        "next_hops": [],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["fra-edge1"],
+        "routers": 1,
+        "time": "2026-12-25T18:47:36.015397Z"
+      },
+      {
+        "as_path": "174 448893",
+        "began": "2026-12-25T18:33:02.501102Z",
+        "changes": 45,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.4"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ash-pe4", "chi-pe6", "lax-pe6", "mia-pe5", "sea-pe4"],
+        "routers": 45,
+        "time": "2026-12-25T18:33:08.131368Z"
+      },
+      {
+        "as_path": "3356 448893",
+        "began": "2026-12-25T18:33:02.18757Z",
+        "changes": 68,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.2", "203.0.113.9"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["ham-pe5", "mil-pe4", "sto-pe3", "sto-pe6", "zrh-pe3"],
+        "routers": 66,
+        "time": "2026-12-25T18:33:08.044608Z"
+      },
+      {
+        "as_path": "1299 448893",
+        "began": "2026-12-25T18:33:02.129846Z",
+        "changes": 47,
+        "family": "ipv4-unicast",
+        "kind": "announce",
+        "next_hops": ["10.255.0.1", "203.0.113.1"],
+        "nlri": "20.0.0.0/18",
+        "router_names": ["bru-pe2", "bru-pe5", "dub-pe1", "dub-pe6", "ham-pe2"],
+        "routers": 45,
+        "time": "2026-12-25T18:33:07.993722Z"
+      }
+    ]
+  },
+  "GET /routes/router": {
+    "addresses": ["127.0.1.1"],
+    "advertised_to": [],
+    "basis": "loc-rib",
+    "candidates": [
+      {
+        "aspa": "valid",
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:45.197232Z",
+          "cluster_list": [],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224765197232000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "203.0.113.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "other_attributes": [],
+          "peer_address": "203.0.113.1",
+          "peer_as": 1299,
+          "peer_id": "b7e270401357f2e9",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.1.1",
+          "router_name": "ams-edge1",
+          "source": "bmp",
+          "time": "2026-12-25T18:52:45.197232Z"
+        },
+        "selected": true,
+        "verdict": {
+          "best": true,
+          "rank": 1,
+          "reason": "Best path",
+          "step": "best"
+        }
+      }
+    ],
+    "collectors": ["edge-1", "edge-2"],
+    "exit": {
+      "kind": "neighbor",
+      "neighbor_as": 1299,
+      "next_hop": "203.0.113.1",
+      "router": "ams-edge1"
+    },
+    "learned_via": [],
+    "location": "Amsterdam",
+    "prefix": "20.0.0.0/18",
+    "router": "ams-edge1",
+    "selected": [
+      {
+        "as_path": "1299 448893",
+        "as_path_asns": [1299, 448893],
+        "as_path_length": 2,
+        "changed_at": "2026-12-25T18:52:44.70884Z",
+        "cluster_list": [],
+        "collector": "edge-1",
+        "communities": ["64500:100", "64500:1000"],
+        "ext_communities": [],
+        "family": "ipv4-unicast",
+        "id": "1798224764708840000",
+        "kind": "announce",
+        "labels": [],
+        "large_communities": ["64500:1:1"],
+        "local_pref": 100,
+        "next_hop": "203.0.113.1",
+        "nlri": "20.0.0.0/18",
+        "origin": "igp",
+        "origin_as": 448893,
+        "other_attributes": [],
+        "peer_address": "127.0.1.1",
+        "peer_as": 64500,
+        "peer_id": "c5e9a7aa35ee8242",
+        "prefix": "20.0.0.0/18",
+        "rib": "loc-rib",
+        "route_targets": [],
+        "router": "127.0.1.1",
+        "router_name": "ams-edge1",
+        "source": "bmp",
+        "time": "2026-12-25T18:52:44.70884Z"
+      }
+    ],
+    "trail": [
+      {
+        "as_path": [1299, 448893],
+        "basis": "loc-rib",
+        "labels": [],
+        "location": "Amsterdam",
+        "next_hop": "203.0.113.1",
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-edge1"
+      }
+    ],
+    "up": true
+  },
+  "GET /routes/routers": {
+    "exits": [
+      {
+        "kind": "neighbor",
+        "neighbor_as": 3356,
+        "next_hop": "203.0.113.9",
+        "router": "fra-edge1",
+        "routers": 66
+      },
+      {
+        "kind": "neighbor",
+        "neighbor_as": 1299,
+        "next_hop": "203.0.113.1",
+        "router": "ams-edge1",
+        "routers": 45
+      },
+      {
+        "kind": "neighbor",
+        "neighbor_as": 174,
+        "router": "nyc-edge1",
+        "routers": 45
+      }
+    ],
+    "paths": [
+      {
+        "exits": [0],
+        "route": {
+          "as_path": "3356 448893",
+          "as_path_asns": [3356, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:44.291875Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1001"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224764291875000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:2"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.2",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.2",
+          "other_attributes": [],
+          "peer_address": "127.0.31.1",
+          "peer_as": 64500,
+          "peer_id": "ceaef58916c3b8c5",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.31.1",
+          "router_name": "ber-pe1",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:44.291875Z"
+        },
+        "routers": 66
+      },
+      {
+        "exits": [1],
+        "route": {
+          "as_path": "1299 448893",
+          "as_path_asns": [1299, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:44.70884Z",
+          "cluster_list": [],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1000"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224764708840000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:1"],
+          "local_pref": 100,
+          "next_hop": "203.0.113.1",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "other_attributes": [],
+          "peer_address": "127.0.1.1",
+          "peer_as": 64500,
+          "peer_id": "c5e9a7aa35ee8242",
+          "prefix": "20.0.0.0/18",
+          "rib": "loc-rib",
+          "route_targets": [],
+          "router": "127.0.1.1",
+          "router_name": "ams-edge1",
+          "source": "bmp",
+          "time": "2026-12-25T18:52:44.70884Z"
+        },
+        "routers": 45
+      },
+      {
+        "exits": [2],
+        "route": {
+          "as_path": "174 448893",
+          "as_path_asns": [174, 448893],
+          "as_path_length": 2,
+          "changed_at": "2026-12-25T18:52:43.769753Z",
+          "cluster_list": ["10.255.0.10"],
+          "collector": "edge-1",
+          "communities": ["64500:100", "64500:1003"],
+          "ext_communities": [],
+          "family": "ipv4-unicast",
+          "id": "1798224763769753000",
+          "kind": "announce",
+          "labels": [],
+          "large_communities": ["64500:1:4"],
+          "local_pref": 100,
+          "next_hop": "10.255.0.4",
+          "nlri": "20.0.0.0/18",
+          "origin": "igp",
+          "origin_as": 448893,
+          "originator_id": "10.255.0.4",
+          "other_attributes": [],
+          "peer_address": "127.0.34.1",
+          "peer_as": 64500,
+          "peer_id": "f278d590c3c89000",
+          "prefix": "20.0.0.0/18",
+          "rib": "adj-in-pre",
+          "route_targets": [],
+          "router": "127.0.34.1",
+          "router_name": "ash-pe1",
+          "source": "bgp",
+          "time": "2026-12-25T18:52:43.769753Z"
+        },
+        "routers": 45
+      }
+    ],
+    "routers": [
+      {
+        "basis": "loc-rib",
+        "changed_at": "2026-12-25T18:52:44.70884Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-edge1",
+        "up": true,
+        "via": []
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.260747Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe1",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:43.42799Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe2",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.068877Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe3",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.83819Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe4",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:45.807213Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe5",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.016764Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe6",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.845288Z",
+        "exit": 1,
+        "location": "Amsterdam",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ams-pe7",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:43.769753Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe1",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.838175Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe2",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:43.684037Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe3",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.314735Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe4",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.770837Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe5",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.936544Z",
+        "exit": 2,
+        "location": "Ashburn",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ash-pe6",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.291875Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe1",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.096849Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe2",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.773044Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe3",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:41.900168Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe4",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:43.035384Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe5",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:43.700131Z",
+        "exit": 0,
+        "location": "Berlin",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "ber-pe6",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:45.528187Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe1",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:42.24917Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe2",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.8496Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe3",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:42.670792Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe4",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.7883Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe5",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.344331Z",
+        "exit": 1,
+        "location": "Brussels",
+        "path": 1,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "bru-pe6",
+        "up": true,
+        "via": ["ams-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.247438Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe1",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:45.165729Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe2",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.349388Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe3",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.487839Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe4",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:47.122394Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe5",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.603493Z",
+        "exit": 2,
+        "location": "Chicago",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "chi-pe6",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.300285Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe1",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:45.254996Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe2",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.262499Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe3",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.978042Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe4",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:45.877168Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe5",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.291184Z",
+        "exit": 0,
+        "location": "Copenhagen",
+        "path": 0,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "cph-pe6",
+        "up": true,
+        "via": ["fra-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:44.667954Z",
+        "exit": 2,
+        "location": "Dallas",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "dal-pe1",
+        "up": true,
+        "via": ["nyc-edge1"]
+      },
+      {
+        "basis": "advertised",
+        "changed_at": "2026-12-25T18:52:46.854429Z",
+        "exit": 2,
+        "location": "Dallas",
+        "path": 2,
+        "paths": 1,
+        "prefix": "20.0.0.0/18",
+        "router": "dal-pe2",
+        "up": true,
+        "via": ["nyc-edge1"]
+      }
+    ]
+  },
+  "GET /search/suggestions": {
+    "items": []
+  },
+  "GET /server-settings": {
+    "items": [
+      {
+        "name": "BGPX_ALLOW_PLAIN_HTTP",
+        "secret": false,
+        "set": true,
+        "value": "true"
+      },
+      {
+        "name": "BGPX_API_KEYS_PAUSE_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "0"
+      },
+      {
+        "name": "BGPX_API_KEYS_WITHOUT_EXPIRY",
+        "secret": false,
+        "set": false,
+        "value": "false"
+      },
+      {
+        "name": "BGPX_AS_NAMES_SOURCE",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_AUDIT_RETENTION_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "400"
+      },
+      {
+        "name": "BGPX_CLICKHOUSE_DSN",
+        "secret": true,
+        "set": true
+      },
+      {
+        "name": "BGPX_COMMUNITIES_SOURCE",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_DISABLE_PASSWORD_LOGIN",
+        "secret": false,
+        "set": false,
+        "value": "false"
+      },
+      {
+        "name": "BGPX_DISABLE_PERSONAL_API_KEYS",
+        "secret": false,
+        "set": false,
+        "value": "false"
+      },
+      {
+        "name": "BGPX_FLAP_CHANGES",
+        "secret": false,
+        "set": false,
+        "value": "10"
+      },
+      {
+        "name": "BGPX_HISTORY_MAX_GB",
+        "secret": false,
+        "set": false,
+        "value": "0"
+      },
+      {
+        "name": "BGPX_HTTP_LISTEN",
+        "secret": false,
+        "set": false,
+        "value": ":8080"
+      },
+      {
+        "name": "BGPX_INGEST_ALLOW_INSECURE",
+        "secret": false,
+        "set": false,
+        "value": "false"
+      },
+      {
+        "name": "BGPX_INGEST_CA",
+        "secret": false,
+        "set": true,
+        "value": "/var/lib/bgpx/pki/ca.crt"
+      },
+      {
+        "name": "BGPX_INGEST_CERT",
+        "secret": false,
+        "set": true,
+        "value": "/var/lib/bgpx/pki/server.crt"
+      },
+      {
+        "name": "BGPX_INGEST_KEY",
+        "secret": false,
+        "set": true,
+        "value": "/var/lib/bgpx/pki/server.key"
+      },
+      {
+        "name": "BGPX_INGEST_LISTEN",
+        "secret": false,
+        "set": false,
+        "value": ":7443"
+      },
+      {
+        "name": "BGPX_KAFKA_BROKERS",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_KAFKA_MECHANISM",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_KAFKA_PASSWORD",
+        "secret": true,
+        "set": false
+      },
+      {
+        "name": "BGPX_KAFKA_TLS",
+        "secret": false,
+        "set": false,
+        "value": "false"
+      },
+      {
+        "name": "BGPX_KAFKA_USERNAME",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_METRICS_LISTEN",
+        "secret": false,
+        "set": true,
+        "value": "0.0.0.0:9100"
+      },
+      {
+        "name": "BGPX_OIDC_ISSUER",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_POSTGRES_DSN",
+        "secret": true,
+        "set": true
+      },
+      {
+        "name": "BGPX_PROXY_AUTH_USER_HEADER",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_PUBLIC_RETENTION_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "90"
+      },
+      {
+        "name": "BGPX_RETENTION_DAYS",
+        "secret": false,
+        "set": true,
+        "value": "7"
+      },
+      {
+        "name": "BGPX_ROLES",
+        "secret": false,
+        "set": false,
+        "value": "api,ingest,jobs"
+      },
+      {
+        "name": "BGPX_RPKI_REFRESH_MINUTES",
+        "secret": false,
+        "set": true,
+        "value": "5"
+      },
+      {
+        "name": "BGPX_RPKI_SOURCE",
+        "secret": false,
+        "set": true,
+        "value": "/var/lib/bgpx/roas.json"
+      },
+      {
+        "name": "BGPX_SECRET_KEY",
+        "secret": true,
+        "set": true
+      },
+      {
+        "name": "BGPX_SNAPSHOT_DAILY_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "7"
+      },
+      {
+        "name": "BGPX_SSO_ADMINS",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_SSO_FORGET_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "180"
+      },
+      {
+        "name": "BGPX_SSO_OPERATORS",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_SSO_VIEWERS",
+        "secret": false,
+        "set": false
+      },
+      {
+        "name": "BGPX_STATS_RETENTION_DAYS",
+        "secret": false,
+        "set": false,
+        "value": "730"
+      },
+      {
+        "name": "BGPX_STORM_PER_MINUTE",
+        "secret": false,
+        "set": false,
+        "value": "1000"
+      },
+      {
+        "name": "BGPX_TLS_CERT",
+        "secret": false,
+        "set": false
+      }
+    ]
+  },
+  "GET /sources": {
+    "policy": {
+      "allow_private": false,
+      "enabled": ["ripestat", "peeringdb", "irrexplorer"],
+      "ranges": [],
+      "updated_at": "2026-12-25T18:54:42.062448Z",
+      "updated_by": "admin"
+    },
+    "sources": [
+      {
+        "about": "Who announces a prefix, how much of the internet sees it, and the paths from the RIPE NCC's collectors",
+        "host": "stat.ripe.net",
+        "name": "ripestat",
+        "title": "RIPEstat"
+      },
+      {
+        "about": "Who announces a prefix and the paths from the collectors of the University of Oregon",
+        "host": "api.routeviews.org",
+        "name": "routeviews",
+        "title": "Route Views"
+      },
+      {
+        "about": "A live stream of public route changes, for monitors of your public prefixes",
+        "host": "ris-live.ripe.net",
+        "name": "ris-live",
+        "title": "RIS Live"
+      },
+      {
+        "about": "Who holds an address block or AS number, from the regional internet registries",
+        "host": "rdap.org, and the registry it names",
+        "name": "rdap",
+        "title": "Registries (RDAP)"
+      },
+      {
+        "about": "What a network says about itself: type, size, peering policy and where it is present",
+        "host": "www.peeringdb.com",
+        "name": "peeringdb",
+        "title": "PeeringDB"
+      },
+      {
+        "about": "Whether route objects in the routing registries match what is announced, from NLNOG",
+        "host": "irrexplorer.nlnog.net",
+        "name": "irrexplorer",
+        "title": "IRR Explorer"
+      }
+    ]
+  },
+  "GET /users": {
+    "items": [
+      {
+        "access": "admin",
+        "created_at": "2026-12-25T18:33:00.557929Z",
+        "disabled": false,
+        "groups": [],
+        "id": 1,
+        "last_login_at": "2026-12-25T19:07:08.794604Z",
+        "role": "admin",
+        "sessions": 32,
+        "sso": false,
+        "username": "admin"
+      },
+      {
+        "access": "none",
+        "created_at": "2026-12-25T18:33:02.502334Z",
+        "disabled": false,
+        "groups": ["staff", "team-1", "office-1"],
+        "id": 3,
+        "last_login_at": "2026-12-24T18:33:02.502334Z",
+        "role": "viewer",
+        "sessions": 0,
+        "sso": true,
+        "username": "person0001@example.net"
+      },
+      {
+        "access": "none",
+        "created_at": "2026-12-25T18:33:02.502334Z",
+        "disabled": false,
+        "groups": ["staff", "team-2", "office-2"],
+        "id": 4,
+        "last_login_at": "2026-12-23T18:33:02.502334Z",
+        "role": "viewer",
+        "sessions": 0,
+        "sso": true,
+        "username": "person0002@example.net"
+      },
+      {
+        "access": "none",
+        "created_at": "2026-12-25T18:33:02.502334Z",
+        "disabled": false,
+        "groups": ["staff", "team-3", "office-3"],
+        "id": 5,
+        "last_login_at": "2026-12-22T18:33:02.502334Z",
+        "role": "viewer",
+        "sessions": 0,
+        "sso": true,
+        "username": "person0003@example.net"
+      },
+      {
+        "access": "none",
+        "created_at": "2026-12-25T18:33:02.502334Z",
+        "disabled": false,
+        "groups": ["staff", "team-4", "office-4"],
+        "id": 6,
+        "last_login_at": "2026-12-21T18:33:02.502334Z",
+        "role": "viewer",
+        "sessions": 0,
+        "sso": true,
+        "username": "person0004@example.net"
+      },
+      {
+        "access": "none",
+        "created_at": "2026-12-25T18:33:02.502334Z",
+        "disabled": false,
+        "groups": ["staff", "team-5", "office-5"],
+        "id": 7,
+        "last_login_at": "2026-12-20T18:33:02.502334Z",
+        "role": "viewer",
+        "sessions": 0,
+        "sso": true,
+        "username": "person0005@example.net"
+      }
+    ],
+    "total": 5403
+  },
+  "GET /vrfs": {
+    "items": [
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Acme",
+        "description": "Branches, reach the hub only",
+        "export_targets": ["64500:1002"],
+        "id": 2,
+        "import_targets": ["64500:1001", "64500:9000"],
+        "name": "ACME-BRANCH",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      },
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Acme",
+        "description": "Headquarters, sees every branch",
+        "export_targets": ["64500:1001"],
+        "id": 1,
+        "import_targets": ["64500:1001", "64500:1002", "64500:9000"],
+        "name": "ACME-HUB",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      },
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Umbrella",
+        "description": "Database segment, VNI 10020",
+        "export_targets": ["64500:10020"],
+        "id": 8,
+        "import_targets": ["64500:10020"],
+        "name": "BLUE-DB",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      },
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Umbrella",
+        "description": "Web segment, VNI 10010",
+        "export_targets": ["64500:10010"],
+        "id": 7,
+        "import_targets": ["64500:10010"],
+        "name": "BLUE-WEB",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      },
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Northwind Bank",
+        "description": "Any-to-any VPN",
+        "export_targets": ["64500:100000"],
+        "id": 9,
+        "import_targets": ["64500:100000"],
+        "name": "C10000-CORP",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      },
+      {
+        "created_at": "2026-12-25T18:33:02.057645Z",
+        "customer": "Northwind Bank",
+        "description": "Any-to-any VPN",
+        "export_targets": ["64500:100002"],
+        "id": 11,
+        "import_targets": ["64500:100002"],
+        "name": "C10000-GUEST",
+        "updated_at": "2026-12-25T18:52:41.550707Z"
+      }
+    ],
+    "total": 308
+  },
+  "GET /vrfs/topology": {
+    "edges": [
+      {
+        "from": 2,
+        "route_targets": ["64500:1002"],
+        "to": 1
+      },
+      {
+        "from": 1,
+        "route_targets": ["64500:1001"],
+        "to": 2
+      }
+    ],
+    "total": 308,
+    "vrfs": [
+      {
+        "customer": "Acme",
+        "id": 2,
+        "name": "ACME-BRANCH"
+      },
+      {
+        "customer": "Acme",
+        "id": 1,
+        "name": "ACME-HUB"
+      },
+      {
+        "customer": "Umbrella",
+        "id": 8,
+        "name": "BLUE-DB"
+      },
+      {
+        "customer": "Umbrella",
+        "id": 7,
+        "name": "BLUE-WEB"
+      },
+      {
+        "customer": "Northwind Bank",
+        "id": 9,
+        "name": "C10000-CORP"
+      },
+      {
+        "customer": "Northwind Bank",
+        "id": 11,
+        "name": "C10000-GUEST"
+      }
+    ]
+  },
+  "GET /vrfs/{id}": {
+    "members": [
+      {
+        "family": "vpnv4",
+        "labels": [24001],
+        "last_change": "2026-12-25T18:52:47.336624Z",
+        "next_hop": "10.255.0.1",
+        "rd": "10.255.0.1:101",
+        "route_targets": ["64500:1001"],
+        "routes": 2
+      },
+      {
+        "family": "vpnv4",
+        "labels": [24002],
+        "last_change": "2026-12-25T18:52:47.268264Z",
+        "next_hop": "10.255.0.2",
+        "rd": "10.255.0.2:101",
+        "route_targets": ["64500:1001"],
+        "routes": 1
+      }
+    ],
+    "sources": [
+      {
+        "customer": "Acme",
+        "id": 2,
+        "name": "ACME-BRANCH"
+      },
+      {
+        "customer": "Provider",
+        "id": 5,
+        "name": "SHARED-SERVICES"
+      }
+    ],
+    "targets": [
+      {
+        "customer": "Acme",
+        "id": 2,
+        "name": "ACME-BRANCH"
+      },
+      {
+        "customer": "Provider",
+        "id": 5,
+        "name": "SHARED-SERVICES"
+      }
+    ],
+    "totals": {
+      "destinations": 17,
+      "paths": 119
+    },
+    "vrf": {
+      "created_at": "2026-12-25T18:33:02.057645Z",
+      "customer": "Acme",
+      "description": "Headquarters, sees every branch",
+      "export_targets": ["64500:1001"],
+      "id": 1,
+      "import_targets": ["64500:1001", "64500:1002", "64500:9000"],
+      "name": "ACME-HUB",
+      "updated_at": "2026-12-25T18:52:41.550707Z"
+    }
+  }
+}

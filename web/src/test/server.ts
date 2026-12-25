@@ -29,6 +29,13 @@ export const refuse = (status: number, detail: string): Answer & { refused: true
 });
 const isRefusal = (v: unknown): v is Answer => typeof v === "object" && v !== null && "refused" in v;
 
+/** What was sent last with a method, for example "PUT". */
+export function last(method: string): Sent {
+  const s = sent.findLast((x) => x.method === method);
+  if (s === undefined) throw new Error(`no ${method} was sent`);
+  return s;
+}
+
 /** A copy that a test may change. */
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the caller knows the type
 export function recording<T>(operation: string): T {
@@ -60,7 +67,8 @@ export function reset(): void {
   sent = [];
   FakeStream.all = [];
   vi.stubGlobal("EventSource", FakeStream);
-  vi.stubGlobal("fetch", async (r: Request) => {
+  vi.stubGlobal("fetch", async (input: Request | string) => {
+    const r = typeof input === "string" ? new Request(new URL(input, window.location.origin)) : input;
     const url = new URL(r.url);
     const path = url.pathname.replace("/api/v1", "");
     const text = await r.text();

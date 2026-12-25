@@ -30,6 +30,8 @@ make generate     # after any change to the API
 Node is not needed: `scripts/node` runs it in a container. `scripts/devdb up`
 starts the databases for the Go tests, and
 `eval "$(scripts/devdb env)" && go test ./internal/api` tests one package.
+The web tests answer from `web/src/test/recorded.json`. After an answer of the
+API has changed its shape, `scripts/record URL PASSWORD` records the lab again.
 
 ## Rules
 

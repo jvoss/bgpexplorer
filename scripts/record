@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Records answers of the lab for the web tests, into web/src/test/recorded.json.
+
+Run it when an answer has changed its shape: scripts/record http://127.0.0.1:8080
+"""
+import json, re, sys, urllib.error, urllib.parse, urllib.request
+from http.cookiejar import CookieJar
+
+BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8080"
+PASSWORD = sys.argv[2] if len(sys.argv) > 2 else "explorethelab"
+web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
+out = {}
+
+
+def ask(path, body=None, **params):
+    url = f"{BASE}/api/v1{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
+    data = None if body is None else json.dumps(body).encode()
+    r = urllib.request.Request(url, data=data, headers={"Origin": BASE, "Content-Type": "application/json"})
+    try:
+        text = web.open(r, timeout=120).read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"{path}: {e.read().decode()}")
+    return json.loads(text) if text else None
+
+
+def short(v, n=6):
+    """Enough to see every shape, not a copy of the lab."""
+    if isinstance(v, list):
+        return [short(x, n) for x in v[:n]]
+    if isinstance(v, dict):
+        return {k: short(x, n) for k, x in v.items()}
+    return v
+
+
+def keep(path, n=6, **params):
+    answer = ask(path, **params)
+    out["GET " + re.sub(r"/\d+(?=/|$)", "/{id}", path)] = short(answer, n)
+    return answer
+
+
+ask("/auth/login", {"username": "admin", "password": PASSWORD})
+for path in """access-rules alerts/destinations alerts/rules analytics/churn analytics/egress
+    analytics/flapping analytics/sizes anomalies/kinds api-keys as-names/own auth/keys auth/me auth/options collectors
+    communities/own diff events groups insights/neighbors insights/own-prefixes insights/peering-candidates locations
+    maintenance monitors neighbors netbox overview peers peers/events route-targets routes/count
+    server-settings sources users vrfs vrfs/topology audit""".split():
+    params = {}
+    if path == "diff":
+        import datetime as d
+        now = d.datetime.now(d.UTC)
+        params = {"from": (now - d.timedelta(minutes=10)).isoformat(), "to": now.isoformat()}
+    keep("/" + path, 40 if path in ("anomalies/kinds", "analytics/sizes", "analytics/churn", "server-settings", "monitors") else 6, **params)
+keep("/anomalies", 30, limit=100)
+log = keep("/alerts/log")
+if log["items"]:
+    keep(f"/alerts/log/{log['items'][0]['id']}/alike")
+for by in ("origin_as", "next_hop", "community", "route_target", "prefix_length", "transit_as"):
+    keep("/analytics/distribution/" + by)
+r = keep("/routes/routers", 40, address="20.0.0.1")
+router = r["routers"][0]
+found = keep("/routes/destinations", q="within:20.0.0.0/8", limit=8)
+keep("/routes", q="within:20.0.0.0/8", limit=8)
+keep("/routes/detail", family="ipv4-unicast", nlri=router["prefix"])
+keep("/routes/history", 30, family="ipv4-unicast", nlri=router["prefix"])
+keep("/routes/router", 10, router=router["router"], address="20.0.0.1")
+keep("/search/suggestions", q="20.0")
+keep("/insights/what-if", router=router["router"])
+keep("/as-names", asn="174,3356")
+keep("/communities", community="64500:1001,64500:100")
+keep("/lookup/as/174")
+keep("/lookup/prefix", resource="8.8.8.0/24")
+keep("/vrfs/1")
+for m in out["GET /monitors"]["items"]:
+    if m["kind"] == "public":
+        keep(f"/monitors/{m['id']}/updates", 20)
+    elif m["kind"] == "threshold":
+        keep(f"/monitors/{m['id']}/values", 40)
+with open("web/src/test/recorded.json", "w") as f:
+    # Nothing about the machine that this ran on.
+    f.write(re.sub(r'("ip": )"[^"]*"', r'\1"192.0.2.1"', json.dumps(out, indent=1, sort_keys=True)) + "\n")
+print(len(out), "answers")

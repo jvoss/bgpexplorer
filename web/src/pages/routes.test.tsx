@@ -1,0 +1,456 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import type { Fleet, Place, Route, Summary, View } from "../lib/api";
+import { as, closed, fill, open, press } from "../test/page";
+import { last, on, recording, refuse, sent } from "../test/server";
+import { some } from "../test/some";
+
+const fleet = () => recording<Fleet>("GET /routes/routers");
+const view = () => recording<View>("GET /routes/router");
+const URL20 = "/reach?address=20.0.0.1";
+const exit = (kind: Place["kind"], routers: number, more: Partial<Place> = {}): Place => ({ kind, routers, ...more });
+const router = (name: string, n: number, more: Partial<Summary> = {}): Summary => ({
+  ...some(fleet().routers[0]),
+  router: name,
+  exit: n,
+  prefix: "20.0.0.0/18",
+  via: [],
+  up: true,
+  ...more,
+});
+
+/** A network small enough to draw every router. */
+const small = (): Fleet => {
+  const f = fleet();
+  const [p] = f.paths;
+  return {
+    ...f,
+    exits: [
+      exit("neighbor", 2, { router: "a", neighbor_as: 174, next_hop: "10.0.0.1" }),
+      exit("unresolved", 1, { next_hop: "10.9.9.9" }),
+      exit("no-route", 1),
+    ],
+    routers: [
+      router("a", 0),
+      router("b", 0, { via: ["a"], up: false, basis: "estimated" }),
+      router("c", 1, { prefix: "20.0.0.0/8", trouble: "Next hop is unknown" }),
+      router("d", 2, { basis: "none", path: -1, prefix: "", up: true }),
+    ],
+    paths: [{ ...some(p), exits: [0, 1, 7] }],
+  };
+};
+
+describe("how routers reach a route", () => {
+  test("few routers get a strand each", async () => {
+    on("GET /routes/routers", small());
+    const { user, url } = await open(URL20);
+    const strands = within(some(document.querySelector<HTMLElement>(".strands")));
+    expect(strands.getByText("through a session down")).toBeInTheDocument();
+    expect(screen.getByText(/Routers match different prefixes/)).toBeInTheDocument();
+    expect(screen.getByText(/1 router cannot deliver/)).toBeInTheDocument();
+    await user.click(strands.getByRole("button", { name: /^b/ }));
+    await waitFor(() => expect(url()).toContain("router=b"));
+    await press(user, "By egress router");
+    await user.click(screen.getByLabelText("Only problems"));
+    const list = screen.getByRole("region", { name: "Routers" });
+    expect(within(list).getAllByRole("row")).toHaveLength(2);
+    await user.type(screen.getByLabelText("Filter routers"), "zzz");
+    expect(screen.getByText("No router has a problem")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Only problems"));
+    expect(screen.getByText("No router has that name")).toBeInTheDocument();
+  });
+  test("many routers are summed up", async () => {
+    const { user, url } = await open(URL20);
+    const map = some(document.querySelector<HTMLElement>(".fleet, .fleet-map, [class*=fleet]"));
+    for (const b of within(map).getAllByRole("button").slice(0, 4)) await user.click(b);
+    const list = screen.getByRole("region", { name: "Routers" });
+    await user.click(some(within(list).getAllByRole("button")[1]));
+    await waitFor(() => expect(url()).toContain("router="));
+  });
+  test("a prefix that differs from the one asked for", async () => {
+    const f = small();
+    on("GET /routes/routers", { ...f, routers: f.routers.slice(0, 1).map((r) => ({ ...r, prefix: "0.0.0.0/0" })) });
+    await open(URL20);
+    expect(screen.getByText(/Nothing more specific is known than the default route/)).toBeInTheDocument();
+    on("GET /routes/routers", {
+      ...f,
+      routers: ["1", "2", "3", "4", "5"].map((n) => router(n, 0, { prefix: `20.0.0.0/${n}` })),
+    });
+    await open(URL20);
+    expect(screen.getAllByText(/and 1 more/).length).toBeGreaterThan(0);
+  });
+  test("no route at all, now or then", async () => {
+    on("GET /routes/routers", {
+      ...small(),
+      exits: [exit("no-route", 1)],
+      routers: [router("d", 0, { basis: "none", prefix: "" })],
+      paths: [],
+    });
+    await open(`${URL20}&at=2026-01-01T00:00:00Z`);
+    expect(screen.getByText("No router has a route to this destination.")).toBeInTheDocument();
+    expect(screen.getByText(/Move the timeline/)).toBeInTheDocument();
+    await open("/reach");
+    expect(screen.getByText("Search for an address or a prefix to start")).toBeInTheDocument();
+  });
+  test("a limited view asks which VRF is meant", async () => {
+    as("limited", { vrfs: ["RED", "BLUE"], search: false });
+    const { user, url } = await open("/reach?address=10.0.0.1");
+    await user.click(screen.getByRole("link", { name: "BLUE" }));
+    await waitFor(() => expect(url()).toContain("vrf=BLUE"));
+  });
+  test("moving through time", async () => {
+    const { user, url } = await open(URL20);
+    await user.click(screen.getByText("List the changes"));
+    const changes = screen.getByRole("region", { name: "Changes" });
+    await user.click(some(within(changes).getAllByRole("button")[0]));
+    await waitFor(() => expect(url()).toContain("at="));
+    await press(user, /Later change|Back to now/);
+    await press(user, "Earlier change").catch(() => undefined);
+    fireEvent.change(screen.getByLabelText("Point in time"), { target: { value: String(Date.now() - 600_000) } });
+    await waitFor(() => expect(url()).toMatch(/at=/), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText("Point in time"), { target: { value: String(Date.now() + 5000) } });
+    await press(user, "7 days");
+    await waitFor(() => expect(sent.filter((s) => s.path === "/routes/history").length).toBeGreaterThan(1));
+  });
+});
+
+describe("one router's decision", () => {
+  const show = async (v: View) => {
+    on("GET /routes/routers", small());
+    on("GET /routes/router", v);
+    return open(`${URL20}&router=a`);
+  };
+  const hop = (r: string, more = {}) => ({
+    router: r,
+    basis: "loc-rib",
+    prefix: "20.0.0.0/18",
+    labels: [],
+    paths: 1,
+    next_hop: "10.0.0.2",
+    as_path: [],
+    ...more,
+  });
+  test("why one path wins, and how traffic travels", async () => {
+    const v = view();
+    const route = some(v.selected[0]);
+    const candidate = (more: object) => ({
+      route,
+      selected: false,
+      verdict: { best: false, reason: "Longer AS path" },
+      ...more,
+    });
+    const { user, url } = await show({
+      ...v,
+      up: false,
+      basis: "loc-rib",
+      learned_via: ["rr1", "b"],
+      advertised_to: ["x"],
+      candidates: [
+        candidate({ route: { ...route, id: "1" }, selected: true, verdict: { best: true, reason: "" } }),
+        candidate({ route: { ...route, id: "2" }, aspa: "invalid", leaker: 666 }),
+      ] as never,
+      exit: exit("neighbor", 1, { router: "b", neighbor_as: 174 }),
+      trail: [
+        hop("a", { labels: [16001], paths: 2 }),
+        hop("b", { basis: "none", labels: [9], encapsulation: "vxlan", as_path: [174, 174, 3356], location: "Berlin" }),
+      ] as never,
+    });
+    for (const t of [
+      "In use",
+      "Not used",
+      "Longer AS path",
+      /AS666 was not authorized/,
+      /session with this router is down/,
+      /which had it from b, over iBGP/,
+      "Passed on to x.",
+      "label 16001",
+      "Shares traffic over 2 paths",
+      "Prepended 2 times",
+      "Origin",
+      "Leaves your network",
+      "Its own choice is not visible",
+    ])
+      expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+    const trace = screen.getByRole("list", { name: /Way from/ });
+    await user.click(within(trace).getByRole("button", { name: "b" }));
+    await waitFor(() => expect(url()).toContain("router=b"));
+  });
+  test.each([
+    ["local", {}, /Connected to a/],
+    ["loop", { router: "a" }, "Comes back to a router it already passed."],
+    ["no-route", {}, /Traffic is dropped here/],
+    ["unresolved", { next_hop: "10.9.9.9" }, /Peer it to see further/],
+  ] as const)("a way that ends with %s", async (kind, more, text) => {
+    await show({
+      ...view(),
+      candidates: [],
+      basis: "advertised",
+      exit: exit(kind, 1, more),
+      trail: [hop("a")] as never,
+    });
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.getByText(/BMP on this router would show/)).toBeInTheDocument();
+  });
+  test("every attribute, also those nobody knows", async () => {
+    const v = view();
+    const r: Route = {
+      ...some(v.selected[0]),
+      source: "bmp",
+      rib: "adj-in-post",
+      peer_as: 174,
+      peer_address: "10.0.0.9",
+      family: "l2vpn-evpn",
+      evpn_type: 2,
+      rd: "1:1",
+      next_hop: "::ffff:10.0.0.9",
+      med: 5,
+      local_pref: 200,
+      communities: ["174:100", "no-export"],
+      large_communities: ["1:2:3"],
+      route_targets: ["64500:1001", "9:9"],
+      ext_communities: ["rt:1:1", "color:5"],
+      labels: [10010],
+      encapsulation: "vxlan",
+      mac: "00:50:56:00:00:01",
+      esi: "01:02",
+      ethernet_tag: 0,
+      gateway: "10.0.0.1",
+      mac_mobility: 3,
+      mac_sticky: 1,
+      router_mac: "00:00:00:00:00:02",
+      pmsi_tunnel: "ingress",
+      prefix_sid: '{"label_index":5,"list":[1,"x"]}',
+      originator_id: "10.0.0.3",
+      cluster_list: ["10.0.0.4"],
+      aggregator: "174 10.0.0.5",
+      atomic_aggregate: 1,
+      aigp: 9,
+      path_id: 2,
+      other_attributes: [
+        { type: 99, flags: ["optional"], raw: "00ff" },
+        { type: 41, name: "BIER", value: "plain words", flags: [], raw: "" },
+      ],
+    };
+    on("GET /peers", {
+      items: recording<{ items: object[] }>("GET /peers").items.map((p) => ({
+        ...p,
+        source: "bmp",
+        rib: "adj-in-pre",
+        address: "10.0.0.9",
+        asn: 174,
+        router_name: "edge",
+        router: "10.1.1.1",
+        addresses: [],
+        bgp_id: "",
+      })),
+    });
+    await show({ ...v, selected: [r] });
+    for (const t of [
+      "Neighbor that sent the route",
+      "AS174, neighbor of edge",
+      "MAC mobility",
+      "Sticky MAC",
+      "Prefix SID",
+      "label index",
+      "AIGP",
+      "Path ID",
+      "Not known",
+      "Not decoded",
+      "plain words",
+      "00 ff",
+      "Empty",
+      "VNI",
+      "color:5",
+    ])
+      expect((await screen.findAllByText(t, { exact: false })).length).toBeGreaterThan(0);
+  });
+  test("an empty AS path comes from inside", async () => {
+    const v = view();
+    await show({
+      ...v,
+      selected: [{ ...some(v.selected[0]), as_path: "", as_path_asns: [], as_path_length: 0 }],
+    });
+    expect(screen.getAllByText("Empty, from inside the AS").length).toBeGreaterThan(0);
+  });
+});
+
+describe("what others know about it", () => {
+  test("NetBox names addresses and prefixes", async () => {
+    on("GET /netbox", { enabled: true, url: "https://n", ranges: [], has_token: true, ca: "" });
+    on("GET /netbox/addresses", {
+      items: [
+        {
+          address: "20.0.0.1",
+          device: "srv1",
+          interface: "eth0",
+          site: "Berlin",
+          description: "Web",
+          url: "https://n/1",
+        },
+        { address: "20.0.0.1", vrf: "RED", dns_name: "x" },
+      ],
+    });
+    on("GET /netbox/prefixes", {
+      items: [
+        { prefix: "20.0.0.0/24", description: "Servers", status: "active", url: "https://n/2" },
+        { prefix: "20.0.0.0/8", vrf: "RED" },
+      ],
+    });
+    await open(URL20);
+    expect(await screen.findByRole("link", { name: "20.0.0.0/24" })).toHaveAttribute("href", "https://n/2");
+    expect(screen.getByText(/srv1 eth0, at Berlin, Web/)).toBeInTheDocument();
+    on("GET /netbox/addresses", refuse(502, "NetBox is away."));
+    on("GET /netbox/prefixes", { items: [] });
+    await open(URL20);
+    expect(screen.queryByText("In NetBox")).toBeNull();
+  });
+  test("outside sources that fail do not hide the others", async () => {
+    const good = recording<{ items: object[] }>("GET /lookup/prefix").items[0];
+    on("GET /lookup/prefix", {
+      items: [good, { source: "routeviews", title: "Route Views", state: "failed", problem: "It timed out" }],
+    });
+    await open(URL20);
+    expect(await screen.findByText(/It timed out/)).toBeInTheDocument();
+  });
+});
+
+describe("search results", () => {
+  test("by destination and by path", async () => {
+    const { user, url } = await open("/search?q=within:20.0.0.0/8");
+    await press(user, "Every path");
+    await waitFor(() => expect(url()).toContain("by=path"));
+    expect(await screen.findByRole("region", { name: "Routes" })).toBeInTheDocument();
+    await press(user, "Destinations");
+    await waitFor(() => expect(url()).not.toContain("by="));
+    on("GET /routes/destinations", { items: [] });
+    await open("/search?q=x");
+    expect(screen.getByText("No route matches")).toBeInTheDocument();
+    await open("/search?at=2026-01-01T00:00:00Z");
+    expect(screen.getByText("No route matched at that time")).toBeInTheDocument();
+    expect(screen.getByText("All routes")).toBeInTheDocument();
+  });
+});
+
+describe("insights", () => {
+  test("filter your prefixes", async () => {
+    const o = recording<{ items: object[] }>("GET /insights/own-prefixes");
+    const p = {
+      prefix: "5.44.0.0/22",
+      family: "ipv4-unicast",
+      origins: [64500],
+      routers: 3,
+      since: "2026-01-01T00:00:00Z",
+      roas: [{ prefix: "5.44.0.0/22", max_length: 22, asn: 1 }],
+    };
+    on("GET /insights/own-prefixes", {
+      ...o,
+      total: 60,
+      unknown: 2,
+      invalid: 2,
+      items: [
+        { ...p, state: "invalid" },
+        { ...p, prefix: "5.44.4.0/22", state: "valid", loose: "5.44.0.0/16" },
+        { ...p, prefix: "5.44.8.0/22", state: "not-found" },
+        { ...p, prefix: "5.44.12.0/22", state: "valid" },
+        ...Array.from({ length: 21 }, (_, i) => ({ ...p, prefix: `5.45.${i}.0/24`, state: "unknown" })),
+      ],
+      networks: [{ first: 64500, last: 64510 }],
+    });
+    const { user } = await open("/insights/prefixes");
+    for (const t of [
+      /Fix the ROA/,
+      /anybody can announce the rest/,
+      /Create a ROA/,
+      "Nothing",
+      /No RPKI data is loaded/,
+      /AS64500 to AS64510/,
+    ])
+      expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+    await press(user, "Next page");
+    await waitFor(() => expect(last("GET").query.get("skip")).toBe("25"));
+    await press(user, "Previous page");
+    await press(user, /^Invalid/);
+    await waitFor(() => expect(last("GET").query.get("show")).toBe("invalid"));
+    on("GET /insights/own-prefixes", { ...o, total: 0, items: [] });
+    await fill(user, "Prefix, address or AS", "9");
+    expect(await screen.findByText("Nothing matches")).toBeInTheDocument();
+  });
+  test("what if a network goes away", async () => {
+    const { user, url } = await open("/insights/what-if");
+    await press(user, "A network");
+    await fill(user, "AS number", "AS174");
+    on("GET /insights/what-if", {
+      outcomes: [
+        { family: "vpnv4", affected: 5, stay: 1, move: 1, lost: 3, examples: ["1:1 10.0.0.0/8", "20.0.0.0/8"] },
+      ],
+      alternatives: [{ family: "vpnv4", to: "3356", destinations: 2 }],
+      hidden: false,
+    });
+    await press(user, "Show what happens");
+    await waitFor(() => expect(url()).toContain("asn=174"));
+    expect(await screen.findByText("2 of 3 without another path")).toBeInTheDocument();
+    on("GET /insights/what-if", { outcomes: [], alternatives: [], hidden: false });
+    await press(user, "A router");
+    await fill(user, "Router", "zz");
+    await press(user, "Show what happens");
+    expect(await screen.findByText("Nothing depends on zz")).toBeInTheDocument();
+  });
+  test("whom to peer with", async () => {
+    on("GET /insights/peering-candidates", {
+      asn: 64500,
+      state: "ok",
+      exchanges: 2,
+      items: [
+        { asn: 13335, destinations: 100, originated: 90, policy: "Open", exchanges: ["A", "B", "C", "D"] },
+        { asn: 2, destinations: 1, originated: 1, exchanges: ["A"] },
+      ],
+    });
+    const { user, url } = await open("/insights/peering");
+    expect(screen.getByText("A, B, C and 1 more")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Destinations through it" }));
+    on("GET /insights/peering-candidates", { asn: 1, state: "off", exchanges: 0, items: [] });
+    await fill(user, "Your AS number", "AS1");
+    await waitFor(() => expect(url()).toContain("asn=1"));
+    expect(await screen.findByRole("link", { name: "Choose sources" })).toBeInTheDocument();
+    on("GET /insights/peering-candidates", { asn: 1, state: "ok", exchanges: 1, items: [] });
+    await open("/insights/peering");
+    expect(screen.getByText(/already have a session with everybody/)).toBeInTheDocument();
+  });
+});
+
+describe("charts", () => {
+  test("are read with keys and pointer", async () => {
+    const { user } = await open("/analytics");
+    const read = some(screen.getAllByRole("button", { name: /^Read / })[0]);
+    fireEvent.keyDown(read, { key: "ArrowLeft" });
+    fireEvent.keyDown(read, { key: "ArrowRight" });
+    fireEvent.keyDown(read, { key: "x" });
+    expect(document.querySelector(".tip")).toBeInTheDocument();
+    fireEvent.blur(read);
+    expect(document.querySelector(".tip")).toBeNull();
+    const plot = some(document.querySelector(".plot svg"));
+    fireEvent.pointerMove(plot, { clientX: 10 });
+    fireEvent.pointerLeave(plot);
+    for (const s of screen.getAllByRole("combobox").slice(1)) {
+      const options = within(s).queryAllByRole("option");
+      if (options[1] !== undefined) await user.selectOptions(s, options[1]);
+    }
+    await closed();
+  });
+  test("tables sort and filter by themselves", async () => {
+    const { user } = await open("/admin/server");
+    const head = screen.getByRole("button", { name: "Name" });
+    await user.click(head);
+    await user.click(head);
+    expect(screen.getByRole("columnheader", { name: "Name" })).toHaveAttribute("aria-sort", "descending");
+    await press(user, "Next page");
+    await press(user, "Previous page");
+    await user.type(screen.getByLabelText("Filter Server settings"), "zzzz");
+    expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+  });
+  test("the egress page leads on", async () => {
+    const { user } = await open("/egress");
+    for (const b of within(screen.getByRole("main")).queryAllByRole("button").slice(0, 4)) await user.click(b);
+    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+  });
+});
