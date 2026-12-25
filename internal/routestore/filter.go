@@ -1,0 +1,196 @@
+package routestore
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+)
+
+// Match selects how Filter.Prefix is compared.
+type Match string
+
+// Prefix match modes.
+const (
+	MatchExact   Match = "exact"
+	MatchLonger  Match = "longer"  // The prefix and everything inside it.
+	MatchCovers  Match = "covers"  // The prefix and everything that contains it.
+	MatchLongest Match = "longest" // Only the most specific covering prefix, per routing table.
+)
+
+// Filter narrows a route query. Zero-valued fields do not restrict.
+type Filter struct {
+	Families  []string
+	Prefix    netip.Prefix
+	Match     Match
+	NLRI      string
+	RD        string
+	Collector string
+	PeerID    string
+	Router    string // Address or name.
+	RIB       string
+
+	EVPNType     uint8
+	MAC          string
+	ESI          string
+	Label        *uint32
+	NextHop      string
+	OriginAS     *uint32
+	ASNs         []uint32 // All must appear in the path.
+	ASPath       string   // Regular expression over the printed path.
+	Communities  []string // All must be present, of any kind.
+	RouteTargets []string // Any may be present.
+	ExcludeRDs   []string
+
+	At time.Time // Zero means now.
+}
+
+// conditions returns predicates on the route key, and predicates on content.
+// The time machine must apply content predicates only after it has picked the
+// newest row for each key; otherwise it would find a route by an attribute the
+// route no longer had.
+func (f *Filter) conditions(q *query) (key, content []string) {
+	add := func(conds ...string) { key = append(key, conds...) }
+	if len(f.Families) > 0 {
+		add("family IN (" + q.list(f.Families) + ")")
+	}
+	if f.Prefix.IsValid() {
+		// Routes without an address are stored at ::/0 and are not defaults.
+		add(prefixCondition(q, f.Prefix, f.Match), "family != 'l2vpn-vpls'", "evpn_type != 1", "NOT (evpn_type = 2 AND prefix_len = 0)")
+	}
+	eq := func(col, v string) {
+		if v != "" {
+			add(col + " = " + q.str(v))
+		}
+	}
+	eq("nlri", f.NLRI)
+	eq("rd", f.RD)
+	eq("collector", f.Collector)
+	eq("peer_id", f.PeerID)
+	eq("rib", f.RIB)
+	eq("mac", f.MAC) // Part of the EVPN key.
+	if f.Router != "" {
+		p := q.str(f.Router)
+		add("(router = " + p + " OR router_name = " + p + " OR peer_addr = " + p + ")")
+	}
+	if f.EVPNType != 0 {
+		add("evpn_type = " + q.u32(uint32(f.EVPNType)))
+	}
+	if len(f.ExcludeRDs) > 0 {
+		add("rd NOT IN (" + q.list(f.ExcludeRDs) + ")")
+	}
+
+	has := func(cond string) { content = append(content, cond) }
+	if f.ESI != "" {
+		has("esi = " + q.str(f.ESI))
+	}
+	if f.Label != nil {
+		has("has(labels, " + q.u32(*f.Label) + ")")
+	}
+	if f.NextHop != "" {
+		has("next_hop = " + q.str(f.NextHop))
+	}
+	if f.OriginAS != nil {
+		has("origin_as = " + q.u32(*f.OriginAS))
+	}
+	for _, a := range f.ASNs {
+		has("has(as_path_asns, " + q.u32(a) + ")")
+	}
+	if f.ASPath != "" {
+		has("match(as_path, " + q.str(f.ASPath) + ")")
+	}
+	for _, c := range f.Communities {
+		p := q.str(c)
+		has("(has(communities, " + p + ") OR has(large_communities, " + p + ") OR has(ext_communities, " + p + "))")
+	}
+	if len(f.RouteTargets) > 0 {
+		has("hasAny(route_targets, [" + q.list(f.RouteTargets) + "])")
+	}
+	return key, content
+}
+
+func prefixCondition(q *query, p netip.Prefix, m Match) string {
+	p = p.Masked()
+	ip := func(a netip.Addr) string { return "toIPv6(" + q.str(mapped(a).String()) + ")" }
+	bits := func(n int) string { return q.arg("UInt8", n) }
+	switch m {
+	case MatchLonger:
+		return fmt.Sprintf("(prefix_addr BETWEEN %s AND %s AND prefix_len >= %s)", ip(p.Addr()), ip(lastAddr(p)), bits(p.Bits()))
+	case MatchCovers, MatchLongest:
+		// Enumerating the at most 129 candidates turns containment into
+		// primary key lookups.
+		c := make([]string, 0, p.Bits()+1)
+		for n := range p.Bits() + 1 {
+			c = append(c, "("+ip(netip.PrefixFrom(p.Addr(), n).Masked().Addr())+", "+bits(n)+")")
+		}
+		return "(prefix_addr, prefix_len) IN (" + strings.Join(c, ", ") + ")"
+	default:
+		return "(prefix_addr = " + ip(p.Addr()) + " AND prefix_len = " + bits(p.Bits()) + ")"
+	}
+}
+
+func mapped(a netip.Addr) netip.Addr { return netip.AddrFrom16(a.As16()) }
+
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 1 << (7 - i%8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+func where(conds []string) string {
+	if len(conds) == 0 {
+		return "1"
+	}
+	return strings.Join(conds, " AND ")
+}
+
+// ErrBadCursor reports a cursor this server did not issue.
+var ErrBadCursor = errors.New("invalid cursor")
+
+// cursor is the sort key of the last row on a page.
+type cursor struct {
+	Family    string `json:"f"`
+	Addr      string `json:"a"`
+	Len       uint8  `json:"l"`
+	NLRI      string `json:"n"`
+	RD        string `json:"r"`
+	Collector string `json:"c"`
+	PeerID    string `json:"p"`
+	PathID    uint32 `json:"i"`
+}
+
+func encodeCursor(r *Route) string {
+	b, err := json.Marshal(cursor{r.Family, mapped(r.PrefixAddr).String(), r.PrefixLen, r.NLRI, r.RD, r.Collector, r.PeerID, r.PathID})
+	if err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCursor(s string) (*cursor, error) {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, ErrBadCursor
+	}
+	c := &cursor{}
+	if json.Unmarshal(b, c) != nil {
+		return nil, ErrBadCursor
+	}
+	if _, err := netip.ParseAddr(c.Addr); err != nil {
+		return nil, ErrBadCursor
+	}
+	return c, nil
+}
+
+const sortKey = "family, prefix_addr, prefix_len, nlri, rd, collector, peer_id, path_id"
+
+func (c *cursor) condition(q *query) string {
+	return fmt.Sprintf("(%s) > (%s, toIPv6(%s), %s, %s, %s, %s, %s, %s)", sortKey,
+		q.str(c.Family), q.str(c.Addr), q.arg("UInt8", c.Len), q.str(c.NLRI), q.str(c.RD), q.str(c.Collector), q.str(c.PeerID), q.u32(c.PathID))
+}

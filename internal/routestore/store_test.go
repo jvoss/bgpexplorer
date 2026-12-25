@@ -1,0 +1,364 @@
+package routestore_test
+
+import (
+	"context"
+	"encoding/base64"
+	"net/netip"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/testdb"
+)
+
+var peerA = &pb.Peer{Id: "peer-a", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, Rib: "adj-in-pre", SessionId: 100}
+
+type routeOpt func(*pb.Route, *pb.Attributes)
+
+// batch builds single-route batches at chosen times.
+type feeder struct {
+	t   *testing.T
+	s   *routestore.Store
+	seq uint64
+}
+
+func (f *feeder) put(at time.Time, p *pb.Peer, family, rd, prefix string, withdrawn bool, opts ...routeOpt) {
+	f.t.Helper()
+	f.seq++
+	r := &pb.Route{Seq: uint64(at.UnixNano()) + f.seq, Family: family, Rd: rd, Nlri: prefix, Withdrawn: withdrawn}
+	if pfx, err := netip.ParsePrefix(prefix); err == nil {
+		r.Addr, r.PrefixLen = pfx.Addr().AsSlice(), uint32(pfx.Bits())
+	}
+	a := &pb.Attributes{Origin: "igp", AsPath: "65001 65002", AsPathAsns: []uint32{65001, 65002}, AsPathLength: 2, OriginAs: 65002, NextHop: "192.0.2.1", Hash: 1}
+	for _, o := range opts {
+		o(r, a)
+	}
+	b := &pb.Batch{BootId: 1, Seq: f.seq, Peers: []*pb.Peer{p}, Routes: []*pb.Route{r}}
+	if !withdrawn {
+		b.Attributes = []*pb.Attributes{a}
+	}
+	require.NoError(f.t, f.s.Insert(f.t.Context(), "col-1", b))
+}
+
+func path(text string, hash uint64, asns ...uint32) routeOpt {
+	return func(_ *pb.Route, a *pb.Attributes) {
+		a.AsPath, a.AsPathAsns, a.OriginAs, a.Hash = text, asns, asns[len(asns)-1], hash
+	}
+}
+
+func rts(v ...string) routeOpt {
+	return func(_ *pb.Route, a *pb.Attributes) { a.RouteTargets = v }
+}
+
+func nlris(rs []routestore.Route) []string {
+	out := []string{}
+	for _, r := range rs {
+		out = append(out, r.NLRI)
+	}
+	return out
+}
+
+func list(t *testing.T, s *routestore.Store, f routestore.Filter) []routestore.Route {
+	t.Helper()
+	rs, _, err := s.Routes(t.Context(), &f, "", 1000)
+	require.NoError(t, err)
+	return rs
+}
+
+func TestFilters(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	now := time.Now().Add(-time.Minute)
+	f.put(now, peerA, "ipv4-unicast", "", "0.0.0.0/0", false)
+	f.put(now, peerA, "ipv4-unicast", "", "10.0.0.0/8", false)
+	f.put(now, peerA, "ipv4-unicast", "", "10.1.0.0/16", false, path("65001 65009", 2, 65001, 65009))
+	f.put(now, peerA, "ipv4-unicast", "", "10.1.2.0/24", false, func(_ *pb.Route, a *pb.Attributes) {
+		a.Communities, a.LargeCommunities, a.ExtCommunities = []string{"65000:1"}, []string{"65000:1:1"}, []string{"color:5"}
+		m := uint32(0)
+		a.Med = &m
+	})
+	f.put(now, peerA, "ipv6-unicast", "", "::/0", false)
+	f.put(now, peerA, "ipv6-unicast", "", "2001:db8::/32", false)
+	f.put(now, peerA, "vpnv4", "65000:1", "10.1.0.0/16", false, rts("65000:100"))
+	f.put(now, peerA, "vpnv4", "65000:2", "10.1.2.0/24", false, rts("65000:200", "65000:300"))
+	f.put(now, peerA, "l2vpn-evpn", "65000:3", "[2]:[0]:[48]:[00:50:56:00:00:01]:[32]:[10.1.2.3]", false, rts("65000:100"), func(r *pb.Route, a *pb.Attributes) {
+		r.Addr, r.PrefixLen, r.Labels = []byte{10, 1, 2, 3}, 32, []uint32{10010}
+		r.Evpn = &pb.Evpn{RouteType: 2, Mac: "00:50:56:00:00:01", Esi: "00:11"}
+		a.Encapsulation = "vxlan"
+	})
+	f.put(now, peerA, "l2vpn-vpls", "", `it's "odd"\`+"\t", false)
+
+	v4 := []string{"ipv4-unicast"}
+	pfx := netip.MustParsePrefix
+	u32 := func(v uint32) *uint32 { return &v }
+	cases := map[string]struct {
+		f    routestore.Filter
+		want []string
+	}{
+		"exact":          {routestore.Filter{Families: v4, Prefix: pfx("10.0.0.0/8")}, []string{"10.0.0.0/8"}},
+		"longer":         {routestore.Filter{Families: v4, Prefix: pfx("10.0.0.0/8"), Match: routestore.MatchLonger}, []string{"10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24"}},
+		"covers":         {routestore.Filter{Families: v4, Prefix: pfx("10.1.2.3/32"), Match: routestore.MatchCovers}, []string{"0.0.0.0/0", "10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24"}},
+		"longest":        {routestore.Filter{Families: v4, Prefix: pfx("10.1.2.3/32"), Match: routestore.MatchLongest}, []string{"10.1.2.0/24"}},
+		"v6 default":     {routestore.Filter{Prefix: pfx("2001:db9::1/128"), Match: routestore.MatchLongest}, []string{"::/0"}},
+		"v4 not in v6":   {routestore.Filter{Prefix: pfx("::/0"), Match: routestore.MatchExact}, []string{"::/0"}},
+		"vrf longest":    {routestore.Filter{RouteTargets: []string{"65000:100"}, Prefix: pfx("10.1.2.3/32"), Match: routestore.MatchLongest}, []string{"[2]:[0]:[48]:[00:50:56:00:00:01]:[32]:[10.1.2.3]"}},
+		"route targets":  {routestore.Filter{Families: []string{"vpnv4"}, RouteTargets: []string{"65000:300", "65000:100"}}, []string{"10.1.0.0/16", "10.1.2.0/24"}},
+		"rd":             {routestore.Filter{RD: "65000:2"}, []string{"10.1.2.0/24"}},
+		"exclude rd":     {routestore.Filter{Families: []string{"vpnv4"}, ExcludeRDs: []string{"65000:2"}}, []string{"10.1.0.0/16"}},
+		"origin":         {routestore.Filter{OriginAS: u32(65009)}, []string{"10.1.0.0/16"}},
+		"asn in path":    {routestore.Filter{ASNs: []uint32{65001, 65009}}, []string{"10.1.0.0/16"}},
+		"path regex":     {routestore.Filter{ASPath: "^65001 65009$"}, []string{"10.1.0.0/16"}},
+		"communities":    {routestore.Filter{Communities: []string{"65000:1", "65000:1:1", "color:5"}}, []string{"10.1.2.0/24"}},
+		"mac":            {routestore.Filter{MAC: "00:50:56:00:00:01", EVPNType: 2, ESI: "00:11", Label: u32(10010)}, []string{"[2]:[0]:[48]:[00:50:56:00:00:01]:[32]:[10.1.2.3]"}},
+		"router name":    {routestore.Filter{Router: "rr1", Families: []string{"ipv6-unicast"}, NextHop: "192.0.2.1", RIB: "adj-in-pre", PeerID: "peer-a", Collector: "col-1"}, []string{"::/0", "2001:db8::/32"}},
+		"hostile string": {routestore.Filter{NLRI: `it's "odd"\` + "\t"}, []string{`it's "odd"\` + "\t"}},
+		"injection":      {routestore.Filter{NLRI: "' OR 1=1 --"}, []string{}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, c.want, nlris(list(t, s, c.f)))
+			// The time machine has to answer the same as the live table.
+			c.f.At = time.Now()
+			assert.Equal(t, c.want, nlris(list(t, s, c.f)))
+		})
+	}
+
+	r := list(t, s, routestore.Filter{Families: v4, Prefix: pfx("10.1.2.0/24")})[0]
+	assert.Equal(t, "10.1.2.0/24", r.Prefix)
+	require.NotNil(t, r.MED)
+	assert.Zero(t, *r.MED)
+	assert.Nil(t, r.LocalPref)
+	assert.NotNil(t, r.ClusterList)
+
+	_, _, err := s.Routes(t.Context(), &routestore.Filter{ASPath: "("}, "", 10)
+	require.ErrorIs(t, err, routestore.ErrBadPattern)
+
+	n, err := s.Count(t.Context(), &routestore.Filter{Families: v4})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), n.Paths)
+}
+
+func TestPagination(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	want := []string{"10.0.0.0/24", "10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24", "10.0.4.0/24"}
+	for _, p := range want {
+		f.put(time.Now(), peerA, "ipv4-unicast", "", p, false)
+	}
+	var got []string
+	cur := ""
+	for page := 0; ; page++ {
+		rs, next, err := s.Routes(t.Context(), &routestore.Filter{}, cur, 2)
+		require.NoError(t, err)
+		got = append(got, nlris(rs)...)
+		if cur = next; cur == "" {
+			assert.Equal(t, 2, page)
+			break
+		}
+	}
+	assert.Equal(t, want, got)
+	for _, bad := range []string{"!!", base64.RawURLEncoding.EncodeToString([]byte("[]")), base64.RawURLEncoding.EncodeToString([]byte(`{"a":"x"}`))} {
+		_, _, err := s.Routes(t.Context(), &routestore.Filter{}, bad, 2)
+		require.ErrorIs(t, err, routestore.ErrBadCursor)
+	}
+}
+
+// TestTimeMachine walks one route through its life, with keyframes cut in the
+// middle, and checks every moment.
+func TestTimeMachine(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	t0 := time.Now().Add(-20 * time.Hour).Truncate(time.Second)
+	at := func(h float64) time.Time { return t0.Add(time.Duration(h * float64(time.Hour))) }
+	f.put(at(0), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65002", 1, 65001, 65002))
+	f.put(at(0), peerA, "ipv4-unicast", "", "198.51.100.0/24", false) // Never changes.
+	require.NoError(t, s.Keyframe(t.Context(), at(2)))
+	f.put(at(4), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65666", 2, 65001, 65666))
+	f.put(at(6), peerA, "ipv4-unicast", "", "203.0.113.0/24", true)
+	require.NoError(t, s.Keyframe(t.Context(), at(8)))
+	f.put(at(10), peerA, "ipv4-unicast", "", "203.0.113.0/24", false, path("65001 65002", 1, 65001, 65002))
+
+	flt := routestore.Filter{NLRI: "203.0.113.0/24"}
+	for h, want := range map[float64]string{1: "65001 65002", 3: "65001 65002", 5: "65001 65666", 7: "", 9: "", 11: "65001 65002"} {
+		flt.At = at(h)
+		rs := list(t, s, flt)
+		if want == "" {
+			assert.Empty(t, rs, "hour %v", h)
+			continue
+		}
+		if assert.Len(t, rs, 1, "hour %v", h) {
+			assert.Equal(t, want, rs[0].ASPath, "hour %v", h)
+		}
+	}
+	assert.Empty(t, list(t, s, routestore.Filter{At: at(-1)}), "nothing existed yet")
+	// The stable route is only known through keyframes by now, and keeps its age.
+	rs := list(t, s, routestore.Filter{NLRI: "198.51.100.0/24", At: at(11)})
+	require.Len(t, rs, 1)
+	assert.WithinDuration(t, at(0), rs[0].ChangedAt, time.Second)
+
+	// A past route must not be found by an attribute it no longer had.
+	bad := uint32(65666)
+	assert.Empty(t, list(t, s, routestore.Filter{OriginAS: &bad, At: at(11)}))
+	assert.Len(t, list(t, s, routestore.Filter{OriginAS: &bad, At: at(5)}), 1)
+
+	h, err := s.History(t.Context(), &routestore.Filter{NLRI: "203.0.113.0/24"}, at(-1), at(12), 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, h, 4, "keyframes are not changes")
+	assert.Equal(t, []string{"announce", "withdraw", "announce", "announce"}, []string{h[0].Kind, h[1].Kind, h[2].Kind, h[3].Kind})
+	older, err := s.History(t.Context(), &routestore.Filter{NLRI: "203.0.113.0/24"}, at(-1), at(12), h[1].Seq, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, older, 2)
+	newer, err := s.History(t.Context(), &routestore.Filter{}, at(-1), at(12), 0, h[1].Seq, 10)
+	require.NoError(t, err)
+	assert.Len(t, newer, 1)
+
+	d := func(a, b float64, f routestore.Filter) []routestore.Change {
+		cs, err := s.Diff(t.Context(), &f, at(a), at(b), 100)
+		require.NoError(t, err)
+		return cs
+	}
+	cs := d(3, 5, routestore.Filter{})
+	require.Len(t, cs, 1)
+	assert.Equal(t, "changed", cs[0].Change)
+	assert.Equal(t, "65001 65002", cs[0].OldASPath)
+	assert.Equal(t, "65001 65666", cs[0].NewASPath)
+	assert.Equal(t, "removed", d(3, 7, routestore.Filter{})[0].Change)
+	assert.Equal(t, "added", d(7, 11, routestore.Filter{})[0].Change)
+	assert.Len(t, d(-1, 1, routestore.Filter{}), 2)
+	assert.Empty(t, d(1, 11, routestore.Filter{}), "changed and changed back")
+	assert.Len(t, d(3, 5, routestore.Filter{OriginAS: &bad}), 1)
+
+	last, err := s.LastKeyframe(t.Context())
+	require.NoError(t, err)
+	assert.WithinDuration(t, at(8), last, time.Second)
+}
+
+func TestSweepDedupAndCompact(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	now := time.Now().Add(-time.Minute)
+	f.put(now, peerA, "ipv4-unicast", "", "203.0.113.0/24", false)
+	f.put(now, peerA, "ipv6-unicast", "", "2001:db8::/32", false)
+	next := &pb.Peer{Id: "peer-a", Router: "10.0.0.1", SessionId: 200}
+	f.put(now, next, "ipv4-unicast", "", "198.51.100.0/24", false)
+
+	seq := uint64(time.Now().UnixNano())
+	for range 2 { // Idempotent.
+		require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "ipv4-unicast", 200, seq))
+	}
+	assert.Equal(t, []string{"198.51.100.0/24", "2001:db8::/32"}, nlris(list(t, s, routestore.Filter{})))
+	require.NoError(t, s.Sweep(t.Context(), "col-1", "peer-a", "", 201, seq+1))
+	assert.Empty(t, list(t, s, routestore.Filter{}))
+	require.NoError(t, s.Compact(t.Context()))
+	assert.Empty(t, list(t, s, routestore.Filter{}))
+	h, err := s.History(t.Context(), &routestore.Filter{}, now.Add(-time.Hour), time.Now().Add(time.Hour), 0, 0, 100)
+	require.NoError(t, err)
+	assert.Len(t, h, 6, "three announcements and one withdrawal each")
+
+	// A redelivered batch is stored once.
+	b := &pb.Batch{BootId: 9, Seq: 9, Peers: []*pb.Peer{peerA}, Attributes: []*pb.Attributes{{}},
+		Routes: []*pb.Route{{Seq: seq + 5, Family: "ipv4-unicast", Nlri: "192.0.2.0/24"}}}
+	require.NoError(t, s.Insert(t.Context(), "col-1", b))
+	require.NoError(t, s.Insert(t.Context(), "col-1", b))
+	h, err = s.History(t.Context(), &routestore.Filter{NLRI: "192.0.2.0/24"}, now, time.Now().Add(time.Hour), 0, 0, 100)
+	require.NoError(t, err)
+	assert.Len(t, h, 1)
+
+	require.NoError(t, s.Insert(t.Context(), "col-1", &pb.Batch{}))
+	b.Routes[0].Peer = 7
+	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b), routestore.ErrInvalidBatch)
+	b.Routes[0].Peer, b.Routes[0].Attributes = 0, 7
+	require.ErrorIs(t, s.Insert(t.Context(), "col-1", b), routestore.ErrInvalidBatch)
+}
+
+func TestAnalytics(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	ctx := t.Context()
+	now := time.Now().Add(-2 * time.Minute)
+	for i := range 6 {
+		f.put(now.Add(time.Duration(i)*time.Second), peerA, "ipv4-unicast", "", "203.0.113.0/24", i%2 == 1)
+	}
+	f.put(now, peerA, "ipv4-unicast", "", "198.51.100.0/24", false, func(_ *pb.Route, a *pb.Attributes) { a.Communities = []string{"no-export"} })
+	f.put(now, peerA, "vpnv4", "65000:1", "10.0.0.0/8", false, rts("65000:100", "65000:101"), func(r *pb.Route, _ *pb.Attributes) { r.Labels = []uint32{77} })
+	f.put(now, peerA, "l2vpn-evpn", "65000:1", "[5]:[0]:[8]:[10.0.0.0]", false, func(r *pb.Route, a *pb.Attributes) {
+		r.Evpn, r.Labels, a.Encapsulation = &pb.Evpn{RouteType: 5}, []uint32{50001}, "vxlan"
+	})
+
+	fam, err := s.Families(ctx)
+	require.NoError(t, err)
+	assert.Len(t, fam, 3)
+	require.NoError(t, s.SampleCounts(ctx, time.Now().Add(-time.Second)))
+	pc, err := s.PeerCounts(ctx)
+	require.NoError(t, err)
+	assert.Len(t, pc, 3)
+
+	sf := routestore.SeriesFilter{Family: "ipv4-unicast", Collector: "col-1", PeerID: "peer-a", From: time.Now().Add(-10 * time.Minute), To: time.Now(), Step: time.Minute}
+	churn, err := s.Churn(ctx, sf)
+	require.NoError(t, err)
+	var ann, wd uint64
+	for _, p := range churn {
+		ann, wd = ann+p.Announces, wd+p.Withdraws
+	}
+	assert.Equal(t, []uint64{4, 3}, []uint64{ann, wd})
+	assert.GreaterOrEqual(t, len(churn), 10, "quiet intervals are present")
+	sizes, err := s.Sizes(ctx, sf)
+	require.NoError(t, err)
+	require.Len(t, sizes, 1)
+	assert.Equal(t, uint64(1), sizes[0].Routes)
+
+	for d, want := range map[routestore.Distribution]routestore.Bucket{
+		routestore.DistOriginAS: {Key: "65002", Count: 3}, routestore.DistTransitAS: {Key: "65001", Count: 3},
+		routestore.DistNextHop: {Key: "192.0.2.1", Count: 3}, routestore.DistCommunity: {Key: "no-export", Count: 1},
+		routestore.DistRouteTarget: {Key: "65000:100", Count: 1}, routestore.DistPrefixLength: {Key: "0", Count: 1},
+		routestore.DistPathLength: {Key: "2", Count: 3}, routestore.DistEVPNType: {Key: "5", Count: 1}, routestore.DistVNI: {Key: "50001", Count: 1},
+	} {
+		b, err := s.Distribution(ctx, d, "", 5)
+		require.NoError(t, err, d)
+		require.NotEmpty(t, b, d)
+		assert.Equal(t, want, b[0], d)
+	}
+	b, err := s.Distribution(ctx, routestore.DistPrefixLength, "vpnv4", 5)
+	require.NoError(t, err)
+	assert.Equal(t, []routestore.Bucket{{Key: "8", Count: 1}}, b)
+	_, err = s.Distribution(ctx, "nope", "", 5)
+	require.Error(t, err)
+
+	fl, err := s.Flappers(ctx, now.Add(-time.Second), 3, 10)
+	require.NoError(t, err)
+	require.Len(t, fl, 1)
+	assert.Equal(t, uint64(6), fl[0].Changes)
+
+	tu, err := s.RouteTargets(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, tu, 2)
+	assert.Equal(t, []string{"65000:1"}, tu[0].RDs)
+	m, err := s.Members(ctx, []string{"65000:101"})
+	require.NoError(t, err)
+	require.Len(t, m, 1)
+	assert.Equal(t, []uint32{77}, m[0].Labels)
+	assert.Equal(t, []string{"65000:100", "65000:101"}, m[0].RouteTargets)
+	m, err = s.Members(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, m)
+
+	cov, err := s.Coverage(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(9), cov.Events)
+}
+
+func TestOpenErrors(t *testing.T) {
+	_, err := routestore.Open(context.Background(), "::bad")
+	require.Error(t, err)
+	_, err = routestore.Open(context.Background(), "clickhouse://u:hunter2@127.0.0.1:1/x")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "hunter2")
+	s := testdb.Routes(t)
+	require.Error(t, s.Migrate(context.Background(), 0))
+	require.NoError(t, s.Migrate(context.Background(), 30), "migrations can run again")
+	require.NoError(t, s.Ping(context.Background()))
+}

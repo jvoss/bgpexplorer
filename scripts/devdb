@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Start, stop or describe the throwaway databases used by integration tests.
+set -euo pipefail
+CH=bgpx-test-clickhouse PG=bgpx-test-postgres
+case "${1:-up}" in
+up)
+  docker inspect "$CH" >/dev/null 2>&1 || docker run -d --name "$CH" -p 127.0.0.1:19000:9000 \
+    -e CLICKHOUSE_USER=bgpx -e CLICKHOUSE_PASSWORD=test -e CLICKHOUSE_DB=bgpx --ulimit nofile=262144 \
+    --tmpfs /var/log/clickhouse-server clickhouse/clickhouse-server:25.8-alpine >/dev/null
+  docker inspect "$PG" >/dev/null 2>&1 || docker run -d --name "$PG" -p 127.0.0.1:15433:5432 \
+    -e POSTGRES_USER=bgpx -e POSTGRES_PASSWORD=test -e POSTGRES_DB=bgpx --tmpfs /var/lib/postgresql/data \
+    postgres:17-alpine -c fsync=off >/dev/null
+  for _ in $(seq 60); do
+    if docker exec "$CH" clickhouse-client -u bgpx --password test -q 'SELECT 1' >/dev/null 2>&1 &&
+      docker exec "$PG" pg_isready -h 127.0.0.1 -U bgpx >/dev/null 2>&1; then exit 0; fi
+    sleep 1
+  done
+  echo "databases did not become ready" >&2; exit 1 ;;
+down) docker rm -f "$CH" "$PG" >/dev/null 2>&1 || true ;;
+env)
+  echo 'export BGPX_TEST_CLICKHOUSE=clickhouse://bgpx:test@127.0.0.1:19000/bgpx'
+  echo 'export BGPX_TEST_POSTGRES=postgres://bgpx:test@127.0.0.1:15433/bgpx?sslmode=disable' ;;
+*) echo "usage: $0 up|down|env" >&2; exit 2 ;;
+esac
