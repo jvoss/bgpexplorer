@@ -166,12 +166,15 @@ type Flapper struct {
 }
 
 // Flappers ranks destinations by number of changes since a time.
+// A session reset withdraws and announces every route once. That says nothing
+// about the route, so it does not count.
 func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, limit int) ([]Flapper, error) {
 	q := newQuery()
 	t := q.u64(nanos(since))
-	sql := fmt.Sprintf(`SELECT family, nlri, rd, max(n) AS changes, sum(w) AS withdraws,
+	sql := fmt.Sprintf(`SELECT family, nlri, rd, toUInt64(max(n)) AS changes, toUInt64(sum(greatest(w, 0))) AS withdraws,
 		  uniqExact(view) AS peers, max(m) AS last
-		FROM (SELECT family, nlri, rd, count() AS n, countIf(withdrawn = 1) AS w, max(ts) AS m,
+		FROM (SELECT family, nlri, rd, uniqExact(session_id) - 1 AS resets, toInt64(count()) - 2 * resets AS n,
+		        toInt64(countIf(withdrawn = 1)) - resets AS w, max(ts) AS m,
 		        any((router_name, rib, peer_addr, peer_rd)) AS view
 		      FROM route_events WHERE seq >= %s
 		      GROUP BY family, nlri, rd, collector, peer_id, path_id HAVING n >= %s)

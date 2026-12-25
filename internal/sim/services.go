@@ -94,8 +94,13 @@ func NewServices() *Services {
 			}
 		}
 		a := &Attrs{NextHop: leaf(l), LocalPref: 100, Originator: leaf(l), Ext: []bgp.ExtendedCommunityInterface{rt(50001), vxlan, routerMAC(l)}}
-		none := bgp.EthernetSegmentIdentifier{Type: bgp.ESI_ARBITRARY, Value: make([]byte, 9)}
-		s.add("", Route{bgp.RF_EVPN, must(bgp.NewEVPNIPPrefixRoute(rd(leaf(l), 501), none, 0, 24, netip.AddrFrom4([4]byte{10, 60, byte(l), 0}), ip("0.0.0.0"), 50001)), a})
+		for n := range 16 { // Networks behind each leaf.
+			s.add("", prefixRoute(rd(leaf(l), 501), netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 60, byte(16*(l-1) + n), 0}), 24), 50001, a)) //nolint:gosec // small
+		}
+		s.add("", prefixRoute(rd(leaf(l), 501), netip.MustParsePrefix(fmt.Sprintf("2001:db8:60:%d::/64", l)), 50001, a))
+		if l <= 2 { // The border leaves lead out of the data center.
+			s.add("", prefixRoute(rd(leaf(l), 501), netip.MustParsePrefix("0.0.0.0/0"), 50001, a))
+		}
 	}
 	// One server multihomed to leaf 1 and 2.
 	esi := bgp.EthernetSegmentIdentifier{Type: bgp.ESI_ARBITRARY, Value: []byte{0, 0, 0, 0, 0, 0, 0, 1, 2}}
@@ -108,6 +113,16 @@ func NewServices() *Services {
 	s.add("mover@1", s.host(leaf(1), 10010, blueMAC, ip("10.50.10.200"), 0))
 	s.add("mover@3", Route{bgp.RF_EVPN, s.host(leaf(3), 10010, blueMAC, ip("10.50.10.200"), 0).NLRI, nil})
 	return s
+}
+
+// prefixRoute is an EVPN route of type 5, which carries an IP prefix.
+func prefixRoute(rd bgp.RouteDistinguisherInterface, p netip.Prefix, vni uint32, a *Attrs) Route {
+	gw := netip.IPv4Unspecified()
+	if p.Addr().Is6() {
+		gw = netip.IPv6Unspecified()
+	}
+	none := bgp.EthernetSegmentIdentifier{Type: bgp.ESI_ARBITRARY, Value: make([]byte, 9)}
+	return Route{bgp.RF_EVPN, must(bgp.NewEVPNIPPrefixRoute(rd, none, 0, uint8(p.Bits()), p.Addr(), gw, vni)), a} //nolint:gosec // at most 128
 }
 
 func routerMAC(l int) *bgp.RouterMacExtended {

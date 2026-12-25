@@ -31,13 +31,14 @@ func (s *Server) registerRoutes(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/routes/router", "router-view", "How one router decides, with every path it received", "Routes", s.routerView)
 	add(api, auth.Viewer, http.MethodGet, "/routes/destinations", "search-destinations", "Search routes, one entry for each destination", "Routes", s.searchDestinations)
 	add(api, auth.Viewer, http.MethodGet, "/routes/history", "route-history", "Changes grouped by what happened, however many routers took part", "Routes", s.history)
+	add(api, auth.Viewer, http.MethodGet, "/search/suggestions", "suggest", "Complete the word being typed into a search", "Routes", s.suggest)
 	add(api, auth.Viewer, http.MethodGet, "/events", "events", "Route changes, newest first", "Routes", s.events)
 	add(api, auth.Viewer, http.MethodGet, "/diff", "diff", "What differs between two points in time", "Routes", s.diff)
 }
 
 // QueryInput is embedded by operations that take a search.
 type QueryInput struct {
-	Q      string `query:"q" maxLength:"1000" doc:"Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, peer:NAME or path:\"^65001\". All terms must match" example:"within:10.0.0.0/8 rt:65000:100"`
+	Q      string `query:"q" maxLength:"1000" doc:"Search terms, such as 10.0.0.0/8, AS65000, rt:65000:100, vrf:NAME, location:NAME, router:NAME or path:\"^65001\". All terms must match" example:"within:10.0.0.0/8 rt:65000:100"`
 	Family string `query:"family" maxLength:"40" doc:"Address family"`
 }
 
@@ -63,10 +64,7 @@ func (s *Server) standbys(ctx context.Context, at time.Time) ([]routestore.View,
 }
 
 func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter, error) {
-	f, err := search.Parse(in.Q, func(name string) ([]string, error) {
-		v, err := s.vrfByName(ctx, name)
-		return v.Import, err
-	})
+	f, err := search.Parse(in.Q, search.Catalog(ctx, s.meta))
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +248,7 @@ type lookupIn struct {
 }
 
 func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destination]], error) {
-	f, err := search.Parse("lookup:"+strings.ReplaceAll(in.Address, " ", ""), nil)
+	f, err := search.Parse("lookup:"+strings.ReplaceAll(in.Address, " ", ""), search.Lookup{})
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -434,12 +432,13 @@ func (s *Server) diff(ctx context.Context, in *diffIn) (*out[list[routestore.Cha
 
 // ViewsInput names a destination in one routing table.
 type ViewsInput struct {
-	Address string    `query:"address" maxLength:"64" doc:"IP address or prefix. Each router uses its own longest match"`
-	VRF     string    `query:"vrf" maxLength:"100" doc:"Look in this VRF of the catalog instead of the global table"`
-	Family  string    `query:"family" maxLength:"40" doc:"With nlri: compare one exact route instead of an address"`
-	NLRI    string    `query:"nlri" maxLength:"400"`
-	RD      string    `query:"rd" maxLength:"64"`
-	At      time.Time `query:"at"`
+	Address  string    `query:"address" maxLength:"64" doc:"IP address or prefix. Each router uses its own longest match"`
+	VRF      string    `query:"vrf" maxLength:"100" doc:"Look in this VRF of the catalog instead of the global table"`
+	Location string    `query:"location" maxLength:"100" doc:"Only the routers at this location"`
+	Family   string    `query:"family" maxLength:"40" doc:"With nlri: compare one exact route instead of an address"`
+	NLRI     string    `query:"nlri" maxLength:"400"`
+	RD       string    `query:"rd" maxLength:"64"`
+	At       time.Time `query:"at"`
 }
 
 var (
@@ -502,6 +501,11 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 		return len(p.Families) > 0 && !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
 	})
 	res := perspective.Build(rs, ps)
+	if in.Location != "" {
+		if res.At(in.Location); len(res.Routers) == 0 {
+			return nil, huma.Error422UnprocessableEntity("No router that carries this kind of route is at this location.")
+		}
+	}
 	return &res, nil
 }
 
@@ -579,7 +583,7 @@ func (s *Server) viewFilter(ctx context.Context, in *ViewsInput) (*routestore.Fi
 		}
 		return &routestore.Filter{Families: []string{in.Family}, NLRI: in.NLRI, RD: in.RD}, nil
 	}
-	f, err := search.Parse("covering:"+strings.ReplaceAll(in.Address, " ", ""), nil)
+	f, err := search.Parse("covering:"+strings.ReplaceAll(in.Address, " ", ""), search.Lookup{})
 	if err != nil {
 		return nil, err
 	}

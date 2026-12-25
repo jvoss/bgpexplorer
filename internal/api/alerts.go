@@ -10,6 +10,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/search"
 )
 
 const maxRules = 200
@@ -76,10 +77,7 @@ type RuleBody struct {
 
 func (s *Server) saveRule(ctx context.Context, id int64, in *RuleInput) (*out[metastore.AlertRule], error) {
 	r := metastore.AlertRule{ID: id, Name: in.Name, Enabled: in.Enabled, Source: in.Source, Selector: in.Selector, DestinationID: in.DestinationID, CreatedBy: caller(ctx).Name}
-	err := alert.CheckRule(&r, func(name string) ([]string, error) {
-		v, err := s.vrfByName(ctx, name)
-		return v.Import, err
-	})
+	err := alert.CheckRule(&r, search.Catalog(ctx, s.meta))
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}

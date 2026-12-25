@@ -62,7 +62,7 @@ type Hop struct {
 // View is one router's answer.
 type View struct {
 	Router       string             `json:"router" doc:"Name"`
-	Site         string             `json:"site,omitempty"`
+	Location     string             `json:"location,omitempty"`
 	Addresses    []string           `json:"addresses"`
 	Collectors   []string           `json:"collectors"`
 	Up           bool               `json:"up" doc:"Whether any session with the router is up now"`
@@ -85,6 +85,20 @@ type Group struct {
 type Result struct {
 	Routers []View  `json:"routers"`
 	Exits   []Group `json:"exits" doc:"Largest group first. More than one means routers disagree"`
+}
+
+// At narrows the result to the routers at one location.
+func (r *Result) At(location string) {
+	r.Routers = slices.DeleteFunc(r.Routers, func(v View) bool { return !strings.EqualFold(v.Location, location) })
+	here := map[string]bool{}
+	for i := range r.Routers {
+		here[r.Routers[i].Router] = true
+	}
+	for i := range r.Exits {
+		r.Exits[i].Routers = slices.DeleteFunc(r.Exits[i].Routers, func(n string) bool { return !here[n] })
+	}
+	r.Exits = slices.DeleteFunc(r.Exits, func(g Group) bool { return len(g.Routers) == 0 })
+	slices.SortStableFunc(r.Exits, func(a, b Group) int { return cmp.Compare(len(b.Routers), len(a.Routers)) })
 }
 
 type node struct {
@@ -118,7 +132,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 		p := &peers[i]
 		n := get(p.RouterName, p.Router, p.Collector)
 		n.Up = n.Up || p.Up
-		n.Site = cmp.Or(n.Site, p.Site)
+		n.Location = cmp.Or(n.Location, p.Location)
 		for _, a := range p.Addresses {
 			n.own(a)
 		}
@@ -146,6 +160,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 	for _, k := range sortedKeys(nodes) {
 		n := nodes[k]
 		n.follow(owners)
+		n.Location = cmp.Or(n.Location, LocationOf(k))
 		res.Routers = append(res.Routers, n.View)
 		i := slices.IndexFunc(res.Exits, func(g Group) bool { return g.Exit == n.Exit })
 		if i < 0 {

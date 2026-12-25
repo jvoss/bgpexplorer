@@ -47,7 +47,7 @@ func TestFleet(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"sf-edge7": "19 of 20 routers at sf use another exit", "sg-edge3": "No route, while 399 of 400 routers have one"}, odd)
 	r := f.Routers[1]
-	assert.Equal(t, "sa", r.Site)
+	assert.Equal(t, "sa", r.Location)
 	assert.Equal(t, []string{"sa-edge0"}, r.Via)
 	assert.Equal(t, time.Unix(1, 0), r.ChangedAt)
 }
@@ -57,11 +57,11 @@ func TestSites(t *testing.T) {
 	for i, name := range []string{"ams2-edge1", "cr1.fra2.example.net", "core.example", "10", "2001:db8::1"} {
 		peers = append(peers, peer(name, fmt.Sprintf("10.0.0.%d", i+1)))
 	}
-	peers = append(peers, metastore.Peer{RouterName: "x1", Router: "10.0.0.9", Site: "Berlin"})
+	peers = append(peers, metastore.Peer{RouterName: "x1", Router: "10.0.0.9", Location: "Berlin"})
 	res := perspective.Build(nil, peers)
 	got := map[string]string{}
 	for _, r := range res.Fleet().Routers {
-		got[r.Router] = r.Site
+		got[r.Router] = r.Location
 		assert.Equal(t, -1, r.Path)
 	}
 	assert.Equal(t, map[string]string{"ams2-edge1": "ams", "cr1.fra2.example.net": "fra", "core.example": "core", "10": "", "2001:db8::1": "", "x1": "Berlin"}, got)

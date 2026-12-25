@@ -47,7 +47,9 @@ const (
 type Router struct {
 	Name   string
 	Prefix netip.Prefix
-	Site   string
+	// Location says where the router stands. Left empty, Places decides.
+	Location string
+	Places   speaker.Places
 	// Addresses the router uses as next hop, besides its own.
 	Addresses []netip.Addr
 }
@@ -187,6 +189,7 @@ func (s *Station) match(addr netip.Addr) (Router, bool) {
 			best, found = r, true
 		}
 	}
+	best.Location, best.Places = cmp.Or(best.Location, best.Places.Find(addr)), nil
 	return best, found
 }
 
@@ -206,13 +209,13 @@ type rib struct {
 
 // monitor is the state of one BMP session.
 type monitor struct {
-	handler speaker.Handler
-	log     *slog.Logger
-	router  netip.Addr
-	name    string
-	named   bool
-	site    string
-	known   []string // Other addresses of the router.
+	handler  speaker.Handler
+	log      *slog.Logger
+	router   netip.Addr
+	name     string
+	named    bool
+	location string
+	known    []string // Other addresses of the router.
 	// up holds the parameters learned from Peer Up, which apply to every RIB
 	// view of that peer. A view becomes a peer when its first route arrives.
 	up   map[ribKey]*rib
@@ -234,7 +237,7 @@ func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) 
 		known[i] = a.String()
 	}
 	return &monitor{
-		known: known, site: r.Site,
+		known: known, location: r.Location,
 		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
 		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{}, refused: map[ribKey]bool{},
 	}
@@ -446,7 +449,7 @@ func (m *monitor) open(key ribKey, r *rib) {
 func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
 	p := &pb.Peer{
 		Source: "bmp", Router: m.router.String(), RouterName: m.name, Address: key.addr.String(),
-		Asn: ph.PeerAS, Rib: key.rib, Addresses: m.known, Site: m.site,
+		Asn: ph.PeerAS, Rib: key.rib, Addresses: m.known, Location: m.location,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	if !key.addr.IsValid() || key.addr.IsUnspecified() {

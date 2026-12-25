@@ -6,6 +6,7 @@
 package speaker
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -30,7 +31,8 @@ type Neighbor struct {
 	LocalASN    uint32       // Zero uses the speaker's ASN.
 	Password    string       // TCP MD5 (RFC 2385).
 	Families    []bgp.Family
-	Site        string
+	Location    string // Where the router stands. Left empty, Places decides.
+	Places      Places
 	Addresses   []netip.Addr // Other addresses the router uses as next hop.
 	AddPath     bool
 	HoldTime    time.Duration
@@ -117,5 +119,25 @@ func match(neighbors []Neighbor, addr netip.Addr) (Neighbor, bool) {
 	if best < 0 {
 		return Neighbor{}, false
 	}
-	return neighbors[best], true
+	return neighbors[best].at(addr), true
+}
+
+// Places tells where routers stand by the address they connect from.
+type Places map[netip.Prefix]string
+
+// Find returns the name for the most specific range that holds an address.
+func (p Places) Find(addr netip.Addr) string {
+	name, bits := "", -1
+	for r, n := range p {
+		if r.Contains(addr) && r.Bits() > bits {
+			name, bits = n, r.Bits()
+		}
+	}
+	return name
+}
+
+// at settles where the router with this address stands.
+func (n Neighbor) at(addr netip.Addr) Neighbor {
+	n.Location, n.Places = cmp.Or(n.Location, n.Places.Find(addr)), nil
+	return n
 }

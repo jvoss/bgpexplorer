@@ -30,7 +30,8 @@ type Filter struct {
 	RD        string
 	Collector string
 	PeerID    string
-	Router    string // Address or name.
+	Router    string   // Address or name.
+	Routers   []string // Any of these addresses.
 	RIB       string
 
 	EVPNType     uint8
@@ -89,6 +90,9 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	if f.Router != "" {
 		p := q.str(f.Router)
 		add("(router = " + p + " OR router_name = " + p + " OR peer_addr = " + p + ")")
+	}
+	if len(f.Routers) > 0 {
+		add("router IN (" + q.list(f.Routers) + ")")
 	}
 	if f.EVPNType != 0 {
 		add("evpn_type = " + q.u32(uint32(f.EVPNType)))

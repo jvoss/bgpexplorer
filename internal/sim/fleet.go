@@ -27,9 +27,10 @@ func FleetRouter(i int) (name string, id netip.Addr) {
 	return fmt.Sprintf("%s-pe%d", c.code, i/len(cities)+1), netip.AddrFrom4([4]byte{10, 255, byte(16 + i>>8&15), byte(i & 255)})
 }
 
-// FleetSource is the address the i-th extra router connects from.
+// FleetSource is the address the i-th extra router connects from. Every city
+// has a range of its own, 127.0.16.0/24 upward.
 func FleetSource(i int) netip.Addr {
-	return netip.AddrFrom4([4]byte{127, 0, byte(16 + i>>8&15), byte(i & 255)})
+	return netip.AddrFrom4([4]byte{127, 0, byte(16 + i%len(cities)), byte(i/len(cities) + 1)})
 }
 
 // fleet adds many routers that take their routes from the sites, which is how
@@ -67,7 +68,8 @@ func Customers(n int) []metastore.VRF {
 	return out
 }
 
-// customerRoutes gives each customer VPN between two and nine sites.
+// customerRoutes gives each customer VPN between two and nine sites. Half of
+// them use EVPN prefix routes, the others VPNv4.
 func (s *Services) customerRoutes(vpns, routers int) {
 	if routers == 0 {
 		return
@@ -79,8 +81,13 @@ func (s *Services) customerRoutes(vpns, routers int) {
 			p := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(site), byte(i), 0}), 24)
 			label := uint32(100000 + i)
 			rd := must(bgp.NewRouteDistinguisherIPAddressAS(pe, uint16(1000+i)))
-			s.add("", Route{bgp.RF_IPv4_VPN, must(bgp.NewLabeledVPNIPAddrPrefix(p, *bgp.NewMPLSLabelStack(label), rd)),
-				&Attrs{NextHop: pe, LocalPref: 100, Originator: pe, Ext: []bgp.ExtendedCommunityInterface{rt(label)}}})
+			a := &Attrs{NextHop: pe, LocalPref: 100, Originator: pe, Ext: []bgp.ExtendedCommunityInterface{rt(label)}}
+			if i%2 == 0 {
+				a.Ext = append(a.Ext, bgp.NewEncapExtended(bgp.TUNNEL_TYPE_VXLAN), routerMAC(site+1))
+				s.add("", prefixRoute(rd, p, label, a))
+				continue
+			}
+			s.add("", Route{bgp.RF_IPv4_VPN, must(bgp.NewLabeledVPNIPAddrPrefix(p, *bgp.NewMPLSLabelStack(label), rd)), a})
 		}
 	}
 }

@@ -67,21 +67,24 @@ func (l Lab) collector(i int, city, keys string) error {
 	c.BGP.ASN, c.BGP.RouterID = ASN, fmt.Sprintf("10.255.0.%d", 251+i)
 	c.BGP.Listen = []string{fmt.Sprintf("0.0.0.0:%d", []int{179, 1179}[i])}
 	add := func(name string, src netip.Addr, more ...string) {
-		c.BGP.Neighbors = append(c.BGP.Neighbors, collector.Neighbor{Name: name, Site: siteName(name), Address: src.String(), ASN: ASN, Addresses: more})
+		c.BGP.Neighbors = append(c.BGP.Neighbors, collector.Neighbor{Name: name, Location: siteName(name), Address: src.String(), ASN: ASN, Addresses: more})
 	}
 	for n, s := range sites {
 		src := netip.AddrFrom4([4]byte{127, 0, 1, byte(n + 1)})
 		add(s.name, src, fmt.Sprintf("2001:db8:ffff::aff:%d", n+1))
 		if i == 0 && n < 2 {
-			c.BMP.Routers = append(c.BMP.Routers, collector.BMPRouter{Name: s.name, Site: siteName(s.name), Address: src.String()})
+			c.BMP.Routers = append(c.BMP.Routers, collector.BMPRouter{Name: s.name, Location: siteName(s.name), Address: src.String()})
 		}
 	}
 	add("rr1", ip("127.0.1.10"))
 	if i == 0 {
 		c.BMP.Listen = "0.0.0.0:11019"
-		for n := range l.Fleet {
-			name, _ := FleetRouter(n)
-			add(name, FleetSource(n))
+		// The fleet comes from one range. Its routers bring their own names, and
+		// the range they connect from tells where they are.
+		c.BGP.Neighbors = append(c.BGP.Neighbors, collector.Neighbor{Address: "127.0.16.0/20", ASN: ASN}, collector.Neighbor{Address: "127.0.32.0/20", ASN: ASN})
+		c.Locations = map[string][]string{}
+		for n, x := range cities {
+			c.Locations[siteNames[x.code]] = []string{fmt.Sprintf("127.0.%d.0/24", 16+n)}
 		}
 	}
 	b, err := yaml.Marshal(&c)

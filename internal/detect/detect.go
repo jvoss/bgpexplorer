@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -281,21 +282,37 @@ func (d *Detector) hygiene(ctx context.Context, p *pass) error {
 	return err
 }
 
+var evpnIP = regexp.MustCompile(`^\[5\]:\[\d+\]:\[(\d+)\]:\[(.+)\]$|^\[2\]:\[\d+\]:\[48\]:\[([^\]]+)\](?::\[\d+\]:\[(.+)\])?$`)
+
+// plain writes EVPN routes for IP prefixes and hosts the way people say them.
+func plain(nlri string) string {
+	switch m := evpnIP.FindStringSubmatch(nlri); {
+	case m == nil:
+		return nlri
+	case m[2] != "":
+		return m[2] + "/" + m[1]
+	case m[4] != "":
+		return m[4] + " (" + m[3] + ")"
+	default:
+		return m[3]
+	}
+}
+
 func (d *Detector) flapping(ctx context.Context, p *pass) error {
 	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, 200)
 	for _, f := range fs {
 		p.add(metastore.Anomaly{Kind: KindFlapping, Severity: Warning, Family: f.Family, NLRI: f.NLRI, RD: f.RD,
-			Title: fmt.Sprintf("%s changed %d times in %d minutes", f.NLRI, f.Changes, int(d.cfg.FlapWindow.Minutes()))},
+			Title: fmt.Sprintf("%s changed %d times in %d minutes", plain(f.NLRI), f.Changes, int(d.cfg.FlapWindow.Minutes()))},
 			map[string]any{"changes": f.Changes, "withdrawals": f.Withdraws, "peers": f.Peers}, f.Family, f.RD, f.NLRI)
 	}
 	return err
 }
 
-// settling reports a peer whose session is new, when its table is expected to
-// change size quickly.
+// settling reports a peer whose session is down or new, when its table is
+// expected to change. The session has its own anomaly.
 func (p *pass) settling(collector, id string) bool {
 	x, ok := p.peers[collector+"/"+id]
-	return ok && x.Up && p.to.Sub(x.Since) < 15*time.Minute
+	return ok && (!x.Up || p.to.Sub(x.Since) < 15*time.Minute)
 }
 
 func (d *Detector) storms(ctx context.Context, p *pass) error {
@@ -331,7 +348,7 @@ func (d *Detector) sizes(ctx context.Context, p *pass) error {
 func (d *Detector) defaults(ctx context.Context, p *pass) error {
 	ds, err := d.routes.LostDefaults(ctx, p.from, p.to)
 	for _, x := range ds {
-		if p.repeated(x.Collector, x.PeerID) {
+		if p.repeated(x.Collector, x.PeerID) || p.settling(x.Collector, x.PeerID) {
 			continue
 		}
 		p.add(metastore.Anomaly{Kind: KindDefaultLost, Severity: Warning, Family: x.Family, NLRI: x.NLRI, RD: x.RD, Collector: x.Collector, PeerID: x.PeerID,

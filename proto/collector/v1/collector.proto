@@ -60,7 +60,7 @@ message Peer {
   uint32 local_asn = 11;
   repeated string families = 12;
   repeated string addresses = 13; // Other addresses of the router, such as loopbacks.
-  string site = 14;               // Where the router stands, from the configuration.
+  string location = 14;           // Where the router stands, from the configuration.
 }
 
 message Route {

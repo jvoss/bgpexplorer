@@ -2,6 +2,7 @@ package speaker
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +10,9 @@ import (
 	"math/bits"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -218,6 +221,7 @@ type remoteCaps struct {
 	families []bgp.Family
 	addPath  map[bgp.Family]bool
 	as4, ext bool
+	host     string // From the hostname capability.
 }
 
 func parseOpen(o *bgp.BGPOpen) remoteCaps {
@@ -237,6 +241,8 @@ func parseOpen(o *bgp.BGPOpen) remoteCaps {
 				rc.asn, rc.as4 = v.CapValue, true
 			case *bgp.CapExtendedMessage:
 				rc.ext = true
+			case *bgp.CapFQDN:
+				rc.host = hostname(v)
 			case *bgp.CapAddPath:
 				for _, t := range v.Tuples {
 					rc.addPath[t.Family] = t.Mode&bgp.BGP_ADD_PATH_SEND != 0
@@ -248,6 +254,19 @@ func parseOpen(o *bgp.BGPOpen) remoteCaps {
 		rc.families = []bgp.Family{bgp.RF_IPv4_UC}
 	}
 	return rc
+}
+
+var hostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$`)
+
+// hostname returns the name from the hostname capability, unless it is one
+// that several routers would share.
+func hostname(c *bgp.CapFQDN) string {
+	switch h := c.HostName; {
+	case !hostPattern.MatchString(h), strings.EqualFold(h, "localhost"), strings.EqualFold(h, "router"):
+		return ""
+	default:
+		return h
+	}
 }
 
 func (s *session) negotiate(o *bgp.BGPOpen) error {
@@ -286,13 +305,14 @@ func (s *session) negotiate(o *bgp.BGPOpen) error {
 	if len(names) == 0 {
 		return bgp.NewMessageError(code, bgp.BGP_ERROR_SUB_UNSUPPORTED_CAPABILITY, nil, "no address family in common")
 	}
-	name := s.neighbor.Name
-	if name == "" || !s.neighbor.Prefix.IsSingleIP() {
-		name = s.addr.String()
+	// A range has no name of its own. Its routers can introduce themselves.
+	name := cmp.Or(rc.host, s.addr.String())
+	if s.neighbor.Name != "" && s.neighbor.Prefix.IsSingleIP() {
+		name = s.neighbor.Name
 	}
 	s.peer = &pb.Peer{
 		Source: "bgp", Router: s.addr.String(), RouterName: name, Address: s.addr.String(),
-		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses), Site: s.neighbor.Site,
+		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses), Location: s.neighbor.Location,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	peerid.Assign(s.peer)

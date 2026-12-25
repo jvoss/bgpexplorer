@@ -275,7 +275,7 @@ func ip(s string) netip.Addr { return netip.MustParseAddr(s) }
 
 func (r *Router) open() *bgp.BGPMessage {
 	caps := make([]bgp.ParameterCapabilityInterface, 0, 2+len(r.Families))
-	caps = append(caps, bgp.NewCapFourOctetASNumber(r.ASN), bgp.NewCapRouteRefresh())
+	caps = append(caps, bgp.NewCapFourOctetASNumber(r.ASN), bgp.NewCapRouteRefresh(), bgp.NewCapFQDN(r.Name, ""))
 	for _, f := range r.Families {
 		caps = append(caps, bgp.NewCapMultiProtocol(f))
 	}

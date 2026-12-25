@@ -267,7 +267,9 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		_ = conn.Close()
 		return nil
 	}
-	if !dialed {
+	if dialed {
+		n = n.at(addr)
+	} else {
 		if n, ok = match(s.cfg.Neighbors, addr); !ok {
 			s.log.Warn("refused connection from unconfigured address", "peer", addr)
 			_ = conn.Close()

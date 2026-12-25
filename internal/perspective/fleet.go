@@ -14,7 +14,7 @@ import (
 // Summary is one router's answer in brief. A fleet has hundreds of them.
 type Summary struct {
 	Router    string    `json:"router"`
-	Site      string    `json:"site" doc:"From the collector configuration, or else the start of the router's name"`
+	Location  string    `json:"location" doc:"From the collector configuration, or else the start of the router's name"`
 	Up        bool      `json:"up"`
 	Basis     Basis     `json:"basis" enum:"loc-rib,advertised,estimated,none"`
 	Prefix    string    `json:"prefix,omitempty"`
@@ -46,9 +46,9 @@ type Fleet struct {
 	Paths   []PathUse `json:"paths" doc:"Distinct paths in use, most used first"`
 }
 
-// siteOf guesses a site from a router name: "ams-edge1" and "ams2" stand in
+// LocationOf guesses a location from a router name: "ams-edge1" and "ams2" stand in
 // ams, and "cr1.ams2.example.net" in ams.
-func siteOf(name string) string {
+func LocationOf(name string) string {
 	first, rest, dotted := strings.Cut(name, ".")
 	if dotted && !strings.Contains(first, "-") {
 		if second, _, more := strings.Cut(rest, "."); more {
@@ -84,10 +84,7 @@ func (r *Result) Fleet() Fleet {
 	paths := map[string]int{}
 	for i := range r.Routers {
 		v := &r.Routers[i]
-		s := Summary{Router: v.Router, Site: v.Site, Up: v.Up, Basis: v.Basis, Prefix: v.Prefix, Exit: exits[v.Exit], Path: -1, Via: []string{}, Paths: len(v.Selected)}
-		if s.Site == "" {
-			s.Site = siteOf(v.Router)
-		}
+		s := Summary{Router: v.Router, Location: v.Location, Up: v.Up, Basis: v.Basis, Prefix: v.Prefix, Exit: exits[v.Exit], Path: -1, Via: []string{}, Paths: len(v.Selected)}
 		for _, h := range v.Trail[min(1, len(v.Trail)):] {
 			s.Via = append(s.Via, h.Router)
 		}
@@ -137,12 +134,12 @@ func (f *Fleet) sortPaths() {
 
 // A few routers have no usual behavior to stand out from.
 const (
-	minSite  = 3
-	minFleet = 8
+	minLocation = 3
+	minFleet    = 8
 )
 
 // markOdd finds routers that differ from what nearly all their neighbors do:
-// those at the same site for the exit, and the whole fleet for having a route.
+// those at the same location for the exit, and the whole fleet for having a route.
 func (f *Fleet) markOdd() {
 	type tally struct {
 		n     int
@@ -156,10 +153,10 @@ func (f *Fleet) markOdd() {
 			continue
 		}
 		routed++
-		t := sites[r.Site]
+		t := sites[r.Location]
 		if t == nil {
 			t = &tally{exits: map[int]int{}}
-			sites[r.Site] = t
+			sites[r.Location] = t
 		}
 		t.n++
 		t.exits[r.Exit]++
@@ -167,7 +164,7 @@ func (f *Fleet) markOdd() {
 	for i := range f.Routers {
 		r := &f.Routers[i]
 		kind := f.Exits[r.Exit].Kind
-		t := sites[r.Site]
+		t := sites[r.Location]
 		switch {
 		case kind == ExitLoop:
 			r.Odd = "Traffic loops"
@@ -177,10 +174,10 @@ func (f *Fleet) markOdd() {
 			}
 		case kind == ExitNoRoute:
 			r.Odd = "Traffic is sent to a router without a route"
-		case r.Site != "" && t.n >= minSite:
+		case r.Location != "" && t.n >= minLocation:
 			for e, n := range t.exits {
 				if e != r.Exit && n*3 >= t.n*2 {
-					r.Odd = fmt.Sprintf("%d of %d routers at %s use another exit", n, t.n, r.Site)
+					r.Odd = fmt.Sprintf("%d of %d routers at %s use another exit", n, t.n, r.Location)
 				}
 			}
 		}

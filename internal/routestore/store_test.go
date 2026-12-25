@@ -452,3 +452,17 @@ func TestFleetQueries(t *testing.T) {
 	require.Len(t, marks, 2)
 	assert.EqualValues(t, 6, marks[0].Routers)
 }
+
+func TestSessionResetsAreNotFlapping(t *testing.T) {
+	s := testdb.Routes(t)
+	ctx, at := t.Context(), time.Now().Add(-time.Minute)
+	for i := range uint64(6) {
+		f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: i + 1}}
+		when := at.Add(time.Duration(i) * time.Second)
+		f.Announce(when, "ipv4-unicast", "", "10.0.0.0/24")
+		require.NoError(t, s.Sweep(ctx, "col-1", "p", "", i+2, uint64(when.Add(time.Second/2).UnixNano()), false))
+	}
+	fl, err := s.Flappers(ctx, at.Add(-time.Minute), 3, 10)
+	require.NoError(t, err)
+	assert.Empty(t, fl, "the session flaps, not the route")
+}

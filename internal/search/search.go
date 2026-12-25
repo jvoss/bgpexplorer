@@ -6,6 +6,7 @@
 package search
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
 )
@@ -33,11 +35,37 @@ func (e *Error) Error() string { return e.msg }
 
 func bad(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
 
-// ErrUnknownVRF is returned by a VRFTargets lookup for a name not in the catalog.
+// ErrUnknownVRF is returned by a lookup for a name not in the catalog.
 var ErrUnknownVRF = errors.New("unknown VRF")
 
-// VRFTargets returns the import targets of a VRF by name.
-type VRFTargets func(name string) ([]string, error)
+// ErrUnknownLocation is returned by a lookup for a place without routers.
+var ErrUnknownLocation = errors.New("unknown location")
+
+// Lookup resolves the names a query may use.
+type Lookup struct {
+	VRF      func(name string) ([]string, error) // Import targets.
+	Location func(name string) ([]string, error) // Addresses of the routers there.
+}
+
+// Catalog looks names up in the metadata store.
+func Catalog(ctx context.Context, m *metastore.Store) Lookup {
+	return Lookup{
+		VRF: func(name string) ([]string, error) {
+			v, err := m.VRFByName(ctx, name)
+			if errors.Is(err, metastore.ErrNotFound) {
+				return nil, ErrUnknownVRF
+			}
+			return v.Import, err
+		},
+		Location: func(name string) ([]string, error) {
+			rs, err := m.RoutersAt(ctx, name)
+			if err == nil && len(rs) == 0 {
+				err = ErrUnknownLocation
+			}
+			return rs, err
+		},
+	}
+}
 
 var (
 	esiPattern       = regexp.MustCompile(`^(?i)[0-9a-f]{2}(:[0-9a-f]{2}){9}$`)
@@ -46,7 +74,7 @@ var (
 )
 
 // Parse turns a query into a filter.
-func Parse(text string, vrf VRFTargets) (*routestore.Filter, error) {
+func Parse(text string, names Lookup) (*routestore.Filter, error) {
 	f := &routestore.Filter{}
 	if len(text) > MaxLength {
 		return nil, bad("The query is longer than %d characters.", MaxLength)
@@ -72,8 +100,14 @@ func Parse(text string, vrf VRFTargets) (*routestore.Filter, error) {
 		if value == "" {
 			return nil, bad("%s: needs a value.", key)
 		}
-		if strings.EqualFold(key, "vrf") {
-			if err := inVRF(f, value, vrf); err != nil {
+		switch strings.ToLower(key) {
+		case "vrf":
+			if err := inVRF(f, value, names.VRF); err != nil {
+				return nil, err
+			}
+			continue
+		case "location":
+			if err := atLocation(f, value, names.Location); err != nil {
 				return nil, err
 			}
 			continue
@@ -94,7 +128,7 @@ func Parse(text string, vrf VRFTargets) (*routestore.Filter, error) {
 // tableFamilies names the kinds of tables that people think in.
 var tableFamilies = map[string][]string{
 	"global": {"ipv4-unicast", "ipv6-unicast", "ipv4-labeled", "ipv6-labeled"},
-	"vpn":    {"vpnv4", "vpnv6"},
+	"vpn":    {"vpnv4", "vpnv6", "l2vpn-evpn"}, // EVPN carries IP prefixes of VRFs too.
 	"evpn":   {"l2vpn-evpn", "l2vpn-vpls"},
 }
 
@@ -141,7 +175,19 @@ func split(text string) ([]string, error) {
 	return out, nil
 }
 
-func inVRF(f *routestore.Filter, name string, vrf VRFTargets) error {
+func atLocation(f *routestore.Filter, name string, routers func(string) ([]string, error)) error {
+	rs, err := routers(name)
+	if errors.Is(err, ErrUnknownLocation) {
+		return bad("No router is at a location named %q.", name)
+	}
+	if err != nil {
+		return err
+	}
+	f.Routers = append(f.Routers, rs...)
+	return nil
+}
+
+func inVRF(f *routestore.Filter, name string, vrf func(string) ([]string, error)) error {
 	rts, err := vrf(name)
 	if errors.Is(err, ErrUnknownVRF) {
 		return bad("There is no VRF named %q in the catalog.", name)
@@ -187,6 +233,7 @@ var keys = map[string]setter{
 		return nil
 	},
 	"vrf":       nil, // Handled by inVRF, which needs the catalog.
+	"location":  nil, // Handled by atLocation, likewise.
 	"table":     nil, // Handled by limit, once every family is known.
 	"nlri":      text(func(f *routestore.Filter) *string { return &f.NLRI }),
 	"collector": text(func(f *routestore.Filter) *string { return &f.Collector }),

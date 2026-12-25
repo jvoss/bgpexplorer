@@ -298,12 +298,12 @@ func TestSlack(t *testing.T) {
 func TestCheckRule(t *testing.T) {
 	vrf := func(string) ([]string, error) { return nil, search.ErrUnknownVRF }
 	ok := metastore.AlertRule{Source: "route", Selector: metastore.Selector{Query: "AS65000", Events: []string{"withdraw"}}}
-	require.NoError(t, alert.CheckRule(&ok, vrf))
+	require.NoError(t, alert.CheckRule(&ok, search.Lookup{VRF: vrf}))
 	for _, r := range []metastore.AlertRule{{Source: "x"}, {Source: "session", Selector: metastore.Selector{Events: []string{"open"}}}} {
 		var e *alert.Error
-		err := alert.CheckRule(&r, vrf)
+		err := alert.CheckRule(&r, search.Lookup{VRF: vrf})
 		require.ErrorAs(t, err, &e)
 		assert.NotEmpty(t, e.Error())
 	}
-	assert.Error(t, alert.CheckRule(&metastore.AlertRule{Source: "route", Selector: metastore.Selector{Query: "vrf:X"}}, vrf))
+	assert.Error(t, alert.CheckRule(&metastore.AlertRule{Source: "route", Selector: metastore.Selector{Query: "vrf:X"}}, search.Lookup{VRF: vrf}))
 }

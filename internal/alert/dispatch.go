@@ -59,7 +59,7 @@ func NewDispatcher(r *routestore.Store, m *metastore.Store, b *Box, s *Sender, r
 }
 
 // CheckRule validates a rule.
-func CheckRule(r *metastore.AlertRule, vrf search.VRFTargets) error {
+func CheckRule(r *metastore.AlertRule, names search.Lookup) error {
 	known := sourceEvents[r.Source]
 	if known == nil {
 		return bad("The source must be anomaly, session or route.")
@@ -72,7 +72,7 @@ func CheckRule(r *metastore.AlertRule, vrf search.VRFTargets) error {
 	if r.Source != SourceRoute {
 		return nil
 	}
-	_, err := search.Parse(r.Selector.Query, vrf)
+	_, err := search.Parse(r.Selector.Query, names)
 	return err
 }
 
@@ -180,7 +180,7 @@ func (d *Dispatcher) next(ctx context.Context, r *metastore.AlertRule, now time.
 }
 
 func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now time.Time, limit int) (events []Event, at time.Time, id uint64, more bool, err error) {
-	f, err := search.Parse(r.Selector.Query, d.vrf(ctx))
+	f, err := search.Parse(r.Selector.Query, search.Catalog(ctx, d.meta))
 	if err != nil {
 		return nil, at, 0, false, err
 	}
@@ -205,16 +205,6 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 		}
 	}
 	return events, next.At, next.Seq, len(rs) == limit, nil
-}
-
-func (d *Dispatcher) vrf(ctx context.Context) search.VRFTargets {
-	return func(name string) ([]string, error) {
-		v, err := d.meta.VRFByName(ctx, name)
-		if errors.Is(err, metastore.ErrNotFound) {
-			return nil, search.ErrUnknownVRF
-		}
-		return v.Import, err
-	}
 }
 
 // matches reports whether v is in list, or list is empty.

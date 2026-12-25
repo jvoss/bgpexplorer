@@ -2,6 +2,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/obs"
+	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -358,7 +360,7 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 	return &metastore.Peer{
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
-		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Site: p.GetSite(),
+		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: cmp.Or(p.GetLocation(), perspective.LocationOf(p.GetRouterName())),
 		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

@@ -75,7 +75,7 @@ func (s *Server) stream(_ context.Context, in *streamIn) (*huma.StreamResponse, 
 			case <-s.closing:
 				return
 			case <-beat.C:
-				if !send(": alive\n\n") {
+				if !send("event: beat\ndata: {}\n\n") {
 					return
 				}
 			case <-sub.Ready():

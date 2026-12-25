@@ -69,7 +69,7 @@ type Peer struct {
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
-	Site       string    `db:"site" json:"site,omitempty" doc:"From the collector configuration"`
+	Location   string    `db:"location" json:"location,omitempty" doc:"From the collector configuration, or else the start of the router's name"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`
@@ -164,23 +164,65 @@ func (p *Peer) view() string {
 	return string(b)
 }
 
-const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, site, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
+const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
 	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views ORDER BY collector, router_name, address, vrf_rd, rib")
 }
 
+// Place is a location and how many routers stand there.
+type Place struct {
+	Name    string `db:"name"`
+	Routers int    `db:"routers"`
+}
+
+// FindLocations returns places whose name contains a text. Those that start
+// with it come first.
+func (s *Store) FindLocations(ctx context.Context, text string, limit int) ([]Place, error) {
+	t := escapeLike.Replace(text)
+	return collect[Place](ctx, s, `SELECT location AS name, count(DISTINCT router_name)::int AS routers FROM peers
+		WHERE location != '' AND location ILIKE $1 GROUP BY location ORDER BY location ILIKE $2 DESC, location LIMIT $3`, "%"+t+"%", t+"%", limit)
+}
+
+// RouterRef names a router.
+type RouterRef struct {
+	Name     string `db:"name"`
+	Location string `db:"location"`
+}
+
+// FindRouters returns routers whose name contains a text or whose address
+// starts with it.
+func (s *Store) FindRouters(ctx context.Context, text string, limit int) ([]RouterRef, error) {
+	t := escapeLike.Replace(text)
+	return collect[RouterRef](ctx, s, `SELECT router_name AS name, max(location) AS location FROM peers
+		WHERE router_name ILIKE $1 OR router LIKE $2 GROUP BY router_name ORDER BY router_name ILIKE $2 DESC, router_name LIMIT $3`, "%"+t+"%", t+"%", limit)
+}
+
+// RoutersAt returns the addresses of the routers at a location, whatever the
+// case of its name.
+func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error) {
+	type row struct {
+		Router string `db:"router"`
+	}
+	rows, err := collect[row](ctx, s, "SELECT DISTINCT router FROM peers WHERE lower(location) = lower($1) ORDER BY router", location)
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Router
+	}
+	return out, err
+}
+
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, site, view, up, since, session_id)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, view, up, since, session_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, $17, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, site = excluded.site, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Site, p.view()); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view()); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")

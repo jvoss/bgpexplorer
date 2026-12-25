@@ -31,6 +31,9 @@ var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,62}$`)
 type Config struct {
 	ID       string `yaml:"id"`
 	Location string `yaml:"location"`
+	// Locations gives the source ranges of the routers at each place. The most
+	// specific range wins, and a location set on a router beats them all.
+	Locations map[string][]string `yaml:"locations"`
 
 	Server struct {
 		Address  string `yaml:"address"`
@@ -78,7 +81,7 @@ type Neighbor struct {
 	LocalASN     uint32        `yaml:"local_asn"`
 	PasswordFile string        `yaml:"password_file"`
 	Families     []string      `yaml:"families"`
-	Site         string        `yaml:"site"`      // Groups routers in the interface.
+	Location     string        `yaml:"location"`  // Where the router stands. Several can share one.
 	Addresses    []string      `yaml:"addresses"` // Loopbacks and other addresses the router uses as next hop.
 	AddPath      bool          `yaml:"add_path"`
 	HoldTime     time.Duration `yaml:"hold_time"`
@@ -91,7 +94,7 @@ type Neighbor struct {
 type BMPRouter struct {
 	Name      string   `yaml:"name"`
 	Address   string   `yaml:"address"`
-	Site      string   `yaml:"site"`
+	Location  string   `yaml:"location"`
 	Addresses []string `yaml:"addresses"`
 }
 
@@ -170,18 +173,23 @@ func (c *Config) Speaker() (speaker.Config, error) {
 		}
 		sc.Listen = append(sc.Listen, ap)
 	}
+	places, err := c.places()
+	if err != nil {
+		return sc, err
+	}
 	for _, n := range c.BGP.Neighbors {
 		sn, err := n.convert()
 		if err != nil {
 			return sc, fmt.Errorf("neighbor %s: %w", n.Address, err)
 		}
+		sn.Places = places
 		sc.Neighbors = append(sc.Neighbors, sn)
 	}
 	return sc, nil
 }
 
 func (n *Neighbor) convert() (speaker.Neighbor, error) {
-	out := speaker.Neighbor{Site: n.Site,
+	out := speaker.Neighbor{Location: n.Location,
 		Name: n.Name, ASN: n.ASN, LocalASN: n.LocalASN, AddPath: n.AddPath, HoldTime: n.HoldTime,
 		Connect: n.Connect, Port: n.Port, TTLSecurity: n.TTLSecurity,
 	}
@@ -214,8 +222,32 @@ func (n *Neighbor) convert() (speaker.Neighbor, error) {
 	return out, nil
 }
 
+func (c *Config) places() (speaker.Places, error) {
+	out := speaker.Places{}
+	for name, ranges := range c.Locations {
+		if strings.TrimSpace(name) == "" {
+			return nil, errors.New("locations: a location needs a name")
+		}
+		for _, r := range ranges {
+			p, err := parsePrefix(r)
+			if err != nil {
+				return nil, fmt.Errorf("location %s: %w", name, err)
+			}
+			if other, taken := out[p]; taken && other != name {
+				return nil, fmt.Errorf("locations %s and %s both have %s", min(name, other), max(name, other), p)
+			}
+			out[p] = name
+		}
+	}
+	return out, nil
+}
+
 // BMPRouters converts the BMP admission list.
 func (c *Config) BMPRouters() ([]bmp.Router, error) {
+	places, err := c.places()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]bmp.Router, 0, len(c.BMP.Routers))
 	for _, r := range c.BMP.Routers {
 		p, err := parsePrefix(r.Address)
@@ -226,7 +258,7 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
 		}
-		out = append(out, bmp.Router{Name: r.Name, Site: r.Site, Prefix: p, Addresses: as})
+		out = append(out, bmp.Router{Name: r.Name, Location: r.Location, Places: places, Prefix: p, Addresses: as})
 	}
 	return out, nil
 }
