@@ -6,7 +6,7 @@ import { fromInput, plural, short, stamp, toInput } from "../lib/format";
 import { LiveProvider, useLive } from "../lib/live";
 import { overviewQuery } from "../lib/queries";
 import { asSearch } from "../lib/scope";
-import { type Access, meQuery, SIGN_IN, useAccess } from "../lib/session";
+import { type Access, meQuery, SIGN_IN, useAccess, useCan } from "../lib/session";
 import { Empty, Notice, Status } from "./base";
 import { Icon, type IconName } from "./Icon";
 import { Mascot } from "./Mascot";
@@ -24,7 +24,6 @@ const SECTIONS: [to: string, name: string, icon: IconName][][] = [
     ["/network", "Network", "network"],
     ["/peering", "Peering", "plug"],
     ["/egress", "Egress", "egress"],
-    ["/sources", "Outside sources", "globe"],
     ["/analytics", "Analytics", "chart"],
     ["/anomalies", "Anomalies", "warning"],
     ["/monitors", "Monitors", "gauge"],
@@ -102,6 +101,7 @@ function Pulse() {
 function Rail({ onLeave }: { onLeave: () => void }) {
   const me = useQuery(meQuery);
   const access = useAccess();
+  const path = useLocation({ select: (l) => l.pathname });
   const overview = useQuery({ ...overviewQuery, enabled: access.full });
   const queries = useQueryClient();
   const anomalies = (overview.data?.open_anomalies ?? []).reduce((n, a) => n + a.count, 0);
@@ -109,6 +109,7 @@ function Rail({ onLeave }: { onLeave: () => void }) {
     "/anomalies": [anomalies, plural(anomalies, "open anomaly", "open anomalies")],
     "/network": [overview.data?.peers_down ?? 0, `${plural(overview.data?.peers_down ?? 0, "session")} down`],
   };
+  const admin = useCan("admin");
   const signOut = async () => {
     await call(client.POST("/api/v1/auth/logout"));
     queries.clear();
@@ -149,6 +150,21 @@ function Rail({ onLeave }: { onLeave: () => void }) {
               })}
           </ul>
         ))}
+        {admin && (
+          <ul>
+            <li>
+              <Link
+                to="/admin/$part"
+                params={{ part: "people" }}
+                aria-current={path.startsWith("/admin/") ? "page" : undefined}
+                onClick={onLeave}
+              >
+                <Icon name="shield" />
+                Administration
+              </Link>
+            </li>
+          </ul>
+        )}
       </nav>
       <div className="rail-foot">
         <Pulse />

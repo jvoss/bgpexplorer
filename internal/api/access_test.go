@@ -239,7 +239,89 @@ func TestGroupAccess(t *testing.T) {
 	rule("all", "viewer", []string{"*"}, nil)
 	code, _ = ask("/peers")
 	assert.Equal(t, 200, code)
-	assert.Contains(t, e.as(auth.Admin, "GET", "/access-rules/groups", nil).Body.String(), "acme")
+	assert.Contains(t, e.as(auth.Admin, "GET", "/groups?q=ac", nil).Body.String(), "acme")
 	assert.Equal(t, 204, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
 	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", fmt.Sprintf("/access-rules/%d", customer.ID), nil).Code)
+}
+
+// A personal key does what its owner may do at the moment, and no more.
+func TestPersonalKeys(t *testing.T) {
+	e := setup(t)
+	svc := auth.New(e.meta)
+	rule := metastore.AccessRule{Name: "ops", Enabled: true, Groups: []string{"ops"}, Role: "admin", UpdatedBy: "t"}
+	rule, err := e.meta.SaveAccessRule(t.Context(), &rule)
+	require.NoError(t, err)
+	u, token, err := svc.LoginSSO(t.Context(), "idp\n1", "ada", "admin", []string{"ops"})
+	require.NoError(t, err)
+	browser := map[string]string{"Cookie": "__Host-bgpx_session=" + token}
+	ask := func(h map[string]string, method, path string, body any) (int, string) {
+		w := e.do(&req{method: method, path: "/api/v1" + path, header: h, body: body})
+		return w.Code, w.Body.String()
+	}
+	create := func(role string) map[string]string {
+		code, body := ask(browser, "POST", "/auth/keys", map[string]any{"name": "laptop", "role": role, "expires_in_days": 30})
+		require.Equal(t, 200, code, body)
+		var made struct{ Secret string }
+		require.NoError(t, json.Unmarshal([]byte(body), &made))
+		return map[string]string{"Authorization": "Bearer " + made.Secret}
+	}
+	code, _ := ask(browser, "POST", "/auth/keys", map[string]any{"name": "x", "role": "viewer", "expires_in_days": 0})
+	assert.Equal(t, 422, code, "keys must expire unless the server says otherwise")
+	operator, reader := create("operator"), create("viewer")
+	for _, c := range []struct {
+		h    map[string]string
+		path string
+		want int
+	}{{operator, "/peers", 200}, {operator, "/users", 403}, {reader, "/peers", 200}, {browser, "/users", 200}} {
+		code, body := ask(c.h, "GET", c.path, nil)
+		assert.Equal(t, c.want, code, body)
+	}
+	_, body := ask(operator, "GET", "/auth/me", nil)
+	assert.JSONEq(t, `{"name":"ada","role":"operator","via":"key"}`, body)
+	_, body = ask(reader, "GET", "/auth/me", nil)
+	assert.JSONEq(t, `{"name":"ada","role":"viewer","via":"key"}`, body)
+	code, _ = ask(operator, "POST", "/auth/keys", map[string]any{"name": "x", "role": "viewer", "expires_in_days": 1})
+	assert.Equal(t, 403, code, "a key cannot make keys")
+
+	// The key follows its owner, also down to limited access.
+	rule.Role, rule.Global = "limited", true
+	rule, err = e.meta.SaveAccessRule(t.Context(), &rule)
+	require.NoError(t, err)
+	code, _ = ask(operator, "GET", "/peers", nil)
+	assert.Equal(t, 403, code)
+	_, body = ask(operator, "GET", "/auth/me", nil)
+	assert.Contains(t, body, `"role":"limited"`)
+	code, body = ask(browser, "GET", "/auth/keys", nil)
+	assert.Equal(t, 200, code, "limited accounts have keys too")
+	var own struct {
+		Items   []struct{ ID int64 }
+		Allowed bool
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &own))
+	assert.True(t, own.Allowed)
+	require.Len(t, own.Items, 2)
+	bob, err := e.meta.UserByName(t.Context(), "viewer")
+	require.NoError(t, err)
+	require.ErrorIs(t, e.meta.RevokePersonalKey(t.Context(), bob.ID, own.Items[0].ID), metastore.ErrNotFound, "only the owner")
+	code, _ = ask(browser, "DELETE", fmt.Sprintf("/auth/keys/%d", own.Items[0].ID), nil)
+	assert.Equal(t, 204, code)
+	code, _ = ask(reader, "GET", "/auth/me", nil)
+	assert.Equal(t, 401, code)
+	for i := 1; i < 20; i++ {
+		create("viewer")
+	}
+	code, _ = ask(browser, "POST", "/auth/keys", map[string]any{"name": "x", "role": "viewer", "expires_in_days": 1})
+	assert.Equal(t, 409, code)
+	require.NoError(t, e.meta.UpdateUser(t.Context(), u.ID, "limited", true))
+	code, _ = ask(operator, "GET", "/auth/me", nil)
+	assert.Equal(t, 401, code, "a disabled account takes its keys along")
+	require.NoError(t, e.meta.UpdateUser(t.Context(), u.ID, "limited", false))
+
+	// Who no longer signs in may have left the company.
+	late := auth.New(e.meta)
+	late.KeysPauseAfter = time.Nanosecond
+	_, err = late.Key(t.Context(), strings.TrimPrefix(operator["Authorization"], "Bearer "))
+	require.ErrorIs(t, err, metastore.ErrNotFound)
+	code, _ = ask(nil, "GET", "/auth/keys", nil)
+	assert.Equal(t, 401, code)
 }

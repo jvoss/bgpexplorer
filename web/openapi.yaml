@@ -9,6 +9,7 @@ components:
         created_by:
           type: string
         expires_at:
+          description: Missing if the key never expires
           format: date-time
           type: string
         hint:
@@ -22,10 +23,14 @@ components:
           type: string
         name:
           type: string
+        personal:
+          description: Belongs to created_by and follows their access
+          type: boolean
         revoked_at:
           format: date-time
           type: string
         role:
+          description: For a personal key, the most it can do. It never does more than its owner
           enum:
             - viewer
             - operator
@@ -35,9 +40,9 @@ components:
         - name
         - hint
         - role
+        - personal
         - created_by
         - created_at
-        - expires_at
       type: object
     ASName:
       additionalProperties: false
@@ -598,6 +603,36 @@ components:
         - connected
         - config_state
       type: object
+    CountedGroup:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Group"
+          type: array
+        total:
+          description: Matches in all
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    CountedPerson:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Person"
+          type: array
+        total:
+          description: Matches in all
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
     Coverage:
       additionalProperties: false
       properties:
@@ -655,28 +690,6 @@ components:
       required:
         - name
         - kind
-      type: object
-    Create-api-keyRequest:
-      additionalProperties: false
-      properties:
-        expires_in_days:
-          format: int64
-          maximum: 365
-          minimum: 1
-          type: integer
-        name:
-          maxLength: 100
-          minLength: 1
-          type: string
-        role:
-          enum:
-            - viewer
-            - operator
-          type: string
-      required:
-        - name
-        - role
-        - expires_in_days
       type: object
     Create-userRequest:
       additionalProperties: false
@@ -1023,6 +1036,34 @@ components:
         - exits
         - paths
       type: object
+    Group:
+      additionalProperties: false
+      properties:
+        access:
+          description: What the group alone gives
+          enum:
+            - none
+            - limited
+            - viewer
+            - operator
+            - admin
+          type: string
+        name:
+          type: string
+        people:
+          description: Accounts that had it at their last sign-in
+          format: int64
+          type: integer
+        rule_id:
+          format: int64
+          type: integer
+        rule_name:
+          type: string
+      required:
+        - name
+        - people
+        - access
+      type: object
     HistoryOut:
       additionalProperties: false
       properties:
@@ -1146,6 +1187,20 @@ components:
       required:
         - imported
       type: object
+    KeyList:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/APIKey"
+          type: array
+        lasting_allowed:
+          description: Whether new keys may be made that never expire
+          type: boolean
+      required:
+        - items
+        - lasting_allowed
+      type: object
     KindInfo:
       additionalProperties: false
       properties:
@@ -1185,16 +1240,6 @@ components:
         - vrfs
         - search
         - history
-      type: object
-    ListAPIKey:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/APIKey"
-          type: array
-      required:
-        - items
       type: object
     ListASName:
       additionalProperties: false
@@ -1396,6 +1441,26 @@ components:
       required:
         - items
       type: object
+    ListNetBoxAddress:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/NetBoxAddress"
+          type: array
+      required:
+        - items
+      type: object
+    ListNetBoxPrefix:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/NetBoxPrefix"
+          type: array
+      required:
+        - items
+      type: object
     ListPeerEvent:
       additionalProperties: false
       properties:
@@ -1426,6 +1491,16 @@ components:
       required:
         - items
       type: object
+    ListSetting:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/Setting"
+          type: array
+      required:
+        - items
+      type: object
     ListSizePoint:
       additionalProperties: false
       properties:
@@ -1446,32 +1521,12 @@ components:
       required:
         - items
       type: object
-    ListString:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            type: string
-          type: array
-      required:
-        - items
-      type: object
     ListSuggestion:
       additionalProperties: false
       properties:
         items:
           items:
             $ref: "#/components/schemas/Suggestion"
-          type: array
-      required:
-        - items
-      type: object
-    ListUser:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/User"
           type: array
       required:
         - items
@@ -2225,6 +2280,121 @@ components:
       required:
         - address
       type: object
+    NetBoxAddress:
+      additionalProperties: false
+      properties:
+        address:
+          format: ip
+          type: string
+        description:
+          type: string
+        device:
+          description: Device or virtual machine that has it
+          type: string
+        dns_name:
+          type: string
+        interface:
+          type: string
+        role:
+          type: string
+        site:
+          type: string
+        status:
+          type: string
+        tenant:
+          type: string
+        url:
+          description: Its page in NetBox
+          type: string
+        vrf:
+          type: string
+      required:
+        - address
+      type: object
+    NetBoxInput:
+      additionalProperties: false
+      properties:
+        ca:
+          description: Certificate authority in PEM format. Empty means the public ones
+          maxLength: 100000
+          type: string
+        enabled:
+          type: boolean
+        ranges:
+          description: The only addresses that NetBox is asked about
+          items:
+            type: string
+          maxItems: 1000
+          type: array
+        token:
+          description: A token that may only read. Leave it out to keep the current one
+          maxLength: 500
+          type: string
+        url:
+          description: Where NetBox runs, for example https://netbox.example.net
+          maxLength: 500
+          type: string
+      required:
+        - enabled
+        - url
+        - ca
+        - ranges
+      type: object
+    NetBoxOut:
+      additionalProperties: false
+      properties:
+        ca:
+          description: Certificate authority in PEM format, for servers with an internal certificate
+          type: string
+        enabled:
+          type: boolean
+        has_token:
+          type: boolean
+        ranges:
+          description: The only addresses that NetBox is asked about
+          items:
+            type: string
+          type: array
+        updated_at:
+          format: date-time
+          type: string
+        updated_by:
+          type: string
+        url:
+          type: string
+      required:
+        - enabled
+        - url
+        - has_token
+        - ca
+        - ranges
+      type: object
+    NetBoxPrefix:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        prefix:
+          type: string
+        role:
+          type: string
+        site:
+          description: Site, or another place that it belongs to
+          type: string
+        status:
+          type: string
+        tenant:
+          type: string
+        url:
+          description: Its page in NetBox
+          type: string
+        vlan:
+          type: string
+        vrf:
+          type: string
+      required:
+        - prefix
+      type: object
     NewDestination:
       additionalProperties: false
       properties:
@@ -2247,6 +2417,30 @@ components:
       required:
         - key
         - secret
+      type: object
+    NewKeyInput:
+      additionalProperties: false
+      properties:
+        expires_in_days:
+          description: 0 means never, which the server has to allow
+          format: int64
+          maximum: 365
+          minimum: 0
+          type: integer
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        role:
+          description: For a personal key, the most it can do
+          enum:
+            - viewer
+            - operator
+          type: string
+      required:
+        - name
+        - role
+        - expires_in_days
       type: object
     Options:
       additionalProperties: false
@@ -2314,6 +2508,15 @@ components:
         - type
         - flags
         - raw
+      type: object
+    OutStruct { Version string "json:\"version\" doc:\"Version of NetBox\"" }Body:
+      additionalProperties: false
+      properties:
+        version:
+          description: Version of NetBox
+          type: string
+      required:
+        - version
       type: object
     OutsideMark:
       additionalProperties: false
@@ -2398,6 +2601,29 @@ components:
         - vrfs
         - history
         - roas
+      type: object
+    OwnKeys:
+      additionalProperties: false
+      properties:
+        allowed:
+          description: Whether you can make keys
+          type: boolean
+        items:
+          items:
+            $ref: "#/components/schemas/APIKey"
+          type: array
+        lasting_allowed:
+          description: Whether new keys may be made that never expire
+          type: boolean
+        pause_after_days:
+          description: Keys pause when you have not signed in for so many days. 0 means that they do not
+          format: int64
+          type: integer
+      required:
+        - items
+        - allowed
+        - lasting_allowed
+        - pause_after_days
       type: object
     OwnNames:
       additionalProperties: false
@@ -2584,6 +2810,67 @@ components:
         - synced
         - speaker
         - live_copies
+      type: object
+    Person:
+      additionalProperties: false
+      properties:
+        access:
+          description: What the account may do now. For people of an identity provider this follows from their groups
+          enum:
+            - none
+            - limited
+            - viewer
+            - operator
+            - admin
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        disabled:
+          type: boolean
+        groups:
+          description: What the identity provider said at the last sign-in
+          items:
+            type: string
+          type: array
+        id:
+          format: int64
+          type: integer
+        last_login_at:
+          format: date-time
+          type: string
+        role:
+          enum:
+            - limited
+            - viewer
+            - operator
+            - admin
+          type: string
+        rule_id:
+          description: The access rule that gives it, if one does
+          format: int64
+          type: integer
+        rule_name:
+          type: string
+        sessions:
+          description: Browsers that are signed in
+          format: int64
+          type: integer
+        sso:
+          description: Signs in through the identity provider, which also decides the role
+          type: boolean
+        username:
+          type: string
+      required:
+        - access
+        - sessions
+        - id
+        - username
+        - role
+        - disabled
+        - sso
+        - groups
+        - created_at
       type: object
     Place:
       additionalProperties: false
@@ -3067,6 +3354,24 @@ components:
         - allow_private
         - ranges
         - enabled
+      type: object
+    Setting:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        secret:
+          type: boolean
+        set:
+          description: Whether it comes from the environment rather than the defaults
+          type: boolean
+        value:
+          description: Empty if it is not set, or a secret
+          type: string
+      required:
+        - name
+        - set
+        - secret
       type: object
     SizePoint:
       additionalProperties: false
@@ -3782,47 +4087,6 @@ paths:
         - key: []
         - session: []
       summary: Open something to guests or groups
-      tags:
-        - Administration
-  /api/v1/access-rules/groups:
-    get:
-      description: Requires the admin role.
-      operationId: known-groups
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ListString"
-          description: OK
-        "401":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Forbidden
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Internal Server Error
-      security:
-        - key: []
-        - session: []
-      summary: Groups that the identity provider has named so far
       tags:
         - Administration
   /api/v1/access-rules/{id}:
@@ -5129,12 +5393,49 @@ paths:
     get:
       description: Requires the admin role.
       operationId: api-keys
+      parameters:
+        - description: Text in the name, the creator or the first characters
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Text in the name, the creator or the first characters
+            maxLength: 100
+            type: string
+        - description: ended means revoked or expired
+          explode: false
+          in: query
+          name: state
+          schema:
+            description: ended means revoked or expired
+            enum:
+              - usable
+              - ended
+            type: string
+        - description: Continue below this ID
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: Continue below this ID
+            format: int64
+            minimum: 0
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListAPIKey"
+                $ref: "#/components/schemas/KeyList"
           description: OK
         "401":
           content:
@@ -5148,6 +5449,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
         "429":
           content:
             application/problem+json:
@@ -5163,7 +5470,7 @@ paths:
       security:
         - key: []
         - session: []
-      summary: List API keys
+      summary: Search API keys, newest first
       tags:
         - Administration
     post:
@@ -5173,7 +5480,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/Create-api-keyRequest"
+              $ref: "#/components/schemas/NewKeyInput"
         required: true
       responses:
         "200":
@@ -5630,10 +5937,28 @@ paths:
       description: Requires the admin role.
       operationId: audit-log
       parameters:
-        - explode: false
+        - description: Exact name of an account, key or guest
+          explode: false
+          in: query
+          name: who
+          schema:
+            description: Exact name of an account, key or guest
+            maxLength: 100
+            type: string
+        - description: Exact action, for example login.failed
+          explode: false
+          in: query
+          name: action
+          schema:
+            description: Exact action, for example login.failed
+            maxLength: 100
+            type: string
+        - description: Continue below this ID
+          explode: false
           in: query
           name: before
           schema:
+            description: Continue below this ID
             format: int64
             minimum: 0
             type: integer
@@ -5689,6 +6014,150 @@ paths:
       summary: Who did what, newest first
       tags:
         - Administration
+  /api/v1/auth/keys:
+    get:
+      description: Requires the viewer role.
+      operationId: own-keys
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnKeys"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Your API keys
+      tags:
+        - Account
+    post:
+      description: Requires the viewer role.
+      operationId: create-own-key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewKeyInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewKey"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Make an API key for yourself
+      tags:
+        - Account
+  /api/v1/auth/keys/{id}:
+    delete:
+      description: Requires the viewer role.
+      operationId: revoke-own-key
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Revoke one of your API keys
+      tags:
+        - Account
   /api/v1/auth/login:
     post:
       operationId: login
@@ -6198,6 +6667,92 @@ paths:
       summary: Route changes, newest first
       tags:
         - Routes
+  /api/v1/groups:
+    get:
+      description: Requires the admin role.
+      operationId: groups
+      parameters:
+        - description: Text in the name
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Text in the name
+            maxLength: 100
+            type: string
+        - description: What the group alone gives
+          explode: false
+          in: query
+          name: access
+          schema:
+            description: What the group alone gives
+            enum:
+              - none
+              - limited
+              - viewer
+              - operator
+              - admin
+            type: string
+        - description: Continue after this name
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Continue after this name
+            maxLength: 300
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CountedGroup"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Search the groups of the identity provider that have been seen
+      tags:
+        - Administration
   /api/v1/locations:
     get:
       description: Requires the viewer role.
@@ -7214,6 +7769,267 @@ paths:
       summary: Change a neighbor. Only its own sessions can be affected
       tags:
         - Peering
+  /api/v1/netbox:
+    get:
+      description: Requires the viewer role.
+      operationId: netbox
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetBoxOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Whether NetBox is in use, and for which ranges
+      tags:
+        - NetBox
+    put:
+      description: Requires the admin role.
+      operationId: set-netbox
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetBoxInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetBoxOut"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Connect to NetBox, or stop using it
+      tags:
+        - NetBox
+  /api/v1/netbox/addresses:
+    get:
+      description: Requires the viewer role.
+      operationId: netbox-addresses
+      parameters:
+        - description: Can be given more than once. Those outside of the ranges are left out
+          explode: true
+          in: query
+          name: address
+          schema:
+            description: Can be given more than once. Those outside of the ranges are left out
+            items:
+              type: string
+            maxItems: 200
+            minItems: 1
+            type: array
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListNetBoxAddress"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What NetBox knows about addresses
+      tags:
+        - NetBox
+  /api/v1/netbox/prefixes:
+    get:
+      description: Requires the viewer role.
+      operationId: netbox-prefixes
+      parameters:
+        - description: Address or prefix
+          explode: false
+          in: query
+          name: resource
+          required: true
+          schema:
+            description: Address or prefix
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListNetBoxPrefix"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: The entries of NetBox that contain an address or prefix, the most specific first
+      tags:
+        - NetBox
+  /api/v1/netbox/test:
+    post:
+      description: Requires the admin role.
+      operationId: test-netbox
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetBoxInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutStruct { Version string \"json:\\\"version\\\" doc:\\\"Version of NetBox\\\"\" }Body"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Try a connection to NetBox without saving it
+      tags:
+        - NetBox
   /api/v1/overview:
     get:
       description: Requires the viewer role.
@@ -8253,6 +9069,47 @@ paths:
       summary: Complete the word being typed into a search
       tags:
         - Routes
+  /api/v1/server-settings:
+    get:
+      description: Requires the admin role.
+      operationId: server-settings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSetting"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What the server was started with, without secrets
+      tags:
+        - Administration
   /api/v1/sources:
     get:
       description: Requires the viewer role.
@@ -8402,12 +9259,85 @@ paths:
     get:
       description: Requires the admin role.
       operationId: users
+      parameters:
+        - description: Text in the name
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Text in the name
+            maxLength: 100
+            type: string
+        - description: Exact name of a group
+          explode: false
+          in: query
+          name: group
+          schema:
+            description: Exact name of a group
+            maxLength: 300
+            type: string
+        - explode: false
+          in: query
+          name: kind
+          schema:
+            enum:
+              - local
+              - sso
+            type: string
+        - explode: false
+          in: query
+          name: state
+          schema:
+            enum:
+              - active
+              - disabled
+            type: string
+        - description: What they may do now
+          explode: false
+          in: query
+          name: access
+          schema:
+            description: What they may do now
+            enum:
+              - none
+              - limited
+              - viewer
+              - operator
+              - admin
+            type: string
+        - description: Not signed in for this many days
+          explode: false
+          in: query
+          name: idle_days
+          schema:
+            description: Not signed in for this many days
+            format: int64
+            maximum: 3650
+            minimum: 0
+            type: integer
+        - description: Continue after this name
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Continue after this name
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListUser"
+                $ref: "#/components/schemas/CountedPerson"
           description: OK
         "401":
           content:
@@ -8421,6 +9351,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
         "429":
           content:
             application/problem+json:
@@ -8436,7 +9372,7 @@ paths:
       security:
         - key: []
         - session: []
-      summary: List users
+      summary: Search accounts, with what each may do right now
       tags:
         - Administration
     post:
@@ -8603,6 +9539,57 @@ paths:
         - key: []
         - session: []
       summary: Set a user's password
+      tags:
+        - Administration
+  /api/v1/users/{id}/sessions:
+    delete:
+      description: Requires the admin role.
+      operationId: sign-out-user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: End every session of an account
       tags:
         - Administration
   /api/v1/vrfs:

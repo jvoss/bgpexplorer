@@ -4,6 +4,7 @@ import { call, client, type SourceAnswer } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
 import { plural, stamp } from "../lib/format";
 import { sourcesQuery } from "../lib/queries";
+import { useCan } from "../lib/session";
 import { Load, Status, Table } from "./base";
 
 function Facts({ list }: { list: { name: string; value: string }[] }) {
@@ -100,6 +101,7 @@ function One({ of: a, origins }: { of: SourceAnswer; origins: number[] }) {
 
 /** What sources outside say about a prefix or an AS. Shows nothing while all of them are off. */
 export function Outside({ resource, asn, origins = [] }: { resource?: string; asn?: number; origins?: number[] }) {
+  const admin = useCan("admin");
   const sources = useQuery(sourcesQuery);
   const on = (sources.data?.policy.enabled.length ?? 0) > 0;
   const found = useQuery({
@@ -117,7 +119,12 @@ export function Outside({ resource, asn, origins = [] }: { resource?: string; as
       <div className="head">
         <h2>Seen from outside</h2>
         <p>
-          <Link to="/sources">Outside sources</Link>, not your routers
+          Outside sources, not your routers.{" "}
+          {admin && (
+            <Link to="/admin/$part" params={{ part: "sources" }}>
+              Choose sources
+            </Link>
+          )}
         </p>
       </div>
       <Load of={found}>

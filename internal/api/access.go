@@ -34,9 +34,13 @@ var limitedOps = map[string]func(*metastore.AccessRule) bool{
 	"search-destinations": func(r *metastore.AccessRule) bool { return r.Search },
 	"count-routes":        func(r *metastore.AccessRule) bool { return r.Search },
 	"route-history":       func(r *metastore.AccessRule) bool { return r.History },
+	"own-keys":            signedIn,
+	"create-own-key":      signedIn,
+	"revoke-own-key":      signedIn,
 }
 
-func always(*metastore.AccessRule) bool { return true }
+func always(*metastore.AccessRule) bool     { return true }
+func signedIn(r *metastore.AccessRule) bool { return !r.Guests }
 
 const (
 	maxGuests       = 24 // Requests of all guests together, so that they cannot crowd out accounts.
@@ -124,7 +128,7 @@ func (s *Server) settle(ctx context.Context, p auth.Principal) (auth.Principal, 
 		return p, nil, metastore.ErrNotFound
 	}
 	if rule == nil {
-		return p, nil, nil
+		return p.Capped(), nil, nil
 	}
 	v := &scope{rule: rule}
 	if len(rule.VRFs) > 0 {
@@ -189,10 +193,6 @@ func (s *Server) registerAccess(api huma.API, mux *http.ServeMux) {
 	add(api, auth.Admin, http.MethodGet, "/access-rules", "access-rules", "What guests and groups may do", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.AccessRule]], error) {
 		rs, err := s.meta.AccessRules(ctx)
 		return items(rs), s.failure(ctx, err)
-	})
-	add(api, auth.Admin, http.MethodGet, "/access-rules/groups", "known-groups", "Groups that the identity provider has named so far", tag, func(ctx context.Context, _ *empty) (*out[list[string]], error) {
-		gs, err := s.meta.KnownGroups(ctx)
-		return items(gs), s.failure(ctx, err)
 	})
 	add(api, auth.Admin, http.MethodPost, "/access-rules", "create-access-rule", "Open something to guests or groups", tag, func(ctx context.Context, in *accessIn) (*out[metastore.AccessRule], error) {
 		return s.saveAccess(ctx, 0, &in.Body)

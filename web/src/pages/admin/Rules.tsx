@@ -1,7 +1,8 @@
+import { ACCESS } from "./People";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useId, useState } from "react";
-import { type AccessRule, type AccessRuleInput, call, client, query } from "../lib/api";
-import { plural } from "../lib/format";
+import { type AccessRule, type AccessRuleInput, call, client, query } from "../../lib/api";
+import { plural } from "../../lib/format";
 import {
   Confirm,
   Dialog,
@@ -14,7 +15,7 @@ import {
   Status,
   Table,
   TextField,
-} from "../ui/base";
+} from "../../ui/base";
 
 type Role = AccessRule["role"];
 
@@ -150,15 +151,22 @@ const split = (text: string, by: RegExp): string[] =>
     .map((t) => t.trim())
     .filter(Boolean);
 
-export function RuleForm({ rule, onClose }: { rule: AccessRule | undefined; onClose: () => void }) {
-  const [v, setV] = useState<AccessRuleInput>(rule ?? EMPTY);
-  const [groups, setGroups] = useState((rule?.groups ?? []).join("\n"));
+interface RuleFormProps {
+  rule: AccessRule | undefined;
+  /** Starts a new rule with this group. */
+  group?: string;
+  onClose: () => void;
+}
+
+export function RuleForm({ rule, group, onClose }: RuleFormProps) {
+  const [v, setV] = useState<AccessRuleInput>(rule ?? { ...EMPTY, name: group ?? "" });
+  const [groups, setGroups] = useState((rule?.groups ?? (group === undefined ? [] : [group])).join("\n"));
   const [ranges, setRanges] = useState((rule?.ranges ?? []).join("\n"));
   const who = useId();
   const queries = useQueryClient();
   const known = useQuery({
-    queryKey: ["access-groups"],
-    queryFn: () => call(client.GET("/api/v1/access-rules/groups")),
+    queryKey: ["people", "groups", "seen"],
+    queryFn: () => call(client.GET("/api/v1/groups", { params: { query: { limit: 200 } } })),
   });
   const change = (part: Partial<AccessRuleInput>) => setV((old) => ({ ...old, ...part }));
   const save = useMutation({
@@ -182,6 +190,7 @@ export function RuleForm({ rule, onClose }: { rule: AccessRule | undefined; onCl
     },
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: ["access-rules"] });
+      await queries.invalidateQueries({ queryKey: ["people"] });
       onClose();
     },
   });
@@ -196,7 +205,10 @@ export function RuleForm({ rule, onClose }: { rule: AccessRule | undefined; onCl
     </label>
   );
   const taken = new Set(split(groups, /\n/));
-  const more = (known.data?.items ?? []).filter((g) => !taken.has(g)).slice(0, 12);
+  const more = (known.data?.items ?? [])
+    .map((g) => g.name)
+    .filter((g) => !taken.has(g))
+    .slice(0, 12);
   return (
     <Dialog title={rule === undefined ? "Add access rule" : `Edit ${rule.name}`} onClose={onClose}>
       <form onSubmit={submit}>
@@ -286,12 +298,13 @@ export function AccessRules() {
     onSuccess: async () => {
       setRemoving(undefined);
       await queries.invalidateQueries({ queryKey: ["access-rules"] });
+      await queries.invalidateQueries({ queryKey: ["people"] });
     },
   });
   return (
     <section>
       <div className="head">
-        <h2>Guests and groups</h2>
+        <h2>Access rules</h2>
         <p>Open something to people without an account, or give access by single sign-on group.</p>
         <button type="button" onClick={() => setForm("new")}>
           Add access rule
@@ -321,10 +334,19 @@ export function AccessRules() {
               label="Access rules"
               rows={l.items}
               id={(r) => r.id}
+              find={(r) => `${r.name} ${r.guests ? "guests" : r.groups.join(" ")} ${r.role}`}
               columns={[
                 { head: "Name", cell: (r) => r.name },
-                { head: "Applies to", wide: true, cell: (r) => (r.guests ? "Guests" : r.groups.join(", ")) },
-                { head: "Access", cell: (r) => r.role },
+                {
+                  head: "Applies to",
+                  wide: true,
+                  cell: (r) =>
+                    r.guests
+                      ? "Guests"
+                      : r.groups.slice(0, 4).join(", ") +
+                        (r.groups.length > 4 ? ` and ${r.groups.length - 4} more` : ""),
+                },
+                { head: "Access", cell: (r) => ACCESS[r.role] },
                 { head: "Opens", wide: true, cell: opens },
                 {
                   head: "State",

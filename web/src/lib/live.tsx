@@ -56,6 +56,9 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   "monitor-updates": { public: 2_000 },
   sources: { lookups: 0 },
   outside: { lookups: 0 },
+  netbox: { lookups: 0 },
+  "netbox-address": { lookups: 0 },
+  "netbox-prefixes": { lookups: 0 },
   destinations: { alerts: 500 },
 };
 

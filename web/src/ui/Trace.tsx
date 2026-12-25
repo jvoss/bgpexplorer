@@ -1,3 +1,4 @@
+import { Addr } from "./NetBox";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment } from "react";
 import { type View } from "../lib/api";
@@ -55,7 +56,7 @@ function Steps({ view, onSelect }: { view: View; onSelect: (router: string) => v
             </li>
             {next !== undefined && (
               <li className="leg">
-                <span className="addr">{h.next_hop}</span>
+                <Addr ip={h.next_hop} />
                 <span>{carries(h)}</span>
               </li>
             )}
@@ -74,7 +75,7 @@ function Steps({ view, onSelect }: { view: View; onSelect: (router: string) => v
       {END[exit.kind] !== undefined && (
         <>
           <li className="leg">
-            <span className="addr">{last?.next_hop}</span>
+            <Addr ip={last?.next_hop} />
           </li>
           <li className="station trouble">
             <strong>{exit.next_hop ?? exit.router ?? "End"}</strong>

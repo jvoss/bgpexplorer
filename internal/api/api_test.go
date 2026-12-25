@@ -28,6 +28,7 @@ import (
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/netbox"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
@@ -49,14 +50,15 @@ type env struct {
 }
 
 func setup(t *testing.T) *env {
+	soon := time.Now().Add(time.Hour)
 	t.Helper()
 	e := &env{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), rpki: &rpki.Validator{}, keys: map[auth.Role]string{}}
-	cfg := api.Config{Proxy: &sso.Proxy{UserHeader: "X-Remote-User", GroupsHeader: "X-Remote-Groups", From: []netip.Prefix{netip.MustParsePrefix("10.8.0.1/32")}}, Roles: sso.Roles{Viewers: []string{"noc"}, Admins: []string{"net-admins"}}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
+	cfg := api.Config{PersonalKeys: true, KeysPauseAfter: 90 * 24 * time.Hour, Proxy: &sso.Proxy{UserHeader: "X-Remote-User", GroupsHeader: "X-Remote-Groups", From: []netip.Prefix{netip.MustParsePrefix("10.8.0.1/32")}}, Roles: sso.Roles{Viewers: []string{"noc"}, Admins: []string{"net-admins"}}, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.9.0.0/16")}}
 	box, err := alert.NewBox(strings.Repeat("k", 32))
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
 	require.NoError(t, err)
-	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), Outside: sources.NewSet([]sources.Source{fakeSource{}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Box: box, Sender: sender, Hub: e.hub(), NetBox: netbox.New(e.meta, box, prometheus.NewRegistry()), Outside: sources.NewSet([]sources.Source{fakeSource{}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {
@@ -66,7 +68,7 @@ func setup(t *testing.T) *env {
 		require.NoError(t, err)
 	}
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator} {
-		_, secret, err := svc.CreateKey(t.Context(), "test", r, "t", time.Now().Add(time.Hour))
+		_, secret, err := svc.CreateKey(t.Context(), &metastore.APIKey{Name: "test", Role: string(r), CreatedBy: "t", ExpiresAt: &soon})
 		require.NoError(t, err)
 		e.keys[r] = secret
 	}
@@ -177,7 +179,7 @@ func TestLoginThrottle(t *testing.T) {
 	}
 	assert.Equal(t, 429, try("nobody", "guess", "10.9.0.2", map[string]string{"X-Forwarded-For": "7.7.7.7, 198.51.100.7, 10.9.0.1"}), "the address behind trusted proxies counts")
 	assert.Equal(t, 401, try("nobody", "guess", "10.9.0.1", map[string]string{"X-Forwarded-For": "junk"}))
-	log, err := e.meta.AuditLog(t.Context(), 0, 1)
+	log, err := e.meta.AuditLog(t.Context(), "", "", 0, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "login.failed", log[0].Action)
 }

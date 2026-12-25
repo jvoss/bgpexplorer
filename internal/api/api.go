@@ -21,6 +21,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/monitor"
+	"github.com/jvoss/bgpexplorer/internal/netbox"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/search"
@@ -40,6 +41,14 @@ type Config struct {
 	SSO         *sso.Provider
 	Roles       sso.Roles // Groups with a role, besides the access rules.
 	NoPasswords bool
+	// LastingKeys allows API keys that never expire.
+	LastingKeys bool
+	// PersonalKeys lets people make keys for themselves. Those of people from an
+	// identity provider pause KeysPauseAfter their last sign-in.
+	PersonalKeys   bool
+	KeysPauseAfter time.Duration
+	// Settings are what the server was started with, without secrets.
+	Settings []Setting
 	// Proxy may be nil.
 	Proxy *sso.Proxy
 }
@@ -56,6 +65,7 @@ const (
 // Server holds what handlers need.
 type Server struct {
 	out    *sources.Set
+	netbox *netbox.Client
 	routes *routestore.Store
 	meta   *metastore.Store
 	auth   *auth.Service
@@ -87,6 +97,7 @@ type Deps struct {
 	// Closing ends open streams, which would otherwise hold up a shutdown.
 	Closing <-chan struct{}
 	Outside *sources.Set
+	NetBox  *netbox.Client
 	// Health may be nil, which means that everything works.
 	Health *Health
 }
@@ -94,13 +105,14 @@ type Deps struct {
 // New returns the API and web interface as one handler.
 func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.Handler {
 	s := &Server{
-		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health, out: d.Outside,
+		routes: d.Routes, meta: d.Meta, auth: auth.New(d.Meta), rpki: d.RPKI, box: d.Box, sender: d.Sender, log: log, cfg: cfg, hub: d.Hub, closing: d.Closing, health: d.Health, out: d.Outside, netbox: d.NetBox,
 		requests: auth.NewLimiter(readsPerSecond, readBurst),
 		logins:   auth.NewLimiter(1.0/30, 8),
 		inFlight: &concurrency{n: map[string]int{}},
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "bgpx_api_request_duration_seconds", Help: "API latency.",
 			Buckets: []float64{.005, .025, .1, .25, .5, 1, 2.5, 5, 10, 30}}, []string{"operation", "status"}),
 	}
+	s.auth.KeysPauseAfter = cfg.KeysPauseAfter
 	reg.MustRegister(s.duration)
 	mux := http.NewServeMux()
 	s.register(mux)
@@ -135,6 +147,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	api.UseMiddleware(s.observe, s.authorize(api))
 	s.registerAuth(api)
 	s.registerAccess(api, mux)
+	s.registerNetBox(api)
 	s.registerRoutes(api)
 	s.registerStream(api)
 	s.registerVRFs(api)
@@ -218,7 +231,7 @@ func (s *Server) authorize(api huma.API) func(huma.Context, func(huma.Context)) 
 		if errors.Is(err, metastore.ErrNotFound) && c.Header("Authorization") == "" {
 			p, err = auth.Principal{Name: "guest:" + address(ctx), Role: auth.Guest, Via: "guest"}, nil
 		}
-		if err == nil && p.Via != "session" && p.Via != "key" {
+		if err == nil && (p.SSO || p.Via == "guest") {
 			var v *scope
 			if p, v, err = s.settle(ctx, p); v != nil {
 				switch {
@@ -311,7 +324,7 @@ func (s *Server) principal(c huma.Context) (auth.Principal, error) {
 			return auth.Principal{}, metastore.ErrNotFound
 		}
 		if named {
-			return auth.Principal{Name: "sso:" + id.Name, Groups: id.Groups, Via: "proxy"}, nil
+			return auth.Principal{Name: "sso:" + id.Name, Groups: id.Groups, SSO: true, Via: "proxy"}, nil
 		}
 	}
 	t := s.token(c)

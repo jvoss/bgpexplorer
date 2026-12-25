@@ -9,6 +9,7 @@ CREATE TABLE users (
     created_at    timestamptz NOT NULL DEFAULT now(),
     last_login_at timestamptz
 );
+CREATE INDEX users_groups ON users USING gin (groups);
 
 -- Only hashes of tokens are stored, so a copy of this table opens nothing.
 CREATE TABLE sessions (
@@ -19,19 +20,22 @@ CREATE TABLE sessions (
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX sessions_user ON sessions (user_id);
+CREATE INDEX sessions_expiry ON sessions (expires_at);
 
 CREATE TABLE api_keys (
     id           bigserial PRIMARY KEY,
     name         text NOT NULL,
     hint         text NOT NULL,
     key_hash     bytea NOT NULL UNIQUE,
-    role         text NOT NULL CHECK (role IN ('viewer', 'operator')),
+    role         text NOT NULL CHECK (role IN ('viewer', 'operator')), -- For a personal key, the most it can do.
+    user_id      bigint REFERENCES users ON DELETE CASCADE, -- Whose key it is. Empty for shared keys.
     created_by   text NOT NULL,
     created_at   timestamptz NOT NULL DEFAULT now(),
-    expires_at   timestamptz NOT NULL,
+    expires_at   timestamptz, -- Empty means never.
     last_used_at timestamptz,
     revoked_at   timestamptz
 );
+CREATE INDEX api_keys_user ON api_keys (user_id);
 
 CREATE TABLE vrfs (
     id          bigserial PRIMARY KEY,
@@ -245,6 +249,18 @@ CREATE TABLE lookup_policy (
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- The NetBox server of the operator. Without a row, none.
+CREATE TABLE netbox (
+    one        boolean PRIMARY KEY DEFAULT true CHECK (one),
+    enabled    boolean NOT NULL,
+    url        text NOT NULL,
+    token      bytea NOT NULL, -- Encrypted.
+    ca         text NOT NULL DEFAULT '',
+    ranges     cidr[] NOT NULL DEFAULT '{}',
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- What guests and the groups of an identity provider may do. The rule with the
 -- highest role wins; among limited ones, the first.
 CREATE TABLE access_rules (
@@ -336,6 +352,9 @@ CREATE TABLE audit_log (
     ip     text NOT NULL DEFAULT '',
     detail jsonb NOT NULL DEFAULT '{}'
 );
+CREATE INDEX audit_log_actor ON audit_log (actor, id);
+CREATE INDEX audit_log_action ON audit_log (action, id);
+CREATE INDEX audit_log_ts ON audit_log (ts);
 
 -- Tells every server that something changed, so that open pages can follow.
 CREATE FUNCTION announce_change() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -349,6 +368,7 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATE
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('peering');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON as_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');

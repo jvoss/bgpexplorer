@@ -28,26 +28,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/access-rules/groups": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Groups that the identity provider has named so far
-     * @description Requires the admin role.
-     */
-    get: operations["known-groups"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/access-rules/{id}": {
     parameters: {
       query?: never;
@@ -412,7 +392,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List API keys
+     * Search API keys, newest first
      * @description Requires the admin role.
      */
     get: operations["api-keys"];
@@ -571,6 +551,50 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/keys": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Your API keys
+     * @description Requires the viewer role.
+     */
+    get: operations["own-keys"];
+    put?: never;
+    /**
+     * Make an API key for yourself
+     * @description Requires the viewer role.
+     */
+    post: operations["create-own-key"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/keys/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Revoke one of your API keys
+     * @description Requires the viewer role.
+     */
+    delete: operations["revoke-own-key"];
     options?: never;
     head?: never;
     patch?: never;
@@ -742,6 +766,26 @@ export interface paths {
      * @description Requires the viewer role.
      */
     get: operations["events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/groups": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search the groups of the identity provider that have been seen
+     * @description Requires the admin role.
+     */
+    get: operations["groups"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1034,6 +1078,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/netbox": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Whether NetBox is in use, and for which ranges
+     * @description Requires the viewer role.
+     */
+    get: operations["netbox"];
+    /**
+     * Connect to NetBox, or stop using it
+     * @description Requires the admin role.
+     */
+    put: operations["set-netbox"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/netbox/addresses": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What NetBox knows about addresses
+     * @description Requires the viewer role.
+     */
+    get: operations["netbox-addresses"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/netbox/prefixes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The entries of NetBox that contain an address or prefix, the most specific first
+     * @description Requires the viewer role.
+     */
+    get: operations["netbox-prefixes"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/netbox/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Try a connection to NetBox without saving it
+     * @description Requires the admin role.
+     */
+    post: operations["test-netbox"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/overview": {
     parameters: {
       query?: never;
@@ -1294,6 +1422,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/server-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What the server was started with, without secrets
+     * @description Requires the admin role.
+     */
+    get: operations["server-settings"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/sources": {
     parameters: {
       query?: never;
@@ -1346,7 +1494,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List users
+     * Search accounts, with what each may do right now
      * @description Requires the admin role.
      */
     get: operations["users"];
@@ -1397,6 +1545,26 @@ export interface paths {
     put: operations["reset-password"];
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/users/{id}/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * End every session of an account
+     * @description Requires the admin role.
+     */
+    delete: operations["sign-out-user"];
     options?: never;
     head?: never;
     patch?: never;
@@ -1502,8 +1670,11 @@ export interface components {
       /** Format: date-time */
       created_at: string;
       created_by: string;
-      /** Format: date-time */
-      expires_at: string;
+      /**
+       * Format: date-time
+       * @description Missing if the key never expires
+       */
+      expires_at?: string;
       /** @description First characters of the key, to tell keys apart */
       hint: string;
       /** Format: int64 */
@@ -1511,9 +1682,14 @@ export interface components {
       /** Format: date-time */
       last_used_at?: string;
       name: string;
+      /** @description Belongs to created_by and follows their access */
+      personal: boolean;
       /** Format: date-time */
       revoked_at?: string;
-      /** @enum {string} */
+      /**
+       * @description For a personal key, the most it can do. It never does more than its owner
+       * @enum {string}
+       */
       role: "viewer" | "operator";
     };
     ASName: {
@@ -1755,6 +1931,22 @@ export interface components {
       remote_address: string;
       version: string;
     };
+    CountedGroup: {
+      items: components["schemas"]["Group"][];
+      /**
+       * Format: int64
+       * @description Matches in all
+       */
+      total: number;
+    };
+    CountedPerson: {
+      items: components["schemas"]["Person"][];
+      /**
+       * Format: int64
+       * @description Matches in all
+       */
+      total: number;
+    };
     Coverage: {
       /** Format: int64 */
       bytes: number;
@@ -1778,13 +1970,6 @@ export interface components {
       topic?: string;
       /** @description For webhooks. pagerduty needs none */
       url?: string;
-    };
-    "Create-api-keyRequest": {
-      /** Format: int64 */
-      expires_in_days: number;
-      name: string;
-      /** @enum {string} */
-      role: "viewer" | "operator";
     };
     "Create-userRequest": {
       password: string;
@@ -1943,6 +2128,22 @@ export interface components {
       paths: components["schemas"]["PathUse"][];
       routers: components["schemas"]["Summary"][];
     };
+    Group: {
+      /**
+       * @description What the group alone gives
+       * @enum {string}
+       */
+      access: "none" | "limited" | "viewer" | "operator" | "admin";
+      name: string;
+      /**
+       * Format: int64
+       * @description Accounts that had it at their last sign-in
+       */
+      people: number;
+      /** Format: int64 */
+      rule_id?: number;
+      rule_name?: string;
+    };
     HistoryOut: {
       /** @description Intervals with at least one change */
       marks: components["schemas"]["Mark"][];
@@ -1987,6 +2188,11 @@ export interface components {
       /** Format: int64 */
       imported: number;
     };
+    KeyList: {
+      items: components["schemas"]["APIKey"][];
+      /** @description Whether new keys may be made that never expire */
+      lasting_allowed: boolean;
+    };
     KindInfo: {
       enabled: boolean;
       kind: string;
@@ -2004,9 +2210,6 @@ export interface components {
       history: boolean;
       search: boolean;
       vrfs: string[];
-    };
-    ListAPIKey: {
-      items: components["schemas"]["APIKey"][];
     };
     ListASName: {
       items: components["schemas"]["ASName"][];
@@ -2068,6 +2271,12 @@ export interface components {
     ListNeighborInfo: {
       items: components["schemas"]["NeighborInfo"][];
     };
+    ListNetBoxAddress: {
+      items: components["schemas"]["NetBoxAddress"][];
+    };
+    ListNetBoxPrefix: {
+      items: components["schemas"]["NetBoxPrefix"][];
+    };
     ListPeerEvent: {
       items: components["schemas"]["PeerEvent"][];
     };
@@ -2077,20 +2286,17 @@ export interface components {
     ListRoute: {
       items: components["schemas"]["Route"][];
     };
+    ListSetting: {
+      items: components["schemas"]["Setting"][];
+    };
     ListSizePoint: {
       items: components["schemas"]["SizePoint"][];
     };
     ListSourceAnswer: {
       items: components["schemas"]["SourceAnswer"][];
     };
-    ListString: {
-      items: string[];
-    };
     ListSuggestion: {
       items: components["schemas"]["Suggestion"][];
-    };
-    ListUser: {
-      items: components["schemas"]["User"][];
     };
     ListValuePoint: {
       items: components["schemas"]["ValuePoint"][];
@@ -2451,6 +2657,58 @@ export interface components {
        */
       ttl_security?: number;
     };
+    NetBoxAddress: {
+      /** Format: ip */
+      address: string;
+      description?: string;
+      /** @description Device or virtual machine that has it */
+      device?: string;
+      dns_name?: string;
+      interface?: string;
+      role?: string;
+      site?: string;
+      status?: string;
+      tenant?: string;
+      /** @description Its page in NetBox */
+      url?: string;
+      vrf?: string;
+    };
+    NetBoxInput: {
+      /** @description Certificate authority in PEM format. Empty means the public ones */
+      ca: string;
+      enabled: boolean;
+      /** @description The only addresses that NetBox is asked about */
+      ranges: string[];
+      /** @description A token that may only read. Leave it out to keep the current one */
+      token?: string;
+      /** @description Where NetBox runs, for example https://netbox.example.net */
+      url: string;
+    };
+    NetBoxOut: {
+      /** @description Certificate authority in PEM format, for servers with an internal certificate */
+      ca: string;
+      enabled: boolean;
+      has_token: boolean;
+      /** @description The only addresses that NetBox is asked about */
+      ranges: string[];
+      /** Format: date-time */
+      updated_at?: string;
+      updated_by?: string;
+      url: string;
+    };
+    NetBoxPrefix: {
+      description?: string;
+      prefix: string;
+      role?: string;
+      /** @description Site, or another place that it belongs to */
+      site?: string;
+      status?: string;
+      tenant?: string;
+      /** @description Its page in NetBox */
+      url?: string;
+      vlan?: string;
+      vrf?: string;
+    };
     NewDestination: {
       destination: components["schemas"]["AlertDestination"];
       /** @description Signs webhooks. Shown once */
@@ -2460,6 +2718,19 @@ export interface components {
       key: components["schemas"]["APIKey"];
       /** @description Shown once. Store it now */
       secret: string;
+    };
+    NewKeyInput: {
+      /**
+       * Format: int64
+       * @description 0 means never, which the server has to allow
+       */
+      expires_in_days: number;
+      name: string;
+      /**
+       * @description For a personal key, the most it can do
+       * @enum {string}
+       */
+      role: "viewer" | "operator";
     };
     Options: {
       /** @description Whether accounts with a password can sign in */
@@ -2490,6 +2761,10 @@ export interface components {
       type: number;
       /** @description What it says, when that is understood */
       value?: string;
+    };
+    'OutStruct { Version string "json:\\"version\\" doc:\\"Version of NetBox\\"" }Body': {
+      /** @description Version of NetBox */
+      version: string;
     };
     OutsideMark: {
       /** Format: int64 */
@@ -2522,6 +2797,18 @@ export interface components {
       roas_loaded_at?: string;
       /** Format: int64 */
       vrfs: number;
+    };
+    OwnKeys: {
+      /** @description Whether you can make keys */
+      allowed: boolean;
+      items: components["schemas"]["APIKey"][];
+      /** @description Whether new keys may be made that never expire */
+      lasting_allowed: boolean;
+      /**
+       * Format: int64
+       * @description Keys pause when you have not signed in for so many days. 0 means that they do not
+       */
+      pause_after_days: number;
     };
     OwnNames: {
       items: components["schemas"]["ASRange"][];
@@ -2603,6 +2890,38 @@ export interface components {
       synced: boolean;
       up: boolean;
       vrf_rd?: string;
+    };
+    Person: {
+      /**
+       * @description What the account may do now. For people of an identity provider this follows from their groups
+       * @enum {string}
+       */
+      access: "none" | "limited" | "viewer" | "operator" | "admin";
+      /** Format: date-time */
+      created_at: string;
+      disabled: boolean;
+      /** @description What the identity provider said at the last sign-in */
+      groups: string[];
+      /** Format: int64 */
+      id: number;
+      /** Format: date-time */
+      last_login_at?: string;
+      /** @enum {string} */
+      role: "limited" | "viewer" | "operator" | "admin";
+      /**
+       * Format: int64
+       * @description The access rule that gives it, if one does
+       */
+      rule_id?: number;
+      rule_name?: string;
+      /**
+       * Format: int64
+       * @description Browsers that are signed in
+       */
+      sessions: number;
+      /** @description Signs in through the identity provider, which also decides the role */
+      sso: boolean;
+      username: string;
     };
     Place: {
       /** @enum {string} */
@@ -2796,6 +3115,14 @@ export interface components {
       allow_private: boolean;
       enabled: string[];
       ranges: string[];
+    };
+    Setting: {
+      name: string;
+      secret: boolean;
+      /** @description Whether it comes from the environment rather than the defaults */
+      set: boolean;
+      /** @description Empty if it is not set, or a secret */
+      value?: string;
     };
     SizePoint: {
       family: string;
@@ -3158,62 +3485,6 @@ export interface operations {
       };
       /** @description Unprocessable Entity */
       422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/problem+json": components["schemas"]["ErrorModel"];
-        };
-      };
-      /** @description Too Many Requests */
-      429: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/problem+json": components["schemas"]["ErrorModel"];
-        };
-      };
-      /** @description Internal Server Error */
-      500: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/problem+json": components["schemas"]["ErrorModel"];
-        };
-      };
-    };
-  };
-  "known-groups": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ListString"];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/problem+json": components["schemas"]["ErrorModel"];
-        };
-      };
-      /** @description Forbidden */
-      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -4685,7 +4956,15 @@ export interface operations {
   };
   "api-keys": {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Text in the name, the creator or the first characters */
+        q?: string;
+        /** @description ended means revoked or expired */
+        state?: "usable" | "ended";
+        /** @description Continue below this ID */
+        before?: number;
+        limit?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -4698,7 +4977,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ListAPIKey"];
+          "application/json": components["schemas"]["KeyList"];
         };
       };
       /** @description Unauthorized */
@@ -4712,6 +4991,15 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -4748,7 +5036,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["Create-api-keyRequest"];
+        "application/json": components["schemas"]["NewKeyInput"];
       };
     };
     responses: {
@@ -5335,6 +5623,11 @@ export interface operations {
   "audit-log": {
     parameters: {
       query?: {
+        /** @description Exact name of an account, key or guest */
+        who?: string;
+        /** @description Exact action, for example login.failed */
+        action?: string;
+        /** @description Continue below this ID */
         before?: number;
         limit?: number;
       };
@@ -5352,6 +5645,196 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ListAuditEntry"];
         };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "own-keys": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OwnKeys"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "create-own-key": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewKeyInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NewKey"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "revoke-own-key": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Unauthorized */
       401: {
@@ -5906,6 +6389,79 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ListRoute"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  groups: {
+    parameters: {
+      query?: {
+        /** @description Text in the name */
+        q?: string;
+        /** @description What the group alone gives */
+        access?: "none" | "limited" | "viewer" | "operator" | "admin";
+        /** @description Continue after this name */
+        after?: string;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CountedGroup"];
         };
       };
       /** @description Unauthorized */
@@ -7215,6 +7771,336 @@ export interface operations {
       };
     };
   };
+  netbox: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NetBoxOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "set-netbox": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NetBoxInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NetBoxOut"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "netbox-addresses": {
+    parameters: {
+      query?: {
+        /** @description Can be given more than once. Those outside of the ranges are left out */
+        address?: string[];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListNetBoxAddress"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "netbox-prefixes": {
+    parameters: {
+      query: {
+        /** @description Address or prefix */
+        resource: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListNetBoxPrefix"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "test-netbox": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NetBoxInput"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]['OutStruct { Version string "json:\\"version\\" doc:\\"Version of NetBox\\"" }Body'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
   overview: {
     parameters: {
       query?: never;
@@ -8142,6 +9028,62 @@ export interface operations {
       };
     };
   };
+  "server-settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ListSetting"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
   sources: {
     parameters: {
       query?: never;
@@ -8335,7 +9277,21 @@ export interface operations {
   };
   users: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Text in the name */
+        q?: string;
+        /** @description Exact name of a group */
+        group?: string;
+        kind?: "local" | "sso";
+        state?: "active" | "disabled";
+        /** @description What they may do now */
+        access?: "none" | "limited" | "viewer" | "operator" | "admin";
+        /** @description Not signed in for this many days */
+        idle_days?: number;
+        /** @description Continue after this name */
+        after?: string;
+        limit?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -8348,7 +9304,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ListUser"];
+          "application/json": components["schemas"]["CountedPerson"];
         };
       };
       /** @description Unauthorized */
@@ -8362,6 +9318,15 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -8541,6 +9506,71 @@ export interface operations {
         "application/json": components["schemas"]["Reset-passwordRequest"];
       };
     };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "sign-out-user": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
     responses: {
       /** @description No Content */
       204: {

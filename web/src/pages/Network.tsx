@@ -1,3 +1,4 @@
+import { Addr } from "../ui/NetBox";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -169,7 +170,7 @@ function Routers({ peers }: { peers: Peer[] }) {
               sort: (r) => r.location,
               cell: (r) => r.location !== "" && <Find q={term("location", r.location)}>{r.location}</Find>,
             },
-            { head: "Address", sort: (r) => r.address, cell: (r) => <span className="addr">{r.address}</span> },
+            { head: "Address", sort: (r) => r.address, cell: (r) => <Addr ip={r.address} /> },
             { head: "State", sort: (r) => r.down.length, cell: state },
             { head: "Sessions", num: true, sort: (r) => r.views.length, cell: (r) => r.views.length },
             { head: "Collectors", cell: (r) => [...new Set(r.views.map((v) => v.collector))].join(", ") },
@@ -278,7 +279,7 @@ function Log() {
                 cell: (e) => (e.up ? <Status tone="good">Up</Status> : <Status tone="critical">Down</Status>),
               },
               { head: "Router", cell: (e) => e.router_name },
-              { head: "Neighbor", cell: (e) => <span className="addr">{e.address}</span> },
+              { head: "Neighbor", cell: (e) => <Addr ip={e.address} /> },
               { head: "Collector", cell: (e) => e.collector },
               { head: "Reason", wide: true, cell: (e) => e.reason },
             ]}

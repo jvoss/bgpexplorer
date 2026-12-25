@@ -1,3 +1,4 @@
+import { Addr } from "./NetBox";
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { call, client, query, type View } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
@@ -68,7 +69,7 @@ function Decision({ view }: { view: View }) {
                 <div>
                   {c.selected ? <Status tone="good">In use</Status> : <span className="quiet">Not used</span>}
                   <span>
-                    <AS n={c.route.peer_as} /> <span className="addr quiet">{c.route.peer_address}</span>
+                    <AS n={c.route.peer_as} /> <Addr ip={c.route.peer_address} />
                   </span>
                 </div>
                 <ASPath route={c.route} />

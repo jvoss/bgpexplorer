@@ -12,6 +12,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,6 +43,10 @@ const (
 // Store is a PostgreSQL-backed metadata store. It is safe for concurrent use.
 type Store struct {
 	pool *pgxpool.Pool
+
+	accessMu    sync.Mutex
+	access      []AccessRule
+	accessUntil time.Time
 }
 
 // Open connects using a DSN.

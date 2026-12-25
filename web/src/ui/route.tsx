@@ -9,6 +9,7 @@ import { peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
 import { Table } from "./base";
+import { Addr, Owner } from "./NetBox";
 
 /** Links to the view of how every router reaches a route. */
 export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" | "rd">; at?: string | undefined }) {
@@ -147,7 +148,7 @@ export function Anatomy({ route: r }: { route: Route }) {
               <strong>
                 <AS n={r.peer_as} />
               </strong>{" "}
-              <span className="addr">{r.peer_address}</span>
+              <Addr ip={r.peer_address} />
               <p className="hint">Neighbor that sent the route</p>
             </li>
           )}
@@ -182,7 +183,7 @@ export function Anatomy({ route: r }: { route: Route }) {
             </Fact>
           )}
           <Fact name="Next hop" help={owner}>
-            <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find>
+            <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find> <Owner ip={r.next_hop} />
           </Fact>
           <Fact
             name="AS path"

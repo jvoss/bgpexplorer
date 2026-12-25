@@ -33,6 +33,14 @@ const (
 
 var order = []Role{Viewer, Operator, Admin}
 
+// Capped returns p with no more than the role that its key allows.
+func (p Principal) Capped() Principal {
+	if p.Most != "" && !p.Most.Allows(p.Role) && p.Role.Allows(p.Most) {
+		p.Role = p.Most
+	}
+	return p
+}
+
 // Allows reports whether r includes the access of need. Guests, limited
 // accounts and unknown roles get nothing.
 func (r Role) Allows(need Role) bool {
@@ -59,6 +67,8 @@ type Principal struct {
 	Role   Role
 	UserID int64    // Zero unless there is an account.
 	Groups []string // At the identity provider.
+	SSO    bool     // Groups and access rules decide the role.
+	Most   Role     // Limits what a personal key can do. Empty does not.
 	Via    string   // How they were recognized: session, sso, proxy, key or guest.
 }
 
@@ -68,6 +78,10 @@ type Service struct {
 	// slots bounds memory: each hash takes 19 MiB.
 	slots chan struct{}
 	decoy string
+
+	// KeysPauseAfter stops personal keys of people of an identity provider who
+	// have not signed in for so long. Zero never does.
+	KeysPauseAfter time.Duration
 }
 
 // New returns a service.
@@ -204,10 +218,11 @@ func (s *Service) Session(ctx context.Context, token string) (Principal, error) 
 	if u.SSO {
 		via = "sso"
 	}
-	return Principal{Name: u.Username, Role: Role(u.Role), UserID: u.ID, Groups: u.Groups, Via: via}, nil
+	return Principal{Name: u.Username, Role: Role(u.Role), UserID: u.ID, Groups: u.Groups, SSO: u.SSO, Via: via}, nil
 }
 
-// Key resolves an API key.
+// Key resolves an API key. A personal one gives the access of its owner, up to
+// the role of the key.
 func (s *Service) Key(ctx context.Context, key string) (Principal, error) {
 	if !strings.HasPrefix(key, keyPrefix) {
 		return Principal{}, metastore.ErrNotFound
@@ -216,12 +231,31 @@ func (s *Service) Key(ctx context.Context, key string) (Principal, error) {
 	if err != nil {
 		return Principal{}, err
 	}
-	return Principal{Name: fmt.Sprintf("key:%d:%s", k.ID, k.Name), Role: Role(k.Role), Via: "key"}, nil
+	if k.UserID == nil {
+		return Principal{Name: fmt.Sprintf("key:%d:%s", k.ID, k.Name), Role: Role(k.Role), Via: "key"}, nil
+	}
+	u, err := s.meta.User(ctx, *k.UserID)
+	if err != nil {
+		return Principal{}, err
+	}
+	if u.Disabled || u.SSO && s.gone(&u) {
+		return Principal{}, metastore.ErrNotFound
+	}
+	p := Principal{Name: u.Username, Role: Role(u.Role), UserID: u.ID, Groups: u.Groups, SSO: u.SSO, Via: "key", Most: Role(k.Role)}
+	return p.Capped(), nil
+}
+
+// gone reports that somebody has not signed in for so long that they may have
+// left. The identity provider tells this system only at a sign-in.
+func (s *Service) gone(u *metastore.User) bool {
+	return s.KeysPauseAfter > 0 && (u.LastLoginAt == nil || time.Since(*u.LastLoginAt) > s.KeysPauseAfter)
 }
 
 // CreateKey issues an API key. The secret is returned once and not stored.
-func (s *Service) CreateKey(ctx context.Context, name string, role Role, by string, expires time.Time) (metastore.APIKey, string, error) {
+func (s *Service) CreateKey(ctx context.Context, k *metastore.APIKey) (metastore.APIKey, string, error) {
 	secret := keyPrefix + newToken()
-	k, err := s.meta.CreateAPIKey(ctx, name, secret[:len(keyPrefix)+4], digest(secret), string(role), by, expires)
-	return k, secret, err
+	n := *k
+	n.Hint = secret[:len(keyPrefix)+4]
+	saved, err := s.meta.CreateAPIKey(ctx, &n, digest(secret))
+	return saved, secret, err
 }

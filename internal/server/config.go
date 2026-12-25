@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jvoss/bgpexplorer/internal/alert"
+	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/detect"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
@@ -50,10 +51,16 @@ type Config struct {
 	ASNamesSource string
 	Detect        detect.Config
 
-	SSO         *sso.Config // Nil without a provider.
-	ProxyAuth   *sso.Proxy
-	SSORoles    sso.Roles
-	NoPasswords bool
+	SSO          *sso.Config // Nil without a provider.
+	ProxyAuth    *sso.Proxy
+	SSORoles     sso.Roles
+	NoPasswords  bool
+	LastingKeys  bool // Allows API keys that never expire.
+	PersonalKeys bool
+	KeyPauseDays int // After which personal keys of an identity provider's people pause. Zero never pauses them.
+	Settings     []api.Setting
+	AuditDays    int
+	UnusedDays   int // After which accounts of an identity provider are forgotten.
 
 	SecretKey    string // Encrypts alert destinations.
 	WebhookAllow []netip.Prefix
@@ -64,9 +71,25 @@ type Config struct {
 type reader struct {
 	get  func(string) string
 	errs []error
+	seen []api.Setting
 }
 
+// secrets are never shown, not even to administrators.
+var secrets = []string{"CLICKHOUSE_DSN", "POSTGRES_DSN", "SECRET_KEY", "OIDC_CLIENT_SECRET", "KAFKA_PASSWORD"}
+
 func (r *reader) str(key, def string) string {
+	v := r.read(key, def)
+	s := api.Setting{Name: "BGPX_" + key, Set: r.get("BGPX_"+key) != "" || r.get("BGPX_"+key+"_FILE") != "", Secret: slices.Contains(secrets, key)}
+	if !s.Secret {
+		s.Value = v
+	}
+	if !slices.ContainsFunc(r.seen, func(x api.Setting) bool { return x.Name == s.Name }) {
+		r.seen = append(r.seen, s)
+	}
+	return v
+}
+
+func (r *reader) read(key, def string) string {
 	v := r.get("BGPX_" + key)
 	if v != "" {
 		return v
@@ -148,6 +171,10 @@ func (r *reader) sso(c *Config) {
 		c.ProxyAuth = &sso.Proxy{UserHeader: h, GroupsHeader: r.str("PROXY_AUTH_GROUPS_HEADER", ""), From: r.prefixes("PROXY_AUTH_FROM")}
 		fault(c.ProxyAuth.Check())
 	}
+	c.LastingKeys = r.flag("API_KEYS_WITHOUT_EXPIRY")
+	c.PersonalKeys = !r.flag("DISABLE_PERSONAL_API_KEYS")
+	c.KeyPauseDays = r.number("API_KEYS_PAUSE_DAYS", 0, 0, 3650)
+	c.AuditDays, c.UnusedDays = r.number("AUDIT_RETENTION_DAYS", 400, 1, 3650), r.number("SSO_FORGET_DAYS", 180, 1, 3650)
 	c.NoPasswords = r.flag("DISABLE_PASSWORD_LOGIN")
 	if c.NoPasswords && c.SSO == nil && c.ProxyAuth == nil {
 		fault(errors.New("BGPX_DISABLE_PASSWORD_LOGIN needs another way to sign in: set BGPX_OIDC_ISSUER or BGPX_PROXY_AUTH_USER_HEADER"))
@@ -220,6 +247,8 @@ func LoadConfig(get func(string) string) (*Config, error) {
 			c.Detect.TransitFree = append(c.Detect.TransitFree, n)
 		}
 	}
+	slices.SortFunc(r.seen, func(a, b api.Setting) int { return strings.Compare(a.Name, b.Name) })
+	c.Settings = r.seen
 	return c, errors.Join(r.errs...)
 }
 

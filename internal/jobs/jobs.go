@@ -36,6 +36,8 @@ type Runner struct {
 	Monitors  *monitor.Runner
 	Alerts    *alert.Dispatcher
 	Retention routestore.Retention
+	// Days to keep the audit log, and unused accounts of an identity provider.
+	AuditDays, UnusedDays int
 	// Grace overrides how long to wait before recording a new speaker.
 	Grace time.Duration
 	Log   *slog.Logger
@@ -130,12 +132,14 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
+
 func (r *Runner) prune(ctx context.Context, now time.Time) error {
 	cut, err := r.Routes.Thin(ctx, now, r.Retention)
 	if !cut.IsZero() {
 		r.Log.Warn("history reached its disk budget, dropped the oldest part", "oldest", cut)
 	}
-	return errors.Join(err, r.Meta.Prune(ctx, time.Duration(r.Retention.Days+8)*24*time.Hour))
+	return errors.Join(err, r.Meta.Prune(ctx, time.Duration(r.Retention.Days+8)*24*time.Hour), r.Meta.Forget(ctx, days(r.AuditDays), days(r.UnusedDays)))
 }
 
 func (r *Runner) sample(ctx context.Context, now time.Time) error {

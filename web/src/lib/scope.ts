@@ -50,3 +50,6 @@ export const asSearch = ({ address, vrf, location, router }: Where): string =>
   ]
     .filter(Boolean)
     .join(" ");
+
+/** Keeps a value from the URL only if it is one of those that the server knows. */
+export const one = <T extends string>(value: string, of: readonly T[]): T | undefined => of.find((x) => x === value);

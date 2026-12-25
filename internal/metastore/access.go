@@ -29,12 +29,35 @@ type AccessRule struct {
 const accessColumns = "id, name, enabled, guests, groups, role, global_table, private_ranges, ranges, vrfs, search, history, updated_by, updated_at"
 
 // AccessRules lists the rules in the order in which they count.
+//
+// Every request of a guest or of somebody from an identity provider needs
+// them, so they are remembered for a moment. A change made through this store
+// counts at once, one made through another server within accessFresh. Callers
+// must not change the result.
 func (s *Store) AccessRules(ctx context.Context) ([]AccessRule, error) {
-	return collect[AccessRule](ctx, s, "SELECT "+accessColumns+" FROM access_rules ORDER BY id")
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	if time.Now().Before(s.accessUntil) {
+		return s.access, nil
+	}
+	rs, err := collect[AccessRule](ctx, s, "SELECT "+accessColumns+" FROM access_rules ORDER BY id")
+	if err == nil {
+		s.access, s.accessUntil = rs, time.Now().Add(accessFresh)
+	}
+	return rs, err
+}
+
+const accessFresh = 2 * time.Second
+
+func (s *Store) forgetAccess() {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	s.accessUntil = time.Time{}
 }
 
 // SaveAccessRule adds a rule, or replaces the one with its ID.
 func (s *Store) SaveAccessRule(ctx context.Context, r *AccessRule) (AccessRule, error) {
+	defer s.forgetAccess()
 	args := []any{ //nolint:prealloc // one more at most
 		r.Name, r.Enabled, r.Guests, nonNil(r.Groups), r.Role, r.Global, r.Private, nonNil(r.Ranges), nonNil(r.VRFs), r.Search, r.History, r.UpdatedBy,
 	}
@@ -48,6 +71,7 @@ func (s *Store) SaveAccessRule(ctx context.Context, r *AccessRule) (AccessRule, 
 
 // DeleteAccessRule removes a rule.
 func (s *Store) DeleteAccessRule(ctx context.Context, id int64) error {
+	defer s.forgetAccess()
 	tag, err := s.pool.Exec(ctx, "DELETE FROM access_rules WHERE id = $1", id)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound

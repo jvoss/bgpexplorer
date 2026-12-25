@@ -1,5 +1,6 @@
 import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { Shell } from "./ui/Shell";
+import { Administration } from "./pages/admin";
 import { Alerts } from "./pages/Alerts";
 import { Analytics } from "./pages/Analytics";
 import { Anomalies } from "./pages/Anomalies";
@@ -10,7 +11,6 @@ import { Home } from "./pages/Home";
 import { MonitorDetail } from "./pages/MonitorDetail";
 import { Monitors } from "./pages/Monitors";
 import { Network } from "./pages/Network";
-import { OutsideSources } from "./pages/OutsideSources";
 import { Peering } from "./pages/Peering";
 import { Reach } from "./pages/Reach";
 import { Reference } from "./pages/Reference";
@@ -84,7 +84,12 @@ const analytics = createRoute({ ...at, path: "/analytics", component: Analytics 
 const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
 const monitors = createRoute({ ...at, path: "/monitors", component: Monitors });
 const monitor = createRoute({ ...at, path: "/monitors/$id", component: MonitorDetail });
-const sources = createRoute({ ...at, path: "/sources", component: OutsideSources });
+const admin = createRoute({
+  ...at,
+  path: "/admin/$part",
+  component: Administration,
+  validateSearch: (r: Raw) => texts(r, "q", "group", "access", "kind", "state", "who", "action"),
+});
 const alerts = createRoute({ ...at, path: "/alerts", component: Alerts });
 const settings = createRoute({ ...at, path: "/settings", component: Settings });
 const reference = createRoute({ ...at, path: "/reference", component: Reference });
@@ -105,7 +110,7 @@ export const routeTree = root.addChildren([
   anomalies,
   monitors,
   monitor,
-  sources,
+  admin,
   alerts,
   settings,
   reference,

@@ -13,6 +13,7 @@ import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
 import { AS, Find, RouteLink, ASPath } from "../ui/route";
+import { InNetBox } from "../ui/NetBox";
 import { Outside } from "../ui/Outside";
 import { Trace } from "../ui/Trace";
 import { Strands } from "../ui/Strands";
@@ -65,6 +66,7 @@ export function Reach() {
           </ul>
         </section>
       )}
+      {/^[0-9a-f:.]+(\/\d+)?$/i.test(address ?? nlri ?? "") && <InNetBox resource={address ?? nlri ?? ""} />}
       {access.full &&
         vrf === undefined &&
         rd === undefined &&

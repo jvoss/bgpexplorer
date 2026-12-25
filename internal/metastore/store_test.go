@@ -3,6 +3,7 @@ package metastore_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestAccounts(t *testing.T) {
 	require.ErrorIs(t, err, metastore.ErrNotFound, "a password change ends sessions")
 	require.ErrorIs(t, s.SetPassword(ctx, 999, "x"), metastore.ErrNotFound)
 	require.NoError(t, s.DeleteSession(ctx, tok))
-	us, err := s.Users(ctx)
+	us, _, err := s.People(ctx, nil, &metastore.PeopleFilter{Limit: 10})
 	require.NoError(t, err)
 	assert.Len(t, us, 2)
 }
@@ -60,18 +61,25 @@ func TestAccounts(t *testing.T) {
 func TestAPIKeysAndAudit(t *testing.T) {
 	s := testdb.Meta(t)
 	ctx := t.Context()
-	k, err := s.CreateAPIKey(ctx, "grafana", "bgpx_ab", []byte("h"), "viewer", "ada", time.Now().Add(time.Hour))
+	k, err := s.CreateAPIKey(ctx, &metastore.APIKey{Name: "grafana", Hint: "bgpx_ab", Role: "viewer", CreatedBy: "ada"}, []byte("h"))
 	require.NoError(t, err)
-	_, err = s.CreateAPIKey(ctx, "old", "bgpx_cd", []byte("e"), "viewer", "ada", time.Now().Add(-time.Hour))
+	gone := time.Now().Add(-time.Hour)
+	_, err = s.CreateAPIKey(ctx, &metastore.APIKey{Name: "old", Hint: "bgpx_cd", Role: "viewer", CreatedBy: "ada", ExpiresAt: &gone}, []byte("e"))
 	require.NoError(t, err)
 	_, err = s.UseAPIKey(ctx, []byte("e"))
 	require.ErrorIs(t, err, metastore.ErrNotFound)
 	_, err = s.UseAPIKey(ctx, []byte("h"))
 	require.NoError(t, err)
-	ks, err := s.APIKeys(ctx)
+	ks, err := s.APIKeys(ctx, "", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, ks, 2)
 	assert.NotNil(t, ks[1].LastUsedAt)
+	for state, name := range map[string]string{"usable": "grafana", "ended": "old"} {
+		ks, err = s.APIKeys(ctx, "", state, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, ks, 1)
+		assert.Equal(t, name, ks[0].Name)
+	}
 	require.NoError(t, s.RevokeAPIKey(ctx, k.ID))
 	require.ErrorIs(t, s.RevokeAPIKey(ctx, k.ID), metastore.ErrNotFound)
 	_, err = s.UseAPIKey(ctx, []byte("h"))
@@ -79,11 +87,11 @@ func TestAPIKeysAndAudit(t *testing.T) {
 
 	require.NoError(t, s.Audit(ctx, "ada", "login", "", "10.0.0.1", nil))
 	require.NoError(t, s.Audit(ctx, "ada", "vrf.save", "CUST-A", "10.0.0.1", map[string]any{"targets": 2}))
-	log, err := s.AuditLog(ctx, 0, 10)
+	log, err := s.AuditLog(ctx, "", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, log, 2)
 	assert.JSONEq(t, `{"targets":2}`, string(log[0].Detail))
-	log, err = s.AuditLog(ctx, log[0].ID, 10)
+	log, err = s.AuditLog(ctx, "", "", log[0].ID, 10)
 	require.NoError(t, err)
 	assert.Len(t, log, 1)
 }
@@ -238,4 +246,91 @@ func TestOpenErrors(t *testing.T) {
 	_, err = metastore.Open(t.Context(), "postgres://%zz")
 	require.Error(t, err)
 	require.NoError(t, testdb.Meta(t).Ping(t.Context()))
+}
+
+// Thousands of people from an identity provider must stay easy to go through,
+// and what the list says about them must be what they really may do.
+func TestPeopleAndGroups(t *testing.T) {
+	s := testdb.Meta(t)
+	ctx := t.Context()
+	_, err := s.CreateUser(ctx, "root", "h", "admin")
+	require.NoError(t, err)
+	for i := range 120 {
+		groups := []string{"staff", fmt.Sprintf("team-%d", i%3)}
+		if i == 0 {
+			groups = nil
+		}
+		_, err := s.SaveSSOUser(ctx, fmt.Sprint("idp ", i), fmt.Sprintf("p%03d", i), "viewer", groups)
+		require.NoError(t, err)
+	}
+	rule := func(name, role string, enabled bool, groups ...string) metastore.AccessRule {
+		r, err := s.SaveAccessRule(ctx, &metastore.AccessRule{Name: name, Enabled: enabled, Groups: groups, Role: role, Global: true, UpdatedBy: "t"})
+		require.NoError(t, err)
+		return r
+	}
+	limited := rule("team 1", "limited", true, "team-1")
+	rule("team 1 later", "limited", true, "team-1")
+	rule("off", "admin", false, "staff")
+	rule("future", "operator", true, "not-seen-yet", "team-2")
+	env := []metastore.GroupRole{{Role: "viewer", Groups: []string{"team-0", "team-2"}}}
+
+	seen := []string{}
+	f := metastore.PeopleFilter{Limit: 50}
+	for {
+		ps, total, err := s.People(ctx, env, &f)
+		require.NoError(t, err)
+		assert.Equal(t, 121, total)
+		if len(ps) == 0 {
+			break
+		}
+		for i := range ps {
+			seen = append(seen, ps[i].Username)
+		}
+		f.After = seen[len(seen)-1]
+	}
+	assert.Len(t, seen, 121)
+	count := func(f metastore.PeopleFilter) int {
+		f.Limit = 1
+		_, n, err := s.People(ctx, env, &f)
+		require.NoError(t, err)
+		return n
+	}
+	assert.Equal(t, 1, count(metastore.PeopleFilter{Access: "none"}))
+	assert.Equal(t, 40, count(metastore.PeopleFilter{Access: "limited"}))
+	assert.Equal(t, 40, count(metastore.PeopleFilter{Access: "operator"}))
+	assert.Equal(t, 39, count(metastore.PeopleFilter{Access: "viewer", Group: "staff"}))
+	assert.Equal(t, 1, count(metastore.PeopleFilter{Kind: "local"}))
+	assert.Equal(t, 10, count(metastore.PeopleFilter{Text: "P01"}))
+	assert.Equal(t, 0, count(metastore.PeopleFilter{Text: "%"}), "wildcards are plain text")
+	assert.Equal(t, 0, count(metastore.PeopleFilter{State: "disabled"}))
+	assert.Equal(t, 0, count(metastore.PeopleFilter{IdleDays: 30}))
+	ps, _, err := s.People(ctx, env, &metastore.PeopleFilter{Text: "p001", Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, limited.ID, ps[0].RuleID, "between limited rules the first counts")
+	require.NoError(t, s.CreateSession(ctx, ps[0].ID, []byte("x"), time.Now().Add(time.Hour)))
+	require.NoError(t, s.SignOut(ctx, ps[0].ID))
+	_, err = s.SessionUser(ctx, []byte("x"), time.Hour)
+	require.ErrorIs(t, err, metastore.ErrNotFound)
+
+	gs, total, err := s.Groups(ctx, env, "", "", "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, 5, total)
+	got := map[string]string{}
+	for _, g := range gs {
+		got[g.Name] = fmt.Sprintf("%d %s %s", g.People, g.Access, g.RuleName)
+	}
+	assert.Equal(t, map[string]string{"not-seen-yet": "0 operator future", "staff": "119 none ", "team-0": "39 viewer ", "team-1": "40 limited team 1", "team-2": "40 operator future"}, got)
+	_, total, err = s.Groups(ctx, env, "TEAM", "limited", "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+
+	// Unused accounts go, but not disabled ones, which would come back enabled.
+	require.NoError(t, s.UpdateUser(ctx, ps[0].ID, "viewer", true))
+	scripted, err := s.UserByName(ctx, "p002")
+	require.NoError(t, err)
+	_, err = s.CreateAPIKey(ctx, &metastore.APIKey{Name: "k", Hint: "h", Role: "viewer", UserID: &scripted.ID, CreatedBy: "p002"}, []byte("p"))
+	require.NoError(t, err)
+	time.Sleep(10 * time.Millisecond)
+	require.NoError(t, s.Forget(ctx, time.Millisecond, time.Millisecond))
+	assert.Equal(t, 3, count(metastore.PeopleFilter{}), "who only uses the API stays as well")
 }

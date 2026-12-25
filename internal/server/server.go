@@ -23,6 +23,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/monitor"
+	"github.com/jvoss/bgpexplorer/internal/netbox"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -136,11 +137,12 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 			obs.Keep(ctx, log, "health", func(ctx context.Context) { health.Run(ctx, hub, reg, log) })
 			return nil
 		})
-		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles}
+		ac := api.Config{TrustedProxies: c.TrustedProxies, PlainHTTP: c.PlainHTTP, NoPasswords: c.NoPasswords, Proxy: c.ProxyAuth, Roles: c.SSORoles, LastingKeys: c.LastingKeys, PersonalKeys: c.PersonalKeys,
+			KeysPauseAfter: time.Duration(c.KeyPauseDays) * 24 * time.Hour, Settings: c.Settings}
 		if c.SSO != nil {
 			ac.SSO = sso.New(c.SSO)
 		}
-		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, Closing: ctx.Done()}, ac, reg, log)
+		h := api.New(api.Deps{Health: health, Routes: reads, Meta: meta, RPKI: validator, Box: box, Sender: sender, Hub: hub, Outside: outside, NetBox: netbox.New(meta, box, reg), Closing: ctx.Done()}, ac, reg, log)
 		g.Go(func() error {
 			log.Info("serving the API", "listen", c.HTTPListen, "tls", c.TLSCert != "")
 			return obs.ServeTLS(ctx, c.HTTPListen, h, c.TLSCert, c.TLSKey)
@@ -175,7 +177,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),
 			Monitors:  monitor.New(routes, meta, outside, log),
 			Alerts:    alert.NewDispatcher(routes, meta, box, sender, reg, log),
-			Retention: c.Retention, Log: log, Stats: jobs.NewStats(reg)}
+			Retention: c.Retention, AuditDays: c.AuditDays, UnusedDays: c.UnusedDays, Log: log, Stats: jobs.NewStats(reg)}
 		g.Go(func() error { return runner.Run(ctx) })
 	}
 	return g.Wait() //nolint:wrapcheck // every part wraps its own

@@ -1,3 +1,4 @@
+import { Addr } from "../ui/NetBox";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useId, useState } from "react";
 import { call, client, type Collector, type Location, type Neighbor, type NeighborInput } from "../lib/api";
@@ -373,7 +374,7 @@ function Peers({ locations, collectors }: { locations: Location[]; collectors: C
                 {
                   head: "Address",
                   sort: (n) => n.address,
-                  cell: (n) => <span className="addr">{n.address}</span>,
+                  cell: (n) => <Addr ip={n.address} />,
                 },
                 { head: "Name", sort: (n) => n.name, cell: (n) => <span title={n.description}>{n.name}</span> },
                 { head: "Kind", cell: (n) => `${n.protocol.toUpperCase()} ${n.dynamic ? "range" : "router"}` },

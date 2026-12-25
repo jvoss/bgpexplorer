@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
-import { call, client, type Sources } from "../lib/api";
-import { stamp } from "../lib/format";
-import { sourcesQuery } from "../lib/queries";
-import { useCan } from "../lib/session";
-import { errorText, Field, Load, Notice } from "../ui/base";
+import { call, client, type Sources } from "../../lib/api";
+import { stamp } from "../../lib/format";
+import { sourcesQuery } from "../../lib/queries";
+import { useCan } from "../../lib/session";
+import { errorText, Field, Load, Notice } from "../../ui/base";
 
 type Policy = Pick<Sources["policy"], "allow_private" | "ranges" | "enabled">;
 
@@ -63,7 +63,7 @@ export function OutsideSources() {
   return (
     <>
       <div className="head">
-        <h1>Outside sources</h1>
+        <h2>Outside sources</h2>
         <p>How the internet sees your routes. All of them are off until you turn them on.</p>
       </div>
       {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
@@ -98,7 +98,7 @@ export function OutsideSources() {
               </fieldset>
             </section>
             <section>
-              <h2>What may be asked</h2>
+              <h3>What may be asked</h3>
               <fieldset className="switches" disabled={!admin || save.isPending}>
                 <legend>Private addresses</legend>
                 <label>
