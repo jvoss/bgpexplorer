@@ -1,0 +1,223 @@
+//go:build interop
+
+package interop_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/bmp"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
+	"github.com/jvoss/bgpexplorer/internal/testbgp"
+)
+
+const image = "quay.io/frrouting/frr:10.4.1"
+
+// The container has its own network namespace, so none of this reaches the host.
+const links = `set -e
+ip link add RED type vrf table 100; ip link set RED up
+ip link add red0 type dummy; ip link set red0 master RED; ip addr add 10.1.0.1/24 dev red0; ip addr add 2001:db8:a::1/64 dev red0; ip link set red0 up
+ip addr add 10.255.0.1/32 dev lo
+ip link add br10 type bridge; ip link set br10 up
+ip link add vx10 type vxlan id 10010 local 10.255.0.1 dstport 4789 nolearning; ip link set vx10 master br10; ip link set vx10 up
+ip link add h1 type dummy; ip link set h1 master br10; ip link set h1 up
+bridge fdb add 00:50:56:aa:bb:01 dev h1 master static
+ip link add br50 type bridge; ip link set br50 master RED; ip link set br50 up
+ip link add vx50 type vxlan id 50001 local 10.255.0.1 dstport 4789 nolearning; ip link set vx50 master br50; ip link set vx50 up
+`
+
+const config = `frr defaults traditional
+hostname frr1
+log file /tmp/frr.log debugging
+debug bgp neighbor-events
+debug bgp keepalives
+vrf RED
+ vni 50001
+exit-vrf
+router bgp 65000
+ bgp router-id 10.255.0.1
+ no bgp ebgp-requires-policy
+ no bgp default ipv4-unicast
+ no bgp network import-check
+ neighbor GATEWAY remote-as 65000
+ neighbor GATEWAY password interop-secret
+ neighbor GATEWAY passive
+ address-family ipv4 unicast
+  network 203.0.113.0/24
+  network 198.51.100.0/24 route-map MARK
+  neighbor GATEWAY activate
+ exit-address-family
+ address-family ipv6 unicast
+  network 2001:db8:1::/48
+  neighbor GATEWAY activate
+ exit-address-family
+ address-family ipv4 vpn
+  neighbor GATEWAY activate
+ exit-address-family
+ address-family ipv6 vpn
+  neighbor GATEWAY activate
+ exit-address-family
+ address-family l2vpn evpn
+  neighbor GATEWAY activate
+  advertise-all-vni
+ exit-address-family
+ bmp targets explorer
+  bmp monitor ipv4 unicast loc-rib
+  bmp monitor ipv6 unicast loc-rib
+  bmp connect GATEWAY port BMPPORT min-retry 100 max-retry 500
+ exit
+exit
+router bgp 65000 vrf RED
+ bgp router-id 10.255.0.1
+ no bgp network import-check
+ address-family ipv4 unicast
+  redistribute connected
+  label vpn export 5001
+  rd vpn export 10.255.0.1:100
+  rt vpn both 65000:100
+  export vpn
+  import vpn
+ exit-address-family
+ address-family ipv6 unicast
+  redistribute connected
+  label vpn export 5002
+  rd vpn export 10.255.0.1:100
+  rt vpn both 65000:100
+  export vpn
+  import vpn
+ exit-address-family
+ address-family l2vpn evpn
+  advertise ipv4 unicast
+  advertise ipv6 unicast
+ exit-address-family
+exit
+route-map MARK permit 10
+ set community 65000:42 no-export
+ set large-community 65000:1:2
+ set metric 77
+exit
+`
+
+func docker(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput()
+	require.NoError(t, err, "docker %s: %s", args[0], out)
+	return strings.TrimSpace(string(out))
+}
+
+func TestFRR(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(logs(t), nil))
+	// FRR refuses an IPv6 family on a link without an IPv6 address.
+	network := "bgpx-interop-" + strconv.Itoa(os.Getpid())
+	docker(t, "network", "create", "--ipv6", network)
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "network", "rm", network).Run()
+	})
+	id := docker(t, "run", "-d", "--rm", "--network", network, "--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0",
+		"--entrypoint", "sleep", image, "600")
+	t.Cleanup(func() { _ = exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "rm", "-f", id).Run() })
+	addr := netip.MustParseAddr(docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", id))
+	gw := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}", id)
+
+	rec := &testbgp.Recorder{}
+	ctx, cancel := context.WithCancel(t.Context())
+	station := bmp.New([]bmp.Router{{Name: "frr1", Prefix: netip.PrefixFrom(addr, 32)}}, rec, quiet)
+	require.NoError(t, station.Listen(ctx, gw+":0"))
+	stationDone := make(chan struct{})
+	go func() { defer close(stationDone); _ = station.Serve(ctx) }()
+
+	dir := t.TempDir()
+	conf := strings.NewReplacer("GATEWAY", gw, "BMPPORT", station.Addr().String()[strings.LastIndex(station.Addr().String(), ":")+1:]).Replace(config)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "frr.conf"), []byte(conf), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "links.sh"), []byte(links), 0o644))
+	docker(t, "cp", dir+"/.", id+":/tmp/")
+	docker(t, "exec", id, "sh", "/tmp/links.sh")
+	docker(t, "exec", id, "sh", "-c", `cp /tmp/frr.conf /etc/frr/frr.conf && chown frr:frr /etc/frr/frr.conf &&
+		sed -i -e 's/^bgpd=no/bgpd=yes/' -e 's/^bgpd_options=.*/bgpd_options="-A 127.0.0.1 -M bmp"/' /etc/frr/daemons && /usr/lib/frr/frrinit.sh start`)
+
+	var fams []bgp.Family
+	for _, n := range bgpdecode.AllFamilies() {
+		f, err := bgpdecode.ParseFamily(n)
+		require.NoError(t, err)
+		fams = append(fams, f)
+	}
+	s := speaker.New(speaker.Config{ASN: 65000, RouterID: netip.MustParseAddr("10.255.0.250"), Neighbors: []speaker.Neighbor{{
+		Name: "frr1", Prefix: netip.PrefixFrom(addr, 32), ASN: 65000, Password: "interop-secret", Families: fams, Connect: true, Port: 179}}}, rec, quiet)
+	require.NoError(t, s.Listen(ctx))
+	speakerDone := make(chan struct{})
+	go func() { defer close(speakerDone); _ = s.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); <-stationDone; <-speakerDone })
+
+	find := func(source, family, nlri string) *testbgp.Recorded {
+		for _, r := range rec.All() {
+			if r.Peer.GetSource() == source && r.Route.GetFamily() == family && strings.HasPrefix(r.Route.GetNlri(), nlri) && !r.Route.GetWithdrawn() {
+				return &r
+			}
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "exec", id, "vtysh", "-c", "show bgp summary",
+				"-c", "show bgp all", "-c", "show bmp", "-c", "show evpn vni", "-c", "show running-config").CombinedOutput()
+			t.Logf("router state: %s", out)
+		}
+	})
+	want := []struct{ source, family, nlri string }{
+		{"bgp", "ipv4-unicast", "203.0.113.0/24"},
+		{"bgp", "ipv6-unicast", "2001:db8:1::/48"},
+		{"bgp", "vpnv4", "10.1.0.0/24"},
+		{"bgp", "vpnv6", "2001:db8:a::/64"},
+		{"bgp", "l2vpn-evpn", "[2]:[0]:[48]:[00:50:56:aa:bb:01]"},
+		{"bgp", "l2vpn-evpn", "[3]:"},
+		{"bgp", "l2vpn-evpn", "[5]:[0]:[24]:[10.1.0.0]"},
+		{"bmp", "ipv4-unicast", "203.0.113.0/24"},
+		{"bmp", "ipv6-unicast", "2001:db8:1::/48"},
+	}
+	for _, w := range want {
+		testbgp.Eventually(t, w.source+" "+w.family+" "+w.nlri, func() bool { return find(w.source, w.family, w.nlri) != nil })
+	}
+
+	marked := find("bgp", "ipv4-unicast", "198.51.100.0/24")
+	require.NotNil(t, marked)
+	assert.ElementsMatch(t, []string{"65000:42", "no-export"}, marked.Attrs.GetCommunities())
+	assert.Equal(t, []string{"65000:1:2"}, marked.Attrs.GetLargeCommunities())
+	assert.EqualValues(t, 77, marked.Attrs.GetMed())
+
+	vpn := find("bgp", "vpnv4", "10.1.0.0/24")
+	assert.Equal(t, "10.255.0.1:100", vpn.Route.GetRd())
+	assert.Equal(t, []uint32{5001}, vpn.Route.GetLabels())
+	assert.Contains(t, vpn.Attrs.GetRouteTargets(), "65000:100")
+
+	mac := find("bgp", "l2vpn-evpn", "[2]:")
+	assert.Equal(t, uint32(10010), mac.Route.GetLabels()[0])
+	assert.Equal(t, "vxlan", mac.Attrs.GetEncapsulation())
+	assert.Contains(t, mac.Attrs.GetRouteTargets(), "65000:10010")
+
+	assert.Equal(t, "loc-rib", find("bmp", "ipv4-unicast", "203.0.113.0/24").Peer.GetRib())
+
+	docker(t, "exec", id, "vtysh", "-c", "configure terminal", "-c", "router bgp 65000", "-c", "address-family ipv4 unicast", "-c", "no network 203.0.113.0/24")
+	testbgp.Eventually(t, "withdrawal", func() bool { _, ok := rec.Find("ipv4-unicast", "", "203.0.113.0/24", true); return ok })
+}
+
+type testLog struct{ t *testing.T }
+
+func (l testLog) Write(b []byte) (int, error) {
+	l.t.Log(strings.TrimSpace(string(b)))
+	return len(b), nil
+}
+
+func logs(t *testing.T) io.Writer { t.Helper(); return testLog{t} }
