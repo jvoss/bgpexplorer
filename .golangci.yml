@@ -58,13 +58,13 @@ linters:
         - name: indent-error-flow
         - name: unused-parameter
     wrapcheck:
-      extra-ignore-sigs: ["bgp.NewMessageError("]
+      extra-ignore-sigs: ["bgp.NewMessageError(", "status.Error(", "status.Errorf(", "huma."]
       ignore-package-globs: ["github.com/jvoss/bgpexplorer/*"]
   exclusions:
     generated: strict
     paths: [internal/gen]
     rules:
-      - path: _test\.go|internal/testbgp
+      - path: _test\.go|internal/testbgp|internal/testdb
         linters: [gosec, wrapcheck, forcetypeassert, errcheck, noctx, unparam, prealloc]
 formatters:
   enable: [gofmt, goimports]

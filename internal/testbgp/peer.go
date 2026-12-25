@@ -65,6 +65,7 @@ func (p *Peer) Connect(o Options) {
 	for _, f := range o.Families {
 		af := &api.AfiSafi{Config: &api.AfiSafiConfig{Enabled: true,
 			Family: &api.Family{Afi: api.Family_Afi(f.Afi()), Safi: api.Family_Safi(f.Safi())}}}
+		af.MpGracefulRestart = &api.MpGracefulRestart{Config: &api.MpGracefulRestartConfig{Enabled: true}}
 		if o.AddPath {
 			af.AddPaths = &api.AddPaths{Config: &api.AddPathsConfig{SendMax: 8}}
 		}
@@ -75,6 +76,8 @@ func (p *Peer) Connect(o Options) {
 		Transport: &api.Transport{LocalAddress: o.LocalAddress, RemotePort: uint32(col.Port)},
 		Timers:    &api.Timers{Config: &api.TimersConfig{ConnectRetry: 1, HoldTime: 9, KeepaliveInterval: 3, IdleHoldTimeAfterReset: 1}},
 		AfiSafis:  afs,
+		// GoBGP sends End-of-RIB only with graceful restart.
+		GracefulRestart: &api.GracefulRestart{Enabled: true, RestartTime: 1},
 	}}))
 }
 

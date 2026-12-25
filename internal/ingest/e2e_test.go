@@ -1,0 +1,285 @@
+package ingest_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/osrg/gobgp/v4/api"
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+
+	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
+	"github.com/jvoss/bgpexplorer/internal/collector"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/ingest"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/pki"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/testbgp"
+	"github.com/jvoss/bgpexplorer/internal/testdb"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+type stack struct {
+	t      *testing.T
+	routes *routestore.Store
+	meta   *metastore.Store
+	pki    string
+	addr   string
+	srv    *grpc.Server
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+	s := &stack{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), pki: t.TempDir()}
+	require.NoError(t, pki.InitCA(s.pki))
+	require.NoError(t, pki.Issue(s.pki, "server", []string{"127.0.0.1"}))
+	require.NoError(t, pki.Issue(s.pki, "edge-1", nil))
+	s.listen("127.0.0.1:0")
+	return s
+}
+
+func (s *stack) file(n string) string { return filepath.Join(s.pki, n) }
+
+func (s *stack) listen(addr string) {
+	s.t.Helper()
+	tc, err := pki.ServerTLS(s.file("ca.crt"), s.file("server.crt"), s.file("server.key"))
+	require.NoError(s.t, err)
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(s.t.Context(), "tcp", addr)
+	require.NoError(s.t, err)
+	s.addr = l.Addr().String()
+	s.srv = ingest.New(s.routes, s.meta, false, prometheus.NewRegistry(), quiet).GRPC(credentials.NewTLS(tc))
+	go func(g *grpc.Server) { _ = g.Serve(l) }(s.srv)
+	s.t.Cleanup(s.srv.Stop)
+}
+
+// collector starts a collector from a YAML file and returns its BGP address.
+func (s *stack) collector(spool string) (addr net.Addr, stop func()) {
+	s.t.Helper()
+	port := freePort(s.t)
+	path := filepath.Join(s.t.TempDir(), "collector.yaml")
+	require.NoError(s.t, os.WriteFile(path, fmt.Appendf(nil, `
+id: edge-1
+location: Test lab
+server: {address: %q, ca: %q, cert: %q, key: %q}
+spool: {dir: %q}
+metrics: {listen: "127.0.0.1:0"}
+bgp:
+  asn: 65000
+  router_id: 10.0.0.254
+  listen: ["127.0.0.1:%d"]
+  neighbors:
+    - {name: rr1, address: 127.0.0.71, asn: 65000}
+bmp:
+  listen: "127.0.0.1:0"
+  routers: [{name: lab, address: 127.0.0.0/8}]
+`, s.addr, s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), spool, port), 0o600))
+	cfg, err := collector.LoadConfig(path)
+	require.NoError(s.t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	c, err := collector.New(ctx, cfg, quiet)
+	require.NoError(s.t, err)
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	require.NoError(s.t, c.Reload(ctx, cfg))
+	stopped := false
+	stop = func() {
+		if !stopped {
+			stopped = true
+			cancel()
+			assert.NoError(s.t, <-done)
+		}
+	}
+	s.t.Cleanup(stop)
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, stop
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func (s *stack) router(addr net.Addr) *testbgp.Peer {
+	s.t.Helper()
+	var fams []bgp.Family
+	for _, n := range bgpdecode.AllFamilies() {
+		f, err := bgpdecode.ParseFamily(n)
+		require.NoError(s.t, err)
+		fams = append(fams, f)
+	}
+	return testbgp.Start(s.t, testbgp.Options{ASN: 65000, CollectorASN: 65000, RouterID: "10.255.0.1", LocalAddress: "127.0.0.71", Collector: addr, Families: fams})
+}
+
+func (s *stack) live() []routestore.Route {
+	s.t.Helper()
+	rs, _, err := s.routes.Routes(s.t.Context(), &routestore.Filter{}, "", 1000)
+	require.NoError(s.t, err)
+	return rs
+}
+
+func (s *stack) peer() metastore.Peer {
+	s.t.Helper()
+	ps, err := s.meta.Peers(s.t.Context())
+	require.NoError(s.t, err)
+	if len(ps) == 0 {
+		return metastore.Peer{}
+	}
+	return ps[0]
+}
+
+func v4(s string) *bgp.IPAddrPrefix {
+	return testbgp.Must(bgp.NewIPAddrPrefix(netip.MustParsePrefix(s)))
+}
+
+// TestRouterToDatabase drives every route type from a real BGP daemon through
+// a collector, mutual TLS and ingest into both databases.
+func TestRouterToDatabase(t *testing.T) {
+	s := newStack(t)
+	spool := t.TempDir()
+	addr, stop := s.collector(spool)
+	r := s.router(addr)
+	cases := testbgp.Cases()
+	for _, c := range cases {
+		r.Announce(c.Family, c.NLRI, c.NextHop, append(testbgp.Path(65001, 65002), c.Attrs...)...)
+	}
+	testbgp.Eventually(t, "all routes stored", func() bool { return len(s.live()) == len(cases) })
+	byKey := map[string]routestore.Route{}
+	for _, x := range s.live() {
+		byKey[x.Family+"|"+x.RD+"|"+x.NLRI] = x
+	}
+	for _, c := range cases {
+		name, _ := bgpdecode.FamilyName(c.Family)
+		got, ok := byKey[name+"|"+c.WantRD+"|"+c.WantNLRI]
+		if assert.True(t, ok, c.Name) {
+			assert.Equal(t, c.NextHop, got.NextHop, c.Name)
+			assert.Equal(t, "rr1", got.RouterName)
+			assert.Equal(t, "edge-1", got.Collector)
+			assert.ElementsMatch(t, c.WantLabels, got.Labels, c.Name)
+		}
+	}
+	p := s.peer()
+	assert.True(t, p.Up)
+	testbgp.Eventually(t, "End-of-RIB for all families", func() bool { return s.peer().Synced })
+	cs, err := s.meta.Collectors(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "Test lab", cs[0].Location)
+
+	// Changes made while the server is away arrive when it returns.
+	s.srv.Stop()
+	r.Withdraw(bgp.RF_IPv4_UC, v4("203.0.113.0/24"))
+	r.Announce(bgp.RF_IPv4_UC, v4("198.51.100.0/24"), "10.255.0.1", testbgp.Path(65009)...)
+	time.Sleep(time.Second)
+	assert.Len(t, s.live(), len(cases))
+	s.listen(s.addr)
+	testbgp.Eventually(t, "spooled changes stored", func() bool {
+		n := uint32(65009)
+		c, err := s.routes.Count(t.Context(), &routestore.Filter{OriginAS: &n})
+		gone, err2 := s.routes.Count(t.Context(), &routestore.Filter{NLRI: "203.0.113.0/24"})
+		return err == nil && err2 == nil && c.Paths == 1 && gone.Paths == 0
+	})
+
+	// Stopping the collector is not a network event.
+	stop()
+	assert.Len(t, s.live(), len(cases))
+	assert.True(t, s.peer().Up)
+
+	// After it returns, routes withdrawn in the meantime are swept.
+	r.Withdraw(bgp.RF_IPv4_UC, v4("198.51.100.0/24"))
+	require.NoError(t, r.DeletePeer(t.Context(), &api.DeletePeerRequest{Address: "127.0.0.1"}))
+	old := s.peer().SessionID
+	addr, _ = s.collector(spool)
+	r2 := s.router(addr)
+	r2.Announce(bgp.RF_IPv4_UC, v4("192.0.2.0/24"), "10.255.0.1", testbgp.Path()...)
+	testbgp.Eventually(t, "only the new table remains", func() bool {
+		l := s.live()
+		return s.peer().SessionID > old && len(l) == 1 && l[0].NLRI == "192.0.2.0/24"
+	})
+
+	// Losing the router is one.
+	require.NoError(t, r2.StopBgp(t.Context(), &api.StopBgpRequest{}))
+	testbgp.Eventually(t, "routes withdrawn", func() bool { return len(s.live()) == 0 })
+	testbgp.Eventually(t, "peer down", func() bool { return !s.peer().Up })
+	h, err := s.routes.History(t.Context(), &routestore.Filter{NLRI: "192.0.2.0/24"}, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), 0, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, "withdraw", h[0].Kind)
+}
+
+func (s *stack) dial(cert string) pb.CollectorService_StreamClient {
+	s.t.Helper()
+	creds := insecure.NewCredentials()
+	if cert != "" {
+		tc, err := pki.ClientTLS(s.file("ca.crt"), s.file(cert+".crt"), s.file(cert+".key"), "")
+		require.NoError(s.t, err)
+		creds = credentials.NewTLS(tc)
+	}
+	conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(creds))
+	require.NoError(s.t, err)
+	s.t.Cleanup(func() { _ = conn.Close() })
+	st, err := pb.NewCollectorServiceClient(conn).Stream(s.t.Context())
+	require.NoError(s.t, err)
+	return st
+}
+
+func hello(id string) *pb.StreamRequest {
+	return &pb.StreamRequest{Body: &pb.StreamRequest_Hello{Hello: &pb.Hello{CollectorId: id, BootId: 1}}}
+}
+
+func TestStreamIsProtected(t *testing.T) {
+	s := newStack(t)
+	code := func(cert string, m *pb.StreamRequest) codes.Code {
+		st := s.dial(cert)
+		_ = st.Send(m)
+		_, err := st.Recv()
+		return status.Code(err)
+	}
+	assert.Equal(t, codes.PermissionDenied, code("edge-1", hello("edge-2")), "a certificate speaks only for its own collector")
+	assert.Equal(t, codes.InvalidArgument, code("edge-1", hello("")))
+	assert.Equal(t, codes.InvalidArgument, code("edge-1", &pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{Seq: 1}}}))
+	conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	st, err := pb.NewCollectorServiceClient(conn).Stream(t.Context())
+	if err == nil {
+		_, err = st.Recv()
+	}
+	assert.Equal(t, codes.Unavailable, status.Code(err), "plaintext is refused")
+}
+
+func TestInvalidBatchDoesNotWedgeTheStream(t *testing.T) {
+	s := newStack(t)
+	st := s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err := st.Recv()
+	require.NoError(t, err)
+	for seq, b := range []*pb.Batch{{Routes: []*pb.Route{{Peer: 9}}}, {}} {
+		b.BootId, b.Seq = 1, uint64(seq+1)
+		require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}))
+		ack, err := st.Recv()
+		require.NoError(t, err)
+		assert.Equal(t, uint64(seq+1), ack.GetAckSeq())
+	}
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err = st.Recv()
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}

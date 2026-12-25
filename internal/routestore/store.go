@@ -198,3 +198,11 @@ func classify(err error) error {
 	}
 	return nil
 }
+
+func fetch[T any](ctx context.Context, s *Store, sql string, q *query) ([]T, error) {
+	var out []T
+	if err := s.selectInto(ctx, &out, sql, q); err != nil {
+		return nil, err
+	}
+	return nonNil(out), nil
+}

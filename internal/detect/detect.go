@@ -1,0 +1,434 @@
+// Package detect looks for routing anomalies in recently stored changes.
+package detect
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/rpki"
+)
+
+// Severities.
+const (
+	Critical = "critical"
+	Warning  = "warning"
+	Info     = "info"
+)
+
+// Anomaly kinds.
+const (
+	KindOriginChange   = "origin-change"
+	KindSubPrefix      = "sub-prefix-origin"
+	KindRPKIInvalid    = "rpki-invalid"
+	KindRouteLeak      = "route-leak"
+	KindHygiene        = "filter-hygiene"
+	KindFlapping       = "route-flapping"
+	KindStorm          = "update-storm"
+	KindMassWithdrawal = "mass-withdrawal"
+	KindTableGrowth    = "table-growth"
+	KindDefaultLost    = "default-route-lost"
+	KindMACFlap        = "mac-flapping"
+	KindDuplicateIP    = "duplicate-ip"
+	KindCustomerLeak   = "customer-leak"
+	KindUnknownTarget  = "unknown-route-target"
+	KindSessionDown    = "session-down"
+	KindSessionFlap    = "session-flapping"
+	KindCollectorDown  = "collector-offline"
+)
+
+// Conditions that hold until they stop are recorded on every pass and resolve
+// soon after. One-time events stay open for a day so that someone sees them.
+var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown}
+var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost}
+
+const (
+	ongoingQuiet = 10 * time.Minute
+	eventQuiet   = 24 * time.Hour
+	// Changes become visible after collectors flush and the server stores them.
+	ingestDelay = 5 * time.Second
+	// The first pass after a restart looks this far back. Fingerprints keep
+	// it from reporting the same thing twice.
+	catchUp = 10 * time.Minute
+)
+
+// Config tunes the detectors.
+type Config struct {
+	TransitFree    []uint32
+	FlapChanges    uint64        // Changes of one path...
+	FlapWindow     time.Duration // ...within this time.
+	StormPerMinute float64
+	MinRoutes      uint64 // Smaller tables do not raise size anomalies.
+	MACMoves       int
+	MACWindow      time.Duration
+}
+
+// DefaultConfig holds the shipped thresholds. The MAC values are the defaults
+// of RFC 7432 section 15.1.
+func DefaultConfig() Config {
+	return Config{
+		TransitFree: []uint32{174, 701, 1299, 2914, 3257, 3320, 3356, 3491, 5511, 6453, 6461, 6762, 6830, 7018, 12956},
+		FlapChanges: 10, FlapWindow: 10 * time.Minute, StormPerMinute: 1000, MinRoutes: 100, MACMoves: 5, MACWindow: 180 * time.Second,
+	}
+}
+
+// Detector runs every check over consecutive time windows.
+type Detector struct {
+	routes *routestore.Store
+	meta   *metastore.Store
+	rpki   *rpki.Validator
+	cfg    Config
+	log    *slog.Logger
+	last   time.Time
+}
+
+// New returns a detector.
+func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, cfg Config, log *slog.Logger) *Detector {
+	return &Detector{routes: r, meta: m, rpki: v, cfg: cfg, log: log}
+}
+
+type check struct {
+	name string
+	run  func(ctx context.Context, p *pass) error
+}
+
+// pass is one run over one window.
+type pass struct {
+	from, to time.Time
+	peers    map[string]metastore.Peer
+	found    []metastore.Anomaly
+}
+
+func (p *pass) add(a metastore.Anomaly, details map[string]any, id ...string) {
+	b, err := json.Marshal(details)
+	if err != nil {
+		b = []byte("{}")
+	}
+	a.Details, a.LastSeen = b, p.to
+	a.Fingerprint = a.Kind + "|" + strings.Join(id, "|")
+	p.found = append(p.found, a)
+}
+
+func (p *pass) peerName(collector, id string) string {
+	if x, ok := p.peers[collector+"/"+id]; ok {
+		return x.RouterName
+	}
+	return "a peer that is no longer known"
+}
+
+// Run performs one pass. A failing check does not stop the others.
+func (d *Detector) Run(ctx context.Context, now time.Time) error {
+	p := &pass{from: d.last, to: now.Add(-ingestDelay), peers: map[string]metastore.Peer{}}
+	if p.from.IsZero() {
+		p.from = p.to.Add(-catchUp)
+	}
+	peers, err := d.meta.Peers(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range peers {
+		p.peers[peers[i].Collector+"/"+peers[i].ID] = peers[i]
+	}
+	var errs []error
+	for _, c := range []check{
+		{"origins", d.origins}, {"rpki", d.invalid}, {"leaks", d.leaks}, {"hygiene", d.hygiene}, {"flapping", d.flapping},
+		{"storms", d.storms}, {"sizes", d.sizes}, {"defaults", d.defaults}, {"mac moves", d.macMoves}, {"duplicate addresses", d.duplicateIPs},
+		{"targets", d.targets}, {"sessions", d.sessions},
+	} {
+		if err := c.run(ctx, p); err != nil {
+			errs = append(errs, fmt.Errorf("check %s: %w", c.name, err))
+		}
+	}
+	created, err := d.meta.RecordAnomalies(ctx, p.found)
+	if err != nil {
+		return errors.Join(append(errs, err)...) // The window is retried.
+	}
+	if created > 0 {
+		d.log.Info("found anomalies", "new", created)
+	}
+	d.last = p.to
+	return errors.Join(append(errs, d.meta.ResolveQuiet(ctx, ongoing, ongoingQuiet), d.meta.ResolveQuiet(ctx, events, eventQuiet))...)
+}
+
+func (d *Detector) origins(ctx context.Context, p *pass) error {
+	changes, err := d.routes.NewOrigins(ctx, p.from, p.to)
+	if err != nil {
+		return err
+	}
+	for i := range changes {
+		d.originChange(p, &changes[i], KindOriginChange,
+			fmt.Sprintf("%s is now originated by AS%d, previously %s", changes[i].Prefix(), changes[i].Origin, asList(changes[i].Known)))
+	}
+	specifics, err := d.routes.NewSpecifics(ctx, p.from, p.to)
+	if err != nil {
+		return err
+	}
+	for i := range specifics {
+		c := &specifics[i]
+		d.originChange(p, c, KindSubPrefix, fmt.Sprintf("AS%d announces %s inside %s of %s", c.Origin, c.Prefix(), c.Parent(), asList(c.Known)))
+	}
+	return nil
+}
+
+// originChange grades by RPKI: a ROA settles whether the new origin is allowed.
+func (d *Detector) originChange(p *pass, c *routestore.OriginChange, kind, title string) {
+	state, _ := d.rpki.Validate(c.Prefix(), c.Origin)
+	severity := Warning
+	switch state {
+	case rpki.Invalid:
+		severity = Critical
+	case rpki.Valid:
+		severity = Info
+	default:
+	}
+	p.add(metastore.Anomaly{Kind: kind, Severity: severity, Title: title, Family: c.Family, NLRI: c.Prefix().String(), Collector: c.Collector, PeerID: c.PeerID},
+		map[string]any{"new_origin": c.Origin, "known_origins": c.Known, "as_path": c.Path, "covering_prefix": c.Parent().String(), "rpki": state},
+		c.Prefix().String(), asn(c.Origin))
+}
+
+func asn(n uint32) string { return strconv.FormatUint(uint64(n), 10) }
+
+func asList(as []uint32) string {
+	parts := make([]string, 0, 3)
+	for i, a := range as {
+		if i == 3 {
+			parts = append(parts, "others")
+			break
+		}
+		parts = append(parts, fmt.Sprintf("AS%d", a))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (d *Detector) invalid(ctx context.Context, p *pass) error {
+	if n, _ := d.rpki.Status(); n == 0 {
+		return nil
+	}
+	pairs, err := d.routes.OriginPairs(ctx, p.from, p.to, 500000)
+	if err != nil {
+		return err
+	}
+	type key struct{ collector, peer string }
+	counts, examples := map[key]int{}, map[key][]string{}
+	for i := range pairs {
+		x := &pairs[i]
+		pfx := netip.PrefixFrom(x.Addr.Unmap(), int(x.Len))
+		if st, _ := d.rpki.Validate(pfx, x.Origin); st != rpki.Invalid {
+			continue
+		}
+		k := key{x.Collector, x.PeerID}
+		if counts[k]++; counts[k] <= 10 {
+			examples[k] = append(examples[k], fmt.Sprintf("%s AS%d", pfx, x.Origin))
+		}
+	}
+	for k, n := range counts {
+		p.add(metastore.Anomaly{Kind: KindRPKIInvalid, Severity: Warning, Collector: k.collector, PeerID: k.peer,
+			Title: p.peerName(k.collector, k.peer) + " accepts RPKI-invalid routes"},
+			map[string]any{"count": n, "examples": examples[k]}, k.collector, k.peer)
+	}
+	return nil
+}
+
+func (d *Detector) leaks(ctx context.Context, p *pass) error {
+	ls, err := d.routes.Leaks(ctx, p.from, p.to, d.cfg.TransitFree)
+	for _, l := range ls {
+		p.add(metastore.Anomaly{Kind: KindRouteLeak, Severity: Critical, Collector: l.Collector, PeerID: l.PeerID,
+			Title: fmt.Sprintf("AS%d carries routes between two transit-free networks", l.Leaker)},
+			map[string]any{"leaker": l.Leaker, "count": l.Count, "examples": l.Examples, "as_path": l.Path}, asn(l.Leaker))
+	}
+	return err
+}
+
+var hygieneTitles = map[string]string{
+	"bogon-prefix": "announces reserved address space",
+	"bogon-asn":    "announces paths with private or reserved AS numbers",
+	"too-specific": "announces prefixes longer than /24 or /48",
+	"long-path":    "announces AS paths of 50 hops or more",
+}
+
+func (d *Detector) hygiene(ctx context.Context, p *pass) error {
+	hs, err := d.routes.HygieneIssues(ctx, p.from, p.to)
+	for _, h := range hs {
+		p.add(metastore.Anomaly{Kind: KindHygiene, Severity: Info, Family: h.Family, Collector: h.Collector, PeerID: h.PeerID,
+			Title: p.peerName(h.Collector, h.PeerID) + " " + hygieneTitles[h.Rule]},
+			map[string]any{"rule": h.Rule, "count": h.Count, "examples": h.Examples}, h.Rule, h.Collector, h.PeerID, h.Family)
+	}
+	return err
+}
+
+func (d *Detector) flapping(ctx context.Context, p *pass) error {
+	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, 200)
+	for _, f := range fs {
+		p.add(metastore.Anomaly{Kind: KindFlapping, Severity: Warning, Family: f.Family, NLRI: f.NLRI, RD: f.RD,
+			Title: fmt.Sprintf("%s changed %d times in %d minutes", f.NLRI, f.Changes, int(d.cfg.FlapWindow.Minutes()))},
+			map[string]any{"changes": f.Changes, "withdrawals": f.Withdraws, "peers": f.Peers}, f.Family, f.RD, f.NLRI)
+	}
+	return err
+}
+
+// settling reports a peer whose session is new, when its table is expected to
+// change size quickly.
+func (p *pass) settling(collector, id string) bool {
+	x, ok := p.peers[collector+"/"+id]
+	return ok && x.Up && p.to.Sub(x.Since) < 15*time.Minute
+}
+
+func (d *Detector) storms(ctx context.Context, p *pass) error {
+	ss, err := d.routes.Storms(ctx, p.to, d.cfg.StormPerMinute)
+	for _, s := range ss {
+		if p.settling(s.Collector, s.PeerID) {
+			continue
+		}
+		p.add(metastore.Anomaly{Kind: KindStorm, Severity: Warning, Collector: s.Collector, PeerID: s.PeerID,
+			Title: fmt.Sprintf("%s sends %.0f changes per minute, normally %.0f", p.peerName(s.Collector, s.PeerID), s.Current, s.Mean)},
+			map[string]any{"per_minute": s.Current, "mean": s.Mean, "deviation": s.Deviation}, s.Collector, s.PeerID)
+	}
+	return err
+}
+
+func (d *Detector) sizes(ctx context.Context, p *pass) error {
+	cs, err := d.routes.SizeChanges(ctx, p.to, 10*time.Minute, d.cfg.MinRoutes)
+	for _, c := range cs {
+		if p.settling(c.Collector, c.PeerID) {
+			continue
+		}
+		kind, severity, verb := KindMassWithdrawal, Critical, "fell"
+		if c.After > c.Before {
+			kind, severity, verb = KindTableGrowth, Warning, "grew"
+		}
+		p.add(metastore.Anomaly{Kind: kind, Severity: severity, Family: c.Family, Collector: c.Collector, PeerID: c.PeerID,
+			Title: fmt.Sprintf("%s routes from %s %s from %d to %d", c.Family, p.peerName(c.Collector, c.PeerID), verb, c.Before, c.After)},
+			map[string]any{"before": c.Before, "after": c.After}, c.Collector, c.PeerID, c.Family)
+	}
+	return err
+}
+
+func (d *Detector) defaults(ctx context.Context, p *pass) error {
+	ds, err := d.routes.LostDefaults(ctx, p.from, p.to)
+	for _, x := range ds {
+		p.add(metastore.Anomaly{Kind: KindDefaultLost, Severity: Warning, Family: x.Family, NLRI: x.NLRI, RD: x.RD, Collector: x.Collector, PeerID: x.PeerID,
+			Title: p.peerName(x.Collector, x.PeerID) + " withdrew its default route"}, map[string]any{}, x.Collector, x.PeerID, x.Family, x.RD, x.NLRI)
+	}
+	return err
+}
+
+func (d *Detector) macMoves(ctx context.Context, p *pass) error {
+	ms, err := d.routes.MACMoves(ctx, p.to, d.cfg.MACWindow, d.cfg.MACMoves)
+	for _, m := range ms {
+		p.add(metastore.Anomaly{Kind: KindMACFlap, Severity: Critical, Family: "l2vpn-evpn",
+			Title: fmt.Sprintf("MAC %s moved %d times between %d VTEPs", m.MAC, m.Moves, len(m.NextHops))},
+			map[string]any{"mac": m.MAC, "route_target": m.RT, "moves": m.Moves, "next_hops": m.NextHops}, m.MAC, m.RT)
+	}
+	return err
+}
+
+func (d *Detector) duplicateIPs(ctx context.Context, p *pass) error {
+	ds, err := d.routes.DuplicateIPs(ctx)
+	for _, x := range ds {
+		ip := x.Addr.Unmap().String()
+		p.add(metastore.Anomaly{Kind: KindDuplicateIP, Severity: Warning, Family: "l2vpn-evpn",
+			Title: fmt.Sprintf("%s is claimed by %d MAC addresses", ip, len(x.MACs))},
+			map[string]any{"ip": ip, "route_target": x.RT, "macs": x.MACs, "next_hops": x.NextHops}, ip, x.RT)
+	}
+	return err
+}
+
+// targets compares live route targets with the catalog.
+func (d *Detector) targets(ctx context.Context, p *pass) error {
+	vrfs, err := d.meta.VRFs(ctx)
+	if err != nil || len(vrfs) == 0 {
+		return err
+	}
+	known, owner := map[string]bool{}, map[string]metastore.VRF{}
+	for _, v := range vrfs {
+		for _, t := range append(slices.Clone(v.Import), v.Export...) {
+			known[t] = true
+		}
+		for _, t := range v.Export {
+			owner[t] = v
+		}
+	}
+	use, err := d.routes.RouteTargets(ctx, 5000)
+	if err != nil {
+		return err
+	}
+	for _, u := range use {
+		if !known[u.RouteTarget] {
+			p.add(metastore.Anomaly{Kind: KindUnknownTarget, Severity: Info, Title: fmt.Sprintf("Route target %s is not in the VRF catalog", u.RouteTarget)},
+				map[string]any{"route_target": u.RouteTarget, "routes": u.Routes, "families": u.Families, "rds": u.RDs, "next_hops": u.NextHops}, u.RouteTarget)
+		}
+	}
+	rds, err := d.routes.RDTargets(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rds {
+		customers, names := map[string]bool{}, map[string]bool{}
+		for _, t := range r.Targets {
+			if v, ok := owner[t]; ok && v.Customer != "" {
+				customers[v.Customer], names[v.Name] = true, true
+			}
+		}
+		if len(customers) < 2 {
+			continue
+		}
+		cs, vs := sorted(customers), sorted(names)
+		p.add(metastore.Anomaly{Kind: KindCustomerLeak, Severity: Critical, RD: r.RD,
+			Title: fmt.Sprintf("RD %s exports into VRFs of %s", r.RD, strings.Join(cs, " and "))},
+			map[string]any{"route_targets": r.Targets, "vrfs": vs, "customers": cs, "next_hops": r.NextHops}, r.RD)
+	}
+	return nil
+}
+
+func sorted(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (d *Detector) sessions(ctx context.Context, p *pass) error {
+	for _, x := range p.peers {
+		if !x.Up {
+			p.add(metastore.Anomaly{Kind: KindSessionDown, Severity: Critical, Collector: x.Collector, PeerID: x.ID,
+				Title: fmt.Sprintf("Session with %s is down", x.RouterName)},
+				map[string]any{"reason": x.DownReason, "since": x.Since, "address": x.Address}, x.Collector, x.ID)
+		}
+	}
+	evs, err := d.meta.PeerEvents(ctx, p.to.Add(-30*time.Minute), 10000)
+	if err != nil {
+		return err
+	}
+	downs := map[string]int{}
+	for i := range evs {
+		if !evs[i].Up {
+			downs[evs[i].Collector+"/"+evs[i].PeerID]++
+		}
+	}
+	for k, n := range downs {
+		if x, ok := p.peers[k]; ok && n >= 3 {
+			p.add(metastore.Anomaly{Kind: KindSessionFlap, Severity: Warning, Collector: x.Collector, PeerID: x.ID,
+				Title: fmt.Sprintf("Session with %s went down %d times in 30 minutes", x.RouterName, n)},
+				map[string]any{"count": n, "last_reason": x.DownReason}, k)
+		}
+	}
+	cs, err := d.meta.Collectors(ctx)
+	for _, c := range cs {
+		if !c.Connected {
+			p.add(metastore.Anomaly{Kind: KindCollectorDown, Severity: Critical, Collector: c.ID, Title: fmt.Sprintf("Collector %s is offline", c.ID)},
+				map[string]any{"last_seen": c.LastSeen}, c.ID)
+		}
+	}
+	return err
+}

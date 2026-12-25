@@ -16,10 +16,8 @@ type FamilyCount struct {
 
 // Families returns the size of each family in the live table.
 func (s *Store) Families(ctx context.Context) ([]FamilyCount, error) {
-	var out []FamilyCount
-	err := s.selectInto(ctx, &out, `SELECT family, count() AS paths, uniq(rd, nlri) AS destinations, uniq(collector, peer_id) AS peers
+	return fetch[FamilyCount](ctx, s, `SELECT family, count() AS paths, uniq(rd, nlri) AS destinations, uniq(collector, peer_id) AS peers
 		FROM rib FINAL GROUP BY family ORDER BY paths DESC`, newQuery())
-	return nonNil(out), err
 }
 
 // PeerCount is the number of routes from one peer in one family.
@@ -32,10 +30,8 @@ type PeerCount struct {
 
 // PeerCounts returns the newest sampled table size of every peer.
 func (s *Store) PeerCounts(ctx context.Context) ([]PeerCount, error) {
-	var out []PeerCount
-	err := s.selectInto(ctx, &out, `SELECT collector, peer_id, family, routes FROM rib_counts
+	return fetch[PeerCount](ctx, s, `SELECT collector, peer_id, family, routes FROM rib_counts
 		WHERE ts = (SELECT max(ts) FROM rib_counts) ORDER BY collector, peer_id, family`, newQuery())
-	return nonNil(out), err
 }
 
 // ChurnPoint is update activity in one interval.
@@ -73,9 +69,7 @@ func (s *Store) Churn(ctx context.Context, f SeriesFilter) ([]ChurnPoint, error)
 		FROM churn_1m WHERE %[2]s GROUP BY t ORDER BY t
 		WITH FILL FROM toStartOfInterval(toDateTime(%[3]s), INTERVAL %[1]d SECOND) TO toDateTime(%[4]s) STEP %[1]d`,
 		step, cond, q.time(f.From), q.time(f.To))
-	var out []ChurnPoint
-	err := s.selectInto(ctx, &out, sql, q)
-	return nonNil(out), err
+	return fetch[ChurnPoint](ctx, s, sql, q)
 }
 
 // SizePoint is a table size at one time.
@@ -92,9 +86,7 @@ func (s *Store) Sizes(ctx context.Context, f SeriesFilter) ([]SizePoint, error) 
 		  SELECT toStartOfInterval(ts, INTERVAL %d SECOND) AS t, ts, family, sum(routes) AS total
 		  FROM rib_counts WHERE %s GROUP BY ts, family)
 		GROUP BY t, family ORDER BY t, family`, f.seconds(), f.conditions(q, "ts"))
-	var out []SizePoint
-	err := s.selectInto(ctx, &out, sql, q)
-	return nonNil(out), err
+	return fetch[SizePoint](ctx, s, sql, q)
 }
 
 // Bucket is one bar of a distribution.
@@ -146,9 +138,7 @@ func (s *Store) Distribution(ctx context.Context, d Distribution, family string,
 	}
 	sql := fmt.Sprintf("SELECT %s AS k, uniq(family, rd, nlri) AS c FROM %s WHERE %s GROUP BY k ORDER BY %s LIMIT %d",
 		spec.expr, spec.from, cond, spec.order, limit)
-	var out []Bucket
-	err := s.selectInto(ctx, &out, sql, q)
-	return nonNil(out), err
+	return fetch[Bucket](ctx, s, sql, q)
 }
 
 // Flapper is a destination that changes often.
@@ -172,9 +162,7 @@ func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64
 		      FROM route_events WHERE ts >= %s AND kind != 'keyframe'
 		      GROUP BY family, nlri, rd, collector, peer_id, path_id HAVING n >= %s)
 		GROUP BY family, nlri, rd ORDER BY changes DESC, nlri LIMIT %d`, t, q.u64(minChanges), limit)
-	var out []Flapper
-	err := s.selectInto(ctx, &out, sql, q)
-	return nonNil(out), err
+	return fetch[Flapper](ctx, s, sql, q)
 }
 
 // TargetUse describes where a route target appears.
@@ -188,12 +176,10 @@ type TargetUse struct {
 
 // RouteTargets lists every route target in the live table.
 func (s *Store) RouteTargets(ctx context.Context, limit int) ([]TargetUse, error) {
-	var out []TargetUse
-	err := s.selectInto(ctx, &out, fmt.Sprintf(`SELECT toString(rt) AS rt, uniq(family, rd, nlri) AS routes,
+	return fetch[TargetUse](ctx, s, fmt.Sprintf(`SELECT toString(rt) AS rt, uniq(family, rd, nlri) AS routes,
 		arraySort(groupUniqArray(toString(family))) AS families, arraySort(groupUniqArray(20)(toString(rd))) AS rds,
 		arraySort(groupUniqArray(20)(toString(next_hop))) AS next_hops
 		FROM rib FINAL ARRAY JOIN route_targets AS rt GROUP BY rt ORDER BY routes DESC, rt LIMIT %d`, limit), newQuery())
-	return nonNil(out), err
 }
 
 // Member is a PE that exports into a set of route targets.
@@ -218,9 +204,7 @@ func (s *Store) Members(ctx context.Context, rts []string) ([]Member, error) {
 		arraySort(groupUniqArrayArray(10)(labels)) AS labels, max(changed_at) AS last_change
 		FROM rib FINAL WHERE hasAny(route_targets, [` + q.list(rts) + `])
 		GROUP BY next_hop, rd, family ORDER BY next_hop, rd, family LIMIT 5000`
-	var out []Member
-	err := s.selectInto(ctx, &out, sql, q)
-	return nonNil(out), err
+	return fetch[Member](ctx, s, sql, q)
 }
 
 // Coverage says how far history reaches.
