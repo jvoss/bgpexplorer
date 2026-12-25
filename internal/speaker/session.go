@@ -56,6 +56,7 @@ type session struct {
 	malformed uint
 	opt       bgp.MarshallingOption
 	peer      *pb.Peer
+	about     atomic.Pointer[About]
 }
 
 func newSession(cfg Config, n Neighbor, addr netip.Addr, conn *net.TCPConn, h Handler, log *slog.Logger) *session {
@@ -63,10 +64,12 @@ func newSession(cfg Config, n Neighbor, addr netip.Addr, conn *net.TCPConn, h Ha
 	if localAS == 0 {
 		localAS = cfg.ASN
 	}
-	return &session{
+	s := &session{
 		neighbor: n, local: cfg, localAS: localAS, addr: addr, conn: conn, handler: h,
 		log: log.With("peer", addr.String(), "name", n.Name), stopped: make(chan struct{}),
 	}
+	s.about.Store(n.about())
+	return s
 }
 
 // refuse turns a connection away before it becomes a session.
@@ -100,6 +103,8 @@ func (s *session) run() {
 	s.began = time.Now()
 	s.established.Store(true)
 	s.log.Info("session established", "asn", s.peer.GetAsn(), "families", s.peer.GetFamilies(), "hold_time", s.hold)
+	about := s.about.Load()
+	s.peer.Location, s.peer.Addresses = about.Location, about.Addresses
 	s.handler.PeerUp(s.peer)
 
 	keepaliveDone := make(chan struct{})
@@ -312,7 +317,7 @@ func (s *session) negotiate(o *bgp.BGPOpen) error {
 	}
 	s.peer = &pb.Peer{
 		Source: "bgp", Router: s.addr.String(), RouterName: name, Address: s.addr.String(),
-		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names, Addresses: addressStrings(s.neighbor.Addresses), Location: s.neighbor.Location,
+		Asn: rc.asn, BgpId: o.ID.String(), Rib: "adj-in-pre", LocalAsn: s.localAS, Families: names,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	peerid.Assign(s.peer)

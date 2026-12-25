@@ -60,7 +60,7 @@ func (c *Config) Validate() error {
 	seen := map[netip.Prefix]bool{}
 	for i := range c.Neighbors {
 		n := &c.Neighbors[i]
-		if err := n.validate(); err != nil {
+		if err := n.Validate(); err != nil {
 			return fmt.Errorf("neighbor %s: %w", n.Prefix, err)
 		}
 		if seen[n.Prefix] {
@@ -71,7 +71,8 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func (n *Neighbor) validate() error {
+// Validate reports a neighbor that cannot work.
+func (n *Neighbor) Validate() error {
 	if !n.Prefix.IsValid() {
 		return errors.New("address is invalid")
 	}
@@ -95,6 +96,22 @@ func (n *Neighbor) holdTime() time.Duration {
 		return defaultHoldTime
 	}
 	return n.HoldTime
+}
+
+// About is what the operator says about a router. It can change without a
+// session noticing.
+type About struct {
+	Location  string
+	Addresses []string
+}
+
+// Describer is a handler that wants to know when About changes.
+type Describer interface {
+	Describe(source, router string, about About)
+}
+
+func (n *Neighbor) about() *About {
+	return &About{Location: n.Location, Addresses: addressStrings(n.Addresses)}
 }
 
 // Handler receives session and route activity. Calls for one peer are

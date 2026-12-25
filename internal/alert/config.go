@@ -123,5 +123,25 @@ func (b *Box) Open(name string, sealed []byte) (*Target, error) {
 	return t, nil
 }
 
+// SealText encrypts a short secret. What it belongs to is bound to it.
+func (b *Box) SealText(purpose, text string) ([]byte, error) {
+	if b.aead == nil {
+		return nil, ErrNoKey
+	}
+	return b.aead.Seal(nil, nil, []byte(text), []byte("text\x00"+purpose)), nil //nolint:gosec // the cipher prepends a random nonce
+}
+
+// OpenText decrypts what SealText made.
+func (b *Box) OpenText(purpose string, sealed []byte) (string, error) {
+	if b.aead == nil {
+		return "", ErrNoKey
+	}
+	plain, err := b.aead.Open(nil, nil, sealed, []byte("text\x00"+purpose))
+	if err != nil {
+		return "", errors.New("cannot decrypt a stored secret; was the secret key changed?")
+	}
+	return string(plain), nil
+}
+
 // NewSecret makes a webhook signing secret.
 func NewSecret() string { return rand.Text() + rand.Text() }

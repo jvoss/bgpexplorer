@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
@@ -44,6 +46,7 @@ type stack struct {
 	pki    string
 	addr   string
 	srv    *grpc.Server
+	box    *alert.Box
 }
 
 func newStack(t *testing.T) *stack {
@@ -68,13 +71,29 @@ func (s *stack) listen(addr string) {
 	s.addr = l.Addr().String()
 	is := ingest.New(s.routes, s.meta, live.NewPublisher(s.meta, quiet), false, prometheus.NewRegistry(), quiet)
 	is.SetHeartbeat(20 * time.Millisecond)
+	hub := live.NewHub(s.meta, quiet)
+	ctx, stop := context.WithCancel(context.Background())
+	go hub.Run(ctx)
+	s.t.Cleanup(stop)
+	box, err := alert.NewBox(strings.Repeat("k", 32))
+	require.NoError(s.t, err)
+	s.box = box
+	is.Manage(hub, box)
 	s.srv = is.GRPC(credentials.NewTLS(tc))
 	go func(g *grpc.Server) { _ = g.Serve(l) }(s.srv)
 	s.t.Cleanup(s.srv.Stop)
 }
 
+const fileNeighbors = `
+  neighbors:
+    - {name: rr1, address: 127.0.0.71, asn: 65000}`
+
 // collector starts a collector from a YAML file and returns its BGP address.
 func (s *stack) collector(spool string) (addr net.Addr, stop func()) {
+	return s.collectorWith(spool, fileNeighbors)
+}
+
+func (s *stack) collectorWith(spool, neighbors string) (addr net.Addr, stop func()) {
 	s.t.Helper()
 	port := freePort(s.t)
 	path := filepath.Join(s.t.TempDir(), "collector.yaml")
@@ -87,13 +106,11 @@ metrics: {listen: "127.0.0.1:0"}
 bgp:
   asn: 65000
   router_id: 10.0.0.254
-  listen: ["127.0.0.1:%d"]
-  neighbors:
-    - {name: rr1, address: 127.0.0.71, asn: 65000}
+  listen: ["127.0.0.1:%d"]%s
 bmp:
   listen: "127.0.0.1:0"
   routers: [{name: lab, address: 127.0.0.0/8}]
-`, s.addr, s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), spool, port), 0o600))
+`, s.addr, s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), spool, port, neighbors), 0o600))
 	cfg, err := collector.LoadConfig(path)
 	require.NoError(s.t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -253,7 +270,7 @@ func TestStreamIsProtected(t *testing.T) {
 	code := func(cert string, m *pb.StreamRequest) codes.Code {
 		st := s.dial(cert)
 		_ = st.Send(m)
-		_, err := st.Recv()
+		_, err := answer(st)
 		return status.Code(err)
 	}
 	assert.Equal(t, codes.PermissionDenied, code("edge-1", hello("edge-2")), "a certificate speaks only for its own collector")
@@ -264,26 +281,36 @@ func TestStreamIsProtected(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	st, err := pb.NewCollectorServiceClient(conn).Stream(t.Context())
 	if err == nil {
-		_, err = st.Recv()
+		_, err = answer(st)
 	}
 	assert.Equal(t, codes.Unavailable, status.Code(err), "plaintext is refused")
+}
+
+// answer returns the next message that is not a configuration.
+func answer(st pb.CollectorService_StreamClient) (*pb.StreamResponse, error) {
+	for {
+		r, err := st.Recv()
+		if r.GetConfig() == nil {
+			return r, err
+		}
+	}
 }
 
 func TestInvalidBatchDoesNotWedgeTheStream(t *testing.T) {
 	s := newStack(t)
 	st := s.dial("edge-1")
 	require.NoError(t, st.Send(hello("edge-1")))
-	_, err := st.Recv()
+	_, err := answer(st)
 	require.NoError(t, err)
 	for seq, b := range []*pb.Batch{{Routes: []*pb.Route{{Peer: 9}}}, {}} {
 		b.BootId, b.Seq = 1, uint64(seq+1)
 		require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}))
-		ack, err := st.Recv()
+		ack, err := answer(st)
 		require.NoError(t, err)
 		assert.Equal(t, uint64(seq+1), ack.GetAckSeq())
 	}
 	require.NoError(t, st.Send(hello("edge-1")))
-	_, err = st.Recv()
+	_, err = answer(st)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
@@ -291,7 +318,7 @@ func TestStorageOutage(t *testing.T) {
 	s := newStack(t)
 	st := s.dial("edge-1")
 	require.NoError(t, st.Send(hello("edge-1")))
-	_, err := st.Recv()
+	_, err := answer(st)
 	require.NoError(t, err)
 	first, err := s.meta.Collectors(t.Context())
 	require.NoError(t, err)
@@ -304,20 +331,20 @@ func TestStorageOutage(t *testing.T) {
 	p := &pb.Peer{Id: "p1", SessionId: 1}
 	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
 		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: p}}}}}}}))
-	_, err = st.Recv()
+	_, err = answer(st)
 	assert.Equal(t, codes.Unavailable, status.Code(err), "the batch is not acknowledged, so it will be sent again")
 	st = s.dial("edge-1")
 	require.NoError(t, st.Send(hello("edge-1")))
-	_, err = st.Recv()
+	_, err = answer(st)
 	require.NoError(t, err)
 	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
 		Controls: []*pb.Control{{Seq: 1, Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: p, Family: "vpnv4"}}}}}}}))
-	_, err = st.Recv()
+	_, err = answer(st)
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	s.meta.Close()
 	st = s.dial("edge-1")
 	require.NoError(t, st.Send(hello("edge-1")))
-	_, err = st.Recv()
+	_, err = answer(st)
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 }
 
@@ -333,6 +360,79 @@ func TestInsecureMode(t *testing.T) {
 	t.Cleanup(s.srv.Stop)
 	st := s.dial("")
 	require.NoError(t, st.Send(hello("lab")))
-	_, err = st.Recv()
+	_, err = answer(st)
 	assert.NoError(t, err)
+}
+
+// TestRoutersAreManagedOnTheServer changes what a running collector accepts,
+// with a real router and without a restart.
+func TestRoutersAreManagedOnTheServer(t *testing.T) {
+	s := newStack(t)
+	ctx, spool := t.Context(), t.TempDir()
+	accept := metastore.Neighbor{Protocol: "bgp", Address: "127.0.0.0/8", Enabled: true, Collectors: []string{}, Families: []string{}, Addresses: []string{}}
+	addr, stop := s.collectorWith(spool, "")
+	state := func() metastore.Collector {
+		cs, err := s.meta.Collectors(ctx)
+		require.NoError(t, err)
+		if len(cs) == 0 {
+			return metastore.Collector{}
+		}
+		return cs[0]
+	}
+	testbgp.Eventually(t, "the empty configuration is in use", func() bool { return state().Connected && state().ConfigState == "applied" })
+	r := s.router(addr)
+
+	saved, err := s.meta.SaveNeighbors(ctx, []metastore.Neighbor{accept}, false)
+	require.NoError(t, err)
+	r.Announce(bgp.RF_IPv4_UC, v4("198.51.100.0/24"), "10.255.0.1", testbgp.Path(65009)...)
+	testbgp.Eventually(t, "a router from the range is accepted", func() bool { return s.peer().Up && len(s.live()) == 1 })
+	first := s.peer()
+	assert.NotEqual(t, "Berlin", first.Location)
+
+	approve := func([]metastore.Location) error { return nil }
+	require.NoError(t, s.meta.SaveLocations(ctx, []metastore.Location{{Name: "Berlin", Ranges: []string{"127.0.0.0/16"}}}, true, approve))
+	testbgp.Eventually(t, "the router has a location", func() bool { return s.peer().Location == "Berlin" })
+	assert.Equal(t, first.SessionID, s.peer().SessionID, "and kept its session")
+
+	// What the server said survives a restart without it.
+	s.srv.Stop()
+	stop()
+	addr, stop = s.collectorWith(spool, "")
+	defer stop()
+	r = s.router(addr)
+	r.Announce(bgp.RF_IPv4_UC, v4("198.51.101.0/24"), "10.255.0.1", testbgp.Path(65009)...)
+	time.Sleep(time.Second)
+	s.listen(s.addr)
+	testbgp.Eventually(t, "the restarted collector knew the router", func() bool {
+		return s.peer().Up && s.peer().SessionID != first.SessionID && s.peer().Location == "Berlin"
+	})
+
+	// A password the router does not have locks it out.
+	saved[0].Password, err = s.box.SealText(ingest.PasswordPurpose, "s3cret")
+	require.NoError(t, err)
+	_, err = s.meta.SaveNeighbors(ctx, saved, false)
+	require.NoError(t, err)
+	testbgp.Eventually(t, "the session ends", func() bool { return !s.peer().Up })
+
+	// A password that cannot be read changes nothing on the collector.
+	saved[0].Password = []byte("garbage that no key opens")
+	_, err = s.meta.SaveNeighbors(ctx, saved, false)
+	require.NoError(t, err)
+	require.NoError(t, s.meta.DeleteNeighbor(ctx, saved[0].ID))
+	testbgp.Eventually(t, "the last change is in use", func() bool { return state().ConfigState == "applied" })
+	assert.ErrorIs(t, s.meta.DeleteNeighbor(ctx, saved[0].ID), metastore.ErrNotFound)
+}
+
+func TestFileWinsOverServer(t *testing.T) {
+	s := newStack(t)
+	_, err := s.meta.SaveNeighbors(t.Context(), []metastore.Neighbor{
+		{Protocol: "bgp", Address: "127.0.0.71", Enabled: true, Collectors: []string{}, Families: []string{}, Addresses: []string{}},
+		{Protocol: "bmp", Address: "127.0.0.72", Enabled: true, Collectors: []string{"edge-1"}, Families: []string{}, Addresses: []string{}},
+	}, false)
+	require.NoError(t, err)
+	s.collector(t.TempDir())
+	testbgp.Eventually(t, "the collector tells what it left out", func() bool {
+		cs, err := s.meta.Collectors(t.Context())
+		return err == nil && len(cs) == 1 && cs[0].ConfigState == "applied" && strings.Contains(cs[0].Problem, "already has 127.0.0.71")
+	})
 }

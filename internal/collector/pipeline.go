@@ -134,6 +134,13 @@ func (p *Pipeline) PeerUp(peer *pb.Peer) {
 	p.control(&pb.Control{Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: peer}}})
 }
 
+// Describe passes on what changed about a router whose sessions stay up.
+func (p *Pipeline) Describe(source, router string, about speaker.About) {
+	p.control(&pb.Control{Body: &pb.Control_RouterInfo{RouterInfo: &pb.RouterInfo{
+		Source: source, Router: router, Location: about.Location, Addresses: about.Addresses,
+	}}})
+}
+
 // PeerDown discards a peer's state. The server withdraws its routes.
 func (p *Pipeline) PeerDown(peer *pb.Peer, reason string) {
 	p.ribsMu.Lock()

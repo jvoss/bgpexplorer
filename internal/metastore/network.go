@@ -21,13 +21,16 @@ type Collector struct {
 	ConnectedAt time.Time `db:"connected_at" json:"connected_at"`
 	LastSeen    time.Time `db:"last_seen" json:"last_seen"`
 	Connected   bool      `db:"connected" json:"connected"`
+	ConfigState string    `db:"config_state" json:"config_state" enum:"applied,pending,failed" doc:"Whether the collector uses the neighbors and locations set here"`
+	Problem     string    `db:"config_problem" json:"config_problem,omitempty"`
 }
 
 // Collectors lists collectors. One that has not been heard from recently
 // counts as disconnected even if the server that held its stream died.
 func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
-		connected AND last_seen > now() - interval '90 seconds' AS connected FROM collectors ORDER BY id`)
+		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem,
+		CASE WHEN config_sent = config_applied THEN 'applied' WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors ORDER BY id`)
 }
 
 // CollectorOnline registers a stream.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -33,7 +34,11 @@ type Uplink struct {
 	spool   *Spool
 	metrics *Metrics
 	log     *slog.Logger
+	manage  func(*pb.Config) *pb.ConfigStatus
 }
+
+// OnConfig sets what applies a configuration from the server.
+func (u *Uplink) OnConfig(f func(*pb.Config) *pb.ConfigStatus) { u.manage = f }
 
 // NewUplink returns an uplink to a server address.
 func NewUplink(target string, creds credentials.TransportCredentials, hello *pb.Hello, s *Spool, m *Metrics, log *slog.Logger) *Uplink {
@@ -85,6 +90,12 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 		return false, fmt.Errorf("send hello: %w", err)
 	}
 
+	var sending sync.Mutex // A stream allows one sender at a time.
+	send := func(r *pb.StreamRequest) error {
+		sending.Lock()
+		defer sending.Unlock()
+		return st.Send(r)
+	}
 	slots := make(chan struct{}, maxInFlight)
 	recvErr := make(chan error, 1)
 	acked := false
@@ -95,6 +106,13 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 			if err != nil {
 				recvErr <- err
 				return
+			}
+			if cfg := resp.GetConfig(); cfg != nil {
+				if u.manage != nil {
+					// If this fails, so does the next receive.
+					_ = send(&pb.StreamRequest{Body: &pb.StreamRequest_ConfigStatus{ConfigStatus: u.manage(cfg)}})
+				}
+				continue
 			}
 			if resp.GetAckSeq() == 0 { // Acknowledges the hello.
 				u.metrics.connected.Set(1)
@@ -107,7 +125,7 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 		}
 	}()
 
-	err = u.sendAll(ctx, st, slots)
+	err = u.sendAll(ctx, send, slots)
 	cancel()
 	// The receiver holds the server's status, which explains more than the
 	// sender's EOF.
@@ -117,7 +135,7 @@ func (u *Uplink) stream(ctx context.Context, client pb.CollectorServiceClient) (
 	return acked, err
 }
 
-func (u *Uplink) sendAll(ctx context.Context, st pb.CollectorService_StreamClient, slots chan struct{}) error {
+func (u *Uplink) sendAll(ctx context.Context, send func(*pb.StreamRequest) error, slots chan struct{}) error {
 	var last BatchID
 	for {
 		b, err := u.spool.Next(ctx, last)
@@ -129,7 +147,7 @@ func (u *Uplink) sendAll(ctx context.Context, st pb.CollectorService_StreamClien
 			return fmt.Errorf("send batch: %w", ctx.Err())
 		case slots <- struct{}{}:
 		}
-		if err := st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}); err != nil {
+		if err := send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: b}}); err != nil {
 			return fmt.Errorf("send batch: %w", err)
 		}
 		last = BatchID{b.GetBootId(), b.GetSeq()}

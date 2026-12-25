@@ -17,7 +17,6 @@ import (
 type Lab struct {
 	Dir    string
 	Server string // Host and port where collectors reach the server.
-	Fleet  int
 }
 
 // siteNames spells out the city codes that router names start with.
@@ -26,6 +25,20 @@ var siteNames = map[string]string{
 	"vie": "Vienna", "waw": "Warsaw", "prg": "Prague", "sto": "Stockholm", "cph": "Copenhagen", "dub": "Dublin", "bru": "Brussels", "ber": "Berlin",
 	"ham": "Hamburg", "muc": "Munich", "ash": "Ashburn", "chi": "Chicago", "dal": "Dallas", "mia": "Miami", "lax": "Los Angeles", "sea": "Seattle",
 	"rr1": "Route reflectors",
+}
+
+// Peering is what the lab sets up on the server, as an operator would: the
+// fleet connects from two ranges, brings its own names, and the city follows
+// from the address.
+func Peering() (neighbors, locations map[string]any) {
+	places := make([]any, 0, len(cities))
+	for i, x := range cities {
+		places = append(places, map[string]any{"name": siteNames[x.code], "ranges": []string{fmt.Sprintf("127.0.%d.0/24", 16+i)}})
+	}
+	return map[string]any{"neighbors": []any{
+		map[string]any{"name": "Access routers", "description": "Any provider edge router", "address": "127.0.16.0/20", "asn": ASN, "collectors": []string{"edge-1"}},
+		map[string]any{"name": "Access routers, second range", "address": "127.0.32.0/20", "asn": ASN, "collectors": []string{"edge-1"}},
+	}}, map[string]any{"locations": places}
 }
 
 func siteName(router string) string {
@@ -79,13 +92,6 @@ func (l Lab) collector(i int, city, keys string) error {
 	add("rr1", ip("127.0.1.10"))
 	if i == 0 {
 		c.BMP.Listen = "0.0.0.0:11019"
-		// The fleet comes from one range. Its routers bring their own names, and
-		// the range they connect from tells where they are.
-		c.BGP.Neighbors = append(c.BGP.Neighbors, collector.Neighbor{Address: "127.0.16.0/20", ASN: ASN}, collector.Neighbor{Address: "127.0.32.0/20", ASN: ASN})
-		c.Locations = map[string][]string{}
-		for n, x := range cities {
-			c.Locations[siteNames[x.code]] = []string{fmt.Sprintf("127.0.%d.0/24", 16+n)}
-		}
 	}
 	b, err := yaml.Marshal(&c)
 	if err != nil {

@@ -95,7 +95,7 @@ func NewServices() *Services {
 		}
 		a := &Attrs{NextHop: leaf(l), LocalPref: 100, Originator: leaf(l), Ext: []bgp.ExtendedCommunityInterface{rt(50001), vxlan, routerMAC(l)}}
 		for n := range 16 { // Networks behind each leaf.
-			s.add("", prefixRoute(rd(leaf(l), 501), netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 60, byte(16*(l-1) + n), 0}), 24), 50001, a)) //nolint:gosec // small
+			s.add("", prefixRoute(rd(leaf(l), 501), netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 60, byte(16*(l-1) + n), 0}), 24), 50001, a))
 		}
 		s.add("", prefixRoute(rd(leaf(l), 501), netip.MustParsePrefix(fmt.Sprintf("2001:db8:60:%d::/64", l)), 50001, a))
 		if l <= 2 { // The border leaves lead out of the data center.

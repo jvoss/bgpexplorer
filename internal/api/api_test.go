@@ -436,6 +436,114 @@ func TestVRFs(t *testing.T) {
 
 func nil2() []string { return []string{} }
 
+func TestPeering(t *testing.T) {
+	e := setup(t)
+	op := func(method, path string, body any) (int, string) {
+		w := e.as(auth.Operator, method, path, body)
+		return w.Code, w.Body.String()
+	}
+	code, body := op("POST", "/neighbors", map[string]any{"address": " 10.1.7.9/16 ", "asn": 65000, "password": "s3cret"})
+	require.Equal(t, 200, code, body)
+	assert.NotContains(t, body, "s3cret")
+	n := get[struct {
+		Items []api.NeighborInfo `json:"items"`
+	}](e, "/neighbors").Items
+	require.Len(t, n, 1)
+	assert.Equal(t, "10.1.0.0/16", n[0].Address)
+	assert.True(t, n[0].Dynamic && n[0].HasPassword && n[0].Enabled)
+	id := fmt.Sprintf("/neighbors/%d", n[0].ID)
+
+	code, body = op("PUT", id, map[string]any{"address": "10.1.0.0/16", "asn": 65001})
+	require.Equal(t, 200, code, body)
+	assert.Contains(t, body, `"has_password":true`, "a password that is left out stays")
+	_, body = op("PUT", id, map[string]any{"address": "10.1.0.0/16", "password": ""})
+	assert.Contains(t, body, `"has_password":false`)
+
+	for want, in := range map[string]map[string]any{
+		"neither an IP address": {"address": "x"},
+		"connect needs":         {"address": "10.2.0.0/16", "connect": true},
+		"hold time":             {"address": "10.2.0.1", "hold_time": 1},
+		"families":              {"address": "10.2.0.1", "families": []string{"ipx"}},
+		"addresses":             {"address": "10.2.0.1", "protocol": "bmp", "addresses": []string{"x"}},
+		"quotation marks":       {"address": "10.2.0.1", "location": "a\"b"},
+	} {
+		code, body := op("POST", "/neighbors", in)
+		assert.Equal(t, 422, code, want)
+		assert.Contains(t, body, want)
+	}
+	code, _ = op("POST", "/neighbors", map[string]any{"address": "10.1.0.0/16", "collectors": []string{"col-1"}})
+	assert.Equal(t, 409, code, "an entry for every collector exists")
+	code, _ = op("POST", "/neighbors", map[string]any{"address": "10.1.0.0/16", "protocol": "bmp"})
+	assert.Equal(t, 200, code)
+	many := map[string]any{"neighbors": []any{map[string]any{"address": "10.1.0.0/16", "asn": 65009}, map[string]any{"address": "127.0.0.9", "name": "x"}}}
+	code, body = op("POST", "/neighbors/import", many)
+	require.Equal(t, 200, code, body)
+	code, _ = op("POST", "/neighbors/import", map[string]any{"neighbors": []any{map[string]any{"address": "1.1.1.1"}, map[string]any{"address": "?"}}})
+	assert.Equal(t, 422, code)
+	assert.Len(t, get[struct {
+		Items []api.NeighborInfo `json:"items"`
+	}](e, "/neighbors").Items, 3, "replaced one, added one, and nothing from the bad list")
+	code, _ = op("DELETE", id, nil)
+	assert.Less(t, code, 300)
+	code, _ = op("DELETE", id, nil)
+	assert.Equal(t, 404, code)
+
+	code, body = op("POST", "/locations", map[string]any{"name": "Berlin", "ranges": []string{"10.1.0.0/16"}})
+	require.Less(t, code, 300, body)
+	code, _ = op("POST", "/locations", map[string]any{"name": "Berlin", "ranges": []string{}})
+	assert.Equal(t, 409, code)
+	code, body = op("POST", "/locations", map[string]any{"name": "Bonn", "ranges": []string{"10.1.0.0/16"}})
+	assert.Equal(t, 422, code)
+	assert.Contains(t, body, "Berlin and Bonn both have 10.1.0.0/16")
+	code, _ = op("POST", "/locations", map[string]any{"name": "Bonn", "ranges": []string{"x"}})
+	assert.Equal(t, 422, code)
+	code, _ = op("POST", "/locations/import", map[string]any{"locations": []any{map[string]any{"name": "Berlin", "ranges": []string{"10.9.0.0/16"}}, map[string]any{"name": "Bonn", "ranges": []string{"10.1.0.0/16"}}}})
+	assert.Less(t, code, 300)
+	ls := get[struct {
+		Items []metastore.Location `json:"items"`
+	}](e, "/locations").Items
+	require.Len(t, ls, 2)
+	code, _ = op("PUT", fmt.Sprintf("/locations/%d", ls[0].ID), map[string]any{"name": "Potsdam", "ranges": []string{"10.9.0.0/16"}})
+	assert.Less(t, code, 300)
+	code, _ = op("PUT", "/locations/99999", map[string]any{"name": "Nowhere", "ranges": []string{}})
+	assert.Equal(t, 404, code)
+	code, _ = op("DELETE", fmt.Sprintf("/locations/%d", ls[0].ID), nil)
+	assert.Less(t, code, 300)
+	code, _ = op("DELETE", fmt.Sprintf("/locations/%d", ls[0].ID), nil)
+	assert.Equal(t, 404, code)
+}
+
+func TestSuggestionsAndLocations(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	for i, r := range []struct{ name, location string }{{"ber-pe1", "Berlin"}, {"ber-pe2", "Berlin"}, {"nyc-pe1", "New York"}} {
+		require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: r.name, Source: "bgp", Router: fmt.Sprintf("10.0.0.%d", i+1), RouterName: r.name,
+			Location: r.location, Families: []string{}, Since: time.Now(), SessionID: 1}))
+	}
+	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "BER LAB", Import: []string{"65000:1"}, Export: []string{}}}))
+	terms := func(q string) []string {
+		var out []string
+		for _, s := range get[struct {
+			Items []api.Suggestion `json:"items"`
+		}](e, "/search/suggestions?q="+url.QueryEscape(q)).Items {
+			out = append(out, s.Term)
+		}
+		return out
+	}
+	assert.Contains(t, terms(""), "location:")
+	assert.Equal(t, []string{`location:"New York"`}, terms("location:new"))
+	assert.Equal(t, []string{"router:ber-pe1", "router:ber-pe2"}, terms("router:ber"))
+	assert.Equal(t, []string{`vrf:"BER LAB"`}, terms(`vrf:"BER L`))
+	assert.Equal(t, []string{"table:vpn"}, terms("table:v"))
+	assert.Contains(t, terms("family:vpn"), "family:vpnv4")
+	assert.Subset(t, terms("Berl"), []string{"location:Berlin"})
+	assert.Empty(t, terms("10.0.0.0/8"), "an address means itself")
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/routers?address=10.0.0.1&location=Atlantis", nil).Code)
+	assert.Len(t, get[perspective.Fleet](e, "/routes/routers?address=10.0.0.1&location=berlin").Routers, 2)
+	assert.Equal(t, 200, e.as(auth.Viewer, "GET", "/routes?q=location:Berlin", nil).Code)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes?q=location:Atlantis", nil).Code)
+}
+
 func TestNetworkAndAnalytics(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()

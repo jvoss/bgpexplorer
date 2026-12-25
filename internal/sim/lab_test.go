@@ -12,21 +12,18 @@ import (
 )
 
 func TestLabWritesUsableFiles(t *testing.T) {
-	lab := sim.Lab{Dir: t.TempDir(), Server: "server:7443", Fleet: 300}
+	lab := sim.Lab{Dir: t.TempDir(), Server: "server:7443"}
 	require.NoError(t, lab.Write())
 	require.NoError(t, lab.Write(), "starting the lab again keeps its certificates")
 	first, err := collector.LoadConfig(filepath.Join(lab.Dir, "edge-1.yaml"))
 	require.NoError(t, err)
-	assert.Len(t, first.BGP.Neighbors, 9, "seven static routers and two ranges")
+	assert.Len(t, first.BGP.Neighbors, 7)
 	assert.Len(t, first.BMP.Routers, 2)
 	second, err := collector.LoadConfig(filepath.Join(lab.Dir, "edge-2.yaml"))
 	require.NoError(t, err)
 	assert.Len(t, second.BGP.Neighbors, 7, "only the redundant sessions")
-	sc, err := first.Speaker()
-	require.NoError(t, err)
-	for i := range lab.Fleet {
-		name, _ := sim.FleetRouter(i)
-		assert.NotEmpty(t, sc.Neighbors[8].Places.Find(sim.FleetSource(i)), name)
-	}
+	neighbors, locations := sim.Peering()
+	assert.Len(t, neighbors["neighbors"], 2)
+	assert.Greater(t, len(locations["locations"].([]any)), 20)
 	assert.Error(t, sim.Lab{Dir: "/proc/nope"}.Write())
 }

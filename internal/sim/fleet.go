@@ -30,7 +30,7 @@ func FleetRouter(i int) (name string, id netip.Addr) {
 // FleetSource is the address the i-th extra router connects from. Every city
 // has a range of its own, 127.0.16.0/24 upward.
 func FleetSource(i int) netip.Addr {
-	return netip.AddrFrom4([4]byte{127, 0, byte(16 + i%len(cities)), byte(i/len(cities) + 1)})
+	return netip.AddrFrom4([4]byte{127, 0, byte(16 + i%len(cities)), byte(i/len(cities) + 1)}) //nolint:gosec // a few thousand at most
 }
 
 // fleet adds many routers that take their routes from the sites, which is how

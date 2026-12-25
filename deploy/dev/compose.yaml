@@ -33,7 +33,7 @@ services:
     image: bgpx-sim:dev
     build: { context: ../.., target: sim }
     restart: "no"
-    command: ["-lab", /var/lib/bgpx, "-server", "server:7443", "-fleet", "${FLEET:-24}"]
+    command: ["-lab", /var/lib/bgpx, "-server", "server:7443"]
     volumes: ["lab:/var/lib/bgpx"]
 
   server:
@@ -72,8 +72,6 @@ services:
     depends_on: { setup: { condition: service_completed_successfully }, network: { condition: service_started } }
     network_mode: service:network
     command: ["-config", /var/lib/bgpx/edge-1.yaml]
-    # Changes with the size of the fleet, so that Compose applies the new files.
-    labels: { bgpx.fleet: "${FLEET:-24}" }
     volumes: ["lab:/var/lib/bgpx"]
     stop_grace_period: 30s
 

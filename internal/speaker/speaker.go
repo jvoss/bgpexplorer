@@ -129,6 +129,14 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 		n, ok := match(neighbors, addr)
 		if !ok || !sameNeighbor(n, sess.neighbor) {
 			sess.shutdown("neighbor configuration changed")
+			continue
+		}
+		about := n.about()
+		if reflect.DeepEqual(sess.about.Swap(about), about) {
+			continue
+		}
+		if d, ok := s.handler.(Describer); ok && sess.established.Load() {
+			go d.Describe("bgp", addr.String(), *about) // It may wait for a full spool.
 		}
 	}
 	for _, cancel := range s.dialers {
@@ -139,7 +147,12 @@ func (s *Speaker) Reload(ctx context.Context, neighbors []Neighbor) error {
 	return nil
 }
 
-func sameNeighbor(a, b Neighbor) bool { return reflect.DeepEqual(a, b) }
+// sameNeighbor reports whether a session may stay. What only describes the
+// router is no reason to reset it.
+func sameNeighbor(a, b Neighbor) bool {
+	a.Location, a.Addresses, b.Location, b.Addresses = "", nil, "", nil
+	return reflect.DeepEqual(a, b)
+}
 
 func (s *Speaker) closeListeners() {
 	for _, l := range s.listeners {

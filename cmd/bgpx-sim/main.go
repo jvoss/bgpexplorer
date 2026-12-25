@@ -51,7 +51,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	server := flag.String("server", "server:7443", "server `address` for those collectors")
 	flag.Parse()
 	if *lab != "" {
-		return sim.Lab{Dir: *lab, Server: *server, Fleet: cfg.Fleet}.Write()
+		return sim.Lab{Dir: *lab, Server: *server}.Write()
 	}
 	if *load > 0 {
 		sim.Load(ctx, cfg.BGP, *routers, *load, log)
@@ -68,7 +68,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			for ctx.Err() == nil {
 				err := seed(ctx, strings.TrimRight(*api, "/"), cfg.VPNs)
 				if err == nil {
-					log.Info("loaded the VRF catalog")
+					log.Info("loaded the VRF catalog, the routers and their locations")
 					return
 				}
 				log.Info("waiting for the server", "error", err)
@@ -121,7 +121,7 @@ func seed(ctx context.Context, api string, vpns int) error {
 			return fmt.Errorf("call the server: %w", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= http.StatusMultipleChoices {
 			return fmt.Errorf("%s: status %d", path, resp.StatusCode)
 		}
 		return nil
@@ -140,5 +140,12 @@ func seed(ctx context.Context, api string, vpns int) error {
 	for _, v := range append(sim.Catalog(), sim.Customers(vpns)...) {
 		vrfs = append(vrfs, vrf{v.Name, v.Description, v.Customer, v.Import, v.Export})
 	}
-	return post("/api/v1/vrfs/import", map[string]any{"vrfs": vrfs})
+	if err := post("/api/v1/vrfs/import", map[string]any{"vrfs": vrfs}); err != nil {
+		return err
+	}
+	neighbors, locations := sim.Peering()
+	if err := post("/api/v1/locations/import", locations); err != nil {
+		return err
+	}
+	return post("/api/v1/neighbors/import", neighbors)
 }

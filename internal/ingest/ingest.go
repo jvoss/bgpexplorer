@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,6 +22,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -44,6 +46,8 @@ type Server struct {
 	pub      *live.Publisher
 	log      *slog.Logger
 	insecure bool
+	hub      *live.Hub
+	box      *alert.Box
 	beat     time.Duration
 
 	streams         prometheus.Gauge
@@ -133,10 +137,25 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	defer close(hbDone)
 	go s.heartbeat(ctx, id, hbDone)
 
-	if err := st.Send(&pb.StreamResponse{}); err != nil {
+	var sending sync.Mutex // A stream allows one sender at a time.
+	send := func(r *pb.StreamResponse) error {
+		sending.Lock()
+		defer sending.Unlock()
+		return st.Send(r)
+	}
+	if err := send(&pb.StreamResponse{}); err != nil {
 		return fmt.Errorf("acknowledge hello: %w", err)
 	}
-	sync, idle := syncTracker{}, standby{}
+	if s.hub != nil {
+		cctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			obs.Keep(cctx, log, "collector configuration", func(ctx context.Context) { s.configure(ctx, id, log, send) })
+		}()
+		defer func() { stop(); <-done }() // Nobody may send once this function returns.
+	}
+	tracker, idle := syncTracker{}, standby{}
 	for {
 		req, err := st.Recv()
 		if errors.Is(err, io.EOF) || ctx.Err() != nil {
@@ -145,16 +164,22 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		if err != nil {
 			return fmt.Errorf("receive batch: %w", err)
 		}
+		if r := req.GetConfigStatus(); r != nil {
+			if err := s.meta.ConfigReported(ctx, id, r.GetRevision(), r.GetProblem()); err != nil {
+				log.Error("could not record the state of the configuration", "error", err)
+			}
+			continue
+		}
 		b := req.GetBatch()
 		if b.GetSeq() == 0 {
 			return status.Error(codes.InvalidArgument, "expected a batch")
 		}
-		if err := s.store(ctx, id, b, sync, &idle, log); err != nil {
+		if err := s.store(ctx, id, b, tracker, &idle, log); err != nil {
 			// The collector keeps the batch and sends it again.
 			log.Error("could not store batch", "error", err, "seq", b.GetSeq())
 			return status.Error(codes.Unavailable, "storage is unavailable")
 		}
-		if err := st.Send(&pb.StreamResponse{AckBootId: b.GetBootId(), AckSeq: b.GetSeq()}); err != nil {
+		if err := send(&pb.StreamResponse{AckBootId: b.GetBootId(), AckSeq: b.GetSeq()}); err != nil {
 			return fmt.Errorf("acknowledge batch: %w", err)
 		}
 	}
@@ -283,6 +308,9 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 			return err
 		}
 		return idle.elect(ctx, s.meta)
+	case *pb.Control_RouterInfo:
+		r := v.RouterInfo
+		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses(), perspective.LocationOf)
 	case *pb.Control_EndOfRib:
 		// The initial table of this family is complete, so anything left from
 		// an earlier session is gone. Other families wait for their own marker

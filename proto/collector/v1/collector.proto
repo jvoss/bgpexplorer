@@ -19,6 +19,7 @@ message StreamRequest {
   oneof body {
     Hello hello = 1;
     Batch batch = 2;
+    ConfigStatus config_status = 3;
   }
 }
 
@@ -26,6 +27,43 @@ message StreamResponse {
   // Highest sequence, for the given boot, that is durably stored.
   uint64 ack_boot_id = 1;
   uint64 ack_seq = 2;
+  Config config = 3; // Set on its own, without an acknowledgment.
+}
+
+// The routers a collector accepts, as managed on the server. It replaces the
+// one before it as a whole.
+message Config {
+  string revision = 1;
+  repeated Neighbor neighbors = 2;
+  repeated Place places = 3;
+}
+
+message Neighbor {
+  string protocol = 1; // "bgp" or "bmp".
+  string name = 2;
+  string address = 3; // An address, or a range that routers may connect from.
+  uint32 asn = 4;
+  uint32 local_asn = 5;
+  string password = 6;
+  repeated string families = 7;
+  string location = 8;
+  repeated string addresses = 9;
+  bool add_path = 10;
+  uint32 hold_time = 11; // Seconds.
+  bool connect = 12;
+  uint32 port = 13;
+  uint32 ttl_security = 14;
+}
+
+// The addresses that the routers at one location connect from.
+message Place {
+  string name = 1;
+  repeated string ranges = 2;
+}
+
+message ConfigStatus {
+  string revision = 1; // In use now.
+  string problem = 2;  // Why another one could not be used, or what was left out.
 }
 
 message Hello {
@@ -119,6 +157,7 @@ message Control {
     PeerUp peer_up = 1;
     PeerDown peer_down = 2;
     EndOfRib end_of_rib = 3;
+    RouterInfo router_info = 5;
   }
   uint64 seq = 4;
 }
@@ -130,6 +169,14 @@ message PeerUp {
 message PeerDown {
   Peer peer = 1;
   string reason = 2;
+}
+
+// What is known about a router changed, while its sessions stay up.
+message RouterInfo {
+  string source = 1;
+  string router = 2;
+  string location = 3;
+  repeated string addresses = 4;
 }
 
 // Everything older than this session, for this peer and family, is stale.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,7 +22,10 @@ import (
 
 // Collector is an assembled collector.
 type Collector struct {
-	cfg      *Config
+	cfg      *Config // As started.
+	mu       sync.Mutex
+	file     *Config    // As last read.
+	managed  *pb.Config // From the server. Nil until it sent one.
 	log      *slog.Logger
 	reg      *prometheus.Registry
 	spool    *Spool
@@ -43,7 +47,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Collector, error)
 		}
 		creds = credentials.NewTLS(tc)
 	}
-	c := &Collector{cfg: cfg, log: log, reg: obs.Registry()}
+	c := &Collector{cfg: cfg, file: cfg, log: log, reg: obs.Registry()}
 	m := NewMetrics(c.reg)
 	var err error
 	if c.spool, err = OpenSpool(cfg.Spool.Dir, cfg.Spool.MaxBytes, m); err != nil {
@@ -52,11 +56,14 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Collector, error)
 	boot := uint64(time.Now().UnixNano())
 	c.pipeline = NewPipeline(c.spool, boot, cfg.BGP.MaxPrefixes, m, log)
 	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
+	c.managed = c.remembered()
+	cfg, _ = merge(cfg, c.managed)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
 		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location},
 		c.spool, m, log)
+	c.uplink.OnConfig(func(next *pb.Config) *pb.ConfigStatus { return c.Manage(ctx, next) })
 
-	if len(cfg.BGP.Neighbors) > 0 {
+	if cfg.speaks() {
 		sc, err := cfg.Speaker()
 		if err != nil {
 			return nil, err
@@ -115,28 +122,6 @@ func (c *Collector) Run(ctx context.Context) error {
 	<-flushed
 	if err != nil {
 		return fmt.Errorf("collector: %w", err)
-	}
-	return nil
-}
-
-// Reload applies neighbor and BMP router changes from a new configuration.
-// Other settings need a restart.
-func (c *Collector) Reload(ctx context.Context, cfg *Config) error {
-	if c.speaker != nil {
-		sc, err := cfg.Speaker()
-		if err != nil {
-			return err
-		}
-		if err := c.speaker.Reload(ctx, sc.Neighbors); err != nil {
-			return fmt.Errorf("reload BGP: %w", err)
-		}
-	}
-	if c.station != nil {
-		routers, err := cfg.BMPRouters()
-		if err != nil {
-			return err
-		}
-		c.station.SetRouters(routers)
 	}
 	return nil
 }

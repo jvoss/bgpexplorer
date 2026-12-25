@@ -80,6 +80,7 @@ type Neighbor struct {
 	ASN          uint32        `yaml:"asn"`
 	LocalASN     uint32        `yaml:"local_asn"`
 	PasswordFile string        `yaml:"password_file"`
+	password     string        // From the server.
 	Families     []string      `yaml:"families"`
 	Location     string        `yaml:"location"`  // Where the router stands. Several can share one.
 	Addresses    []string      `yaml:"addresses"` // Loopbacks and other addresses the router uses as next hop.
@@ -139,10 +140,10 @@ func (c *Config) validate() error {
 	if c.BGP.FlapLimit == 0 {
 		c.BGP.FlapLimit = DefaultFlapLimit
 	}
-	if len(c.BGP.Neighbors) == 0 && c.BMP.Listen == "" {
-		return errors.New("configure bgp.neighbors, bmp.listen, or both")
+	if !c.speaks() && c.BMP.Listen == "" {
+		return errors.New("configure bgp.asn, bmp.listen, or both")
 	}
-	if len(c.BGP.Neighbors) > 0 {
+	if c.speaks() {
 		sc, err := c.Speaker()
 		if err != nil {
 			return err
@@ -154,6 +155,8 @@ func (c *Config) validate() error {
 	_, err := c.BMPRouters()
 	return err
 }
+
+func (c *Config) speaks() bool { return c.BGP.ASN != 0 || len(c.BGP.Neighbors) > 0 }
 
 // Speaker converts the BGP section, reading password files.
 func (c *Config) Speaker() (speaker.Config, error) {
@@ -208,6 +211,9 @@ func (n *Neighbor) convert() (speaker.Neighbor, error) {
 		if out.Password = strings.TrimSpace(string(b)); out.Password == "" {
 			return out, fmt.Errorf("password file %s is empty", n.PasswordFile)
 		}
+	}
+	if n.password != "" {
+		out.Password = n.password
 	}
 	names := n.Families
 	if len(names) == 0 {

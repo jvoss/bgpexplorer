@@ -125,6 +125,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerRoutes(api)
 	s.registerStream(api)
 	s.registerVRFs(api)
+	s.registerPeering(api)
 	s.registerNetwork(api)
 	s.registerAnalytics(api)
 	s.registerAlerts(api)

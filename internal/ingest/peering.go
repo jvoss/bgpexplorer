@@ -1,0 +1,113 @@
+package ingest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/jvoss/bgpexplorer/internal/alert"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/live"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
+)
+
+// PasswordPurpose ties sealed session passwords to their use.
+const PasswordPurpose = "neighbor password"
+
+const (
+	recheckConfig = time.Minute // In case a notification got lost.
+	retryConfig   = 5 * time.Second
+)
+
+// Manage makes the server tell collectors which routers to accept. hub says
+// when that changed, box holds the passwords.
+func (s *Server) Manage(hub *live.Hub, box *alert.Box) { s.hub, s.box = hub, box }
+
+// configure keeps one collector's configuration up to date while it is connected.
+func (s *Server) configure(ctx context.Context, id string, log *slog.Logger, send func(*pb.StreamResponse) error) {
+	sub, leave := s.hub.Subscribe("")
+	defer leave()
+	last := ""
+	for {
+		wait := recheckConfig
+		cfg, err := s.config(ctx, id)
+		if err == nil && cfg.GetRevision() != last {
+			if err = s.meta.ConfigSent(ctx, id, cfg.GetRevision()); err == nil {
+				if send(&pb.StreamResponse{Config: cfg}) != nil {
+					return // The stream is over.
+				}
+				last = cfg.GetRevision()
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("could not configure collector", "error", err)
+			wait = retryConfig
+		}
+		if !changed(ctx, sub, wait) {
+			return
+		}
+	}
+}
+
+// changed waits for news about the configuration. It returns false when the
+// context ends.
+func changed(ctx context.Context, sub *live.Subscriber, limit time.Duration) bool {
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		case <-sub.Ready():
+			if topics := sub.Take().Topics; slices.Contains(topics, live.Peering) || slices.Contains(topics, live.Resync) {
+				return true
+			}
+		}
+	}
+}
+
+func (s *Server) config(ctx context.Context, id string) (*pb.Config, error) {
+	ns, err := s.meta.NeighborsFor(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	ls, err := s.meta.Locations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The revision comes from when entries changed, not from what they say, so
+	// that it reveals nothing about passwords.
+	h := sha256.New()
+	c := &pb.Config{}
+	for i := range ns {
+		n := &ns[i]
+		_, _ = fmt.Fprintln(h, "neighbor", n.ID, n.UpdatedAt.UnixMicro())
+		x := Message(n)
+		if n.Password != nil {
+			if x.Password, err = s.box.OpenText(PasswordPurpose, n.Password); err != nil {
+				return nil, fmt.Errorf("password of %s: %w", n.Address, err)
+			}
+		}
+		c.Neighbors = append(c.Neighbors, x)
+	}
+	for _, l := range ls {
+		_, _ = fmt.Fprintln(h, "location", l.ID, l.UpdatedAt.UnixMicro())
+		c.Places = append(c.Places, &pb.Place{Name: l.Name, Ranges: l.Ranges})
+	}
+	c.Revision = hex.EncodeToString(h.Sum(nil))[:12]
+	return c, nil
+}
+
+// Message is a neighbor as collectors get it, without its password.
+func Message(n *metastore.Neighbor) *pb.Neighbor {
+	//nolint:gosec // the API checks the ranges
+	return &pb.Neighbor{Protocol: n.Protocol, Name: n.Name, Address: n.Address, Asn: uint32(n.ASN), LocalAsn: uint32(n.LocalASN), Families: n.Families,
+		Location: n.Location, Addresses: n.Addresses, AddPath: n.AddPath, HoldTime: uint32(n.HoldTime), Connect: n.Connect, Port: uint32(n.Port),
+		TtlSecurity: uint32(n.TTLSecurity)}
+}

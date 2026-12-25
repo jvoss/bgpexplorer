@@ -200,7 +200,7 @@ func TestConfig(t *testing.T) {
 		require.ErrorContains(t, err, old, old)
 	}
 	_, err = load(t, dir, "id: a\nserver: {address: x, insecure: true}\nspool: {dir: x}")
-	require.ErrorContains(t, err, "bgp.neighbors")
+	require.ErrorContains(t, err, "bgp.asn")
 	_, err = collector.LoadConfig(filepath.Join(dir, "none"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }

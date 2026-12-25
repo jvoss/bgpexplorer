@@ -16,7 +16,9 @@ import (
 	"math/bits"
 	"net"
 	"net/netip"
+	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
@@ -65,13 +67,13 @@ type Station struct {
 	mu       sync.Mutex
 	routers  []Router
 	listener net.Listener
-	conns    map[net.Conn]netip.Addr
+	conns    map[net.Conn]*monitor
 	wg       sync.WaitGroup
 }
 
 // New returns a station that admits only the listed routers.
 func New(routers []Router, h speaker.Handler, log *slog.Logger) *Station {
-	return &Station{routers: routers, handler: h, log: log, conns: map[net.Conn]netip.Addr{}, gate: damp.New(nil), patience: messageTimeout}
+	return &Station{routers: routers, handler: h, log: log, conns: map[net.Conn]*monitor{}, gate: damp.New(nil), patience: messageTimeout}
 }
 
 // SetTimeouts bounds how long a router may take to send one message, and how
@@ -98,12 +100,37 @@ func (s *Station) Listen(ctx context.Context, addr string) error {
 // Addr returns the bound address.
 func (s *Station) Addr() net.Addr { return s.listener.Addr() }
 
-// SetRouters replaces the admission list. Connected routers stay connected.
+// SetRouters replaces the admission list. Routers whose entry did not change
+// stay connected.
 func (s *Station) SetRouters(routers []Router) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.routers = routers
 	s.gate.Reset()
+	told := map[netip.Addr]bool{}
+	for conn, m := range s.conns {
+		r, ok := s.match(m.router)
+		if !ok || r.Prefix != m.entry.Prefix || r.Name != m.entry.Name {
+			_ = conn.Close()
+			continue
+		}
+		about := r.about()
+		if reflect.DeepEqual(m.about.Swap(about), about) || told[m.router] {
+			continue
+		}
+		told[m.router] = true
+		if d, ok := s.handler.(speaker.Describer); ok {
+			go d.Describe("bmp", m.router.String(), *about) // It may wait for a full spool.
+		}
+	}
+}
+
+func (r *Router) about() *speaker.About {
+	a := &speaker.About{Location: r.Location, Addresses: make([]string, len(r.Addresses))}
+	for i, x := range r.Addresses {
+		a.Addresses[i] = x.String()
+	}
+	return a
 }
 
 // Serve accepts sessions until the context ends.
@@ -152,13 +179,14 @@ func (s *Station) admit(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	s.conns[conn] = addr
+	m := newMonitor(router, addr, s.handler, s.log)
+	s.conns[conn] = m
 	patience, idle := s.patience, s.idle
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		began := time.Now()
-		newMonitor(router, addr, s.handler, s.log).run(conn, patience, idle)
+		m.run(conn, patience, idle)
 		_ = conn.Close()
 		if ctx.Err() == nil {
 			if wait := s.gate.Ended(addr, time.Since(began), false); wait > 0 {
@@ -173,8 +201,8 @@ func (s *Station) admit(ctx context.Context, conn net.Conn) {
 
 func (s *Station) count(addr netip.Addr) int {
 	n := 0
-	for _, a := range s.conns {
-		if a == addr {
+	for _, m := range s.conns {
+		if m.router == addr {
 			n++
 		}
 	}
@@ -209,13 +237,13 @@ type rib struct {
 
 // monitor is the state of one BMP session.
 type monitor struct {
-	handler  speaker.Handler
-	log      *slog.Logger
-	router   netip.Addr
-	name     string
-	named    bool
-	location string
-	known    []string // Other addresses of the router.
+	handler speaker.Handler
+	log     *slog.Logger
+	router  netip.Addr
+	name    string
+	named   bool
+	entry   Router
+	about   atomic.Pointer[speaker.About]
 	// up holds the parameters learned from Peer Up, which apply to every RIB
 	// view of that peer. A view becomes a peer when its first route arrives.
 	up   map[ribKey]*rib
@@ -232,15 +260,13 @@ func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) 
 	if !named {
 		name = addr.String()
 	}
-	known := make([]string, len(r.Addresses))
-	for i, a := range r.Addresses {
-		known[i] = a.String()
-	}
-	return &monitor{
-		known: known, location: r.Location,
+	m := &monitor{
+		entry:   r,
 		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
 		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{}, refused: map[ribKey]bool{},
 	}
+	m.about.Store(r.about())
+	return m
 }
 
 func (m *monitor) run(conn net.Conn, patience, idle time.Duration) {
@@ -447,9 +473,10 @@ func (m *monitor) open(key ribKey, r *rib) {
 }
 
 func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
+	about := m.about.Load()
 	p := &pb.Peer{
 		Source: "bmp", Router: m.router.String(), RouterName: m.name, Address: key.addr.String(),
-		Asn: ph.PeerAS, Rib: key.rib, Addresses: m.known, Location: m.location,
+		Asn: ph.PeerAS, Rib: key.rib, Addresses: about.Addresses, Location: about.Location,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	if !key.addr.IsValid() || key.addr.IsUnspecified() {

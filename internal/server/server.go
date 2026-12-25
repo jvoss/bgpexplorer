@@ -113,9 +113,11 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		// one would take every page away instead of only what needs it.
 		return obs.Serve(ctx, c.MetricsListen, reg, func(context.Context) error { return nil })
 	})
-	if c.has(RoleAPI) {
-		hub := live.NewHub(meta, log)
+	hub := live.NewHub(meta, log)
+	if c.has(RoleAPI) || c.has(RoleIngest) {
 		g.Go(func() error { obs.Keep(ctx, log, "change feed", hub.Run); return nil })
+	}
+	if c.has(RoleAPI) {
 		// A pool of its own keeps searches from holding up what collectors send.
 		reads, err := routestore.Open(ctx, c.ClickHouse)
 		if err != nil {
@@ -136,9 +138,9 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	if c.has(RoleIngest) {
 		pub := live.NewPublisher(meta, log)
 		g.Go(func() error { obs.Keep(ctx, log, "change publisher", pub.Run); return nil })
-		g.Go(func() error {
-			return serveIngest(ctx, c, ingest.New(routes, meta, pub, c.IngestInsecure, reg, log), log)
-		})
+		in := ingest.New(routes, meta, pub, c.IngestInsecure, reg, log)
+		in.Manage(hub, box)
+		g.Go(func() error { return serveIngest(ctx, c, in, log) })
 	}
 	if c.has(RoleJobs) {
 		runner := &jobs.Runner{Routes: routes, Meta: meta, Detector: detect.New(routes, meta, validator, c.Detect, log),

@@ -35,6 +35,7 @@ type StreamRequest struct {
 	//
 	//	*StreamRequest_Hello
 	//	*StreamRequest_Batch
+	//	*StreamRequest_ConfigStatus
 	Body          isStreamRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -95,6 +96,15 @@ func (x *StreamRequest) GetBatch() *Batch {
 	return nil
 }
 
+func (x *StreamRequest) GetConfigStatus() *ConfigStatus {
+	if x != nil {
+		if x, ok := x.Body.(*StreamRequest_ConfigStatus); ok {
+			return x.ConfigStatus
+		}
+	}
+	return nil
+}
+
 type isStreamRequest_Body interface {
 	isStreamRequest_Body()
 }
@@ -107,15 +117,22 @@ type StreamRequest_Batch struct {
 	Batch *Batch `protobuf:"bytes,2,opt,name=batch,proto3,oneof"`
 }
 
+type StreamRequest_ConfigStatus struct {
+	ConfigStatus *ConfigStatus `protobuf:"bytes,3,opt,name=config_status,json=configStatus,proto3,oneof"`
+}
+
 func (*StreamRequest_Hello) isStreamRequest_Body() {}
 
 func (*StreamRequest_Batch) isStreamRequest_Body() {}
 
+func (*StreamRequest_ConfigStatus) isStreamRequest_Body() {}
+
 type StreamResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Highest sequence, for the given boot, that is durably stored.
-	AckBootId     uint64 `protobuf:"varint,1,opt,name=ack_boot_id,json=ackBootId,proto3" json:"ack_boot_id,omitempty"`
-	AckSeq        uint64 `protobuf:"varint,2,opt,name=ack_seq,json=ackSeq,proto3" json:"ack_seq,omitempty"`
+	AckBootId     uint64  `protobuf:"varint,1,opt,name=ack_boot_id,json=ackBootId,proto3" json:"ack_boot_id,omitempty"`
+	AckSeq        uint64  `protobuf:"varint,2,opt,name=ack_seq,json=ackSeq,proto3" json:"ack_seq,omitempty"`
+	Config        *Config `protobuf:"bytes,3,opt,name=config,proto3" json:"config,omitempty"` // Set on its own, without an acknowledgment.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -164,6 +181,328 @@ func (x *StreamResponse) GetAckSeq() uint64 {
 	return 0
 }
 
+func (x *StreamResponse) GetConfig() *Config {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+// The routers a collector accepts, as managed on the server. It replaces the
+// one before it as a whole.
+type Config struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      string                 `protobuf:"bytes,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	Neighbors     []*Neighbor            `protobuf:"bytes,2,rep,name=neighbors,proto3" json:"neighbors,omitempty"`
+	Places        []*Place               `protobuf:"bytes,3,rep,name=places,proto3" json:"places,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Config) Reset() {
+	*x = Config{}
+	mi := &file_collector_v1_collector_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Config) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Config) ProtoMessage() {}
+
+func (x *Config) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Config.ProtoReflect.Descriptor instead.
+func (*Config) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Config) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *Config) GetNeighbors() []*Neighbor {
+	if x != nil {
+		return x.Neighbors
+	}
+	return nil
+}
+
+func (x *Config) GetPlaces() []*Place {
+	if x != nil {
+		return x.Places
+	}
+	return nil
+}
+
+type Neighbor struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Protocol      string                 `protobuf:"bytes,1,opt,name=protocol,proto3" json:"protocol,omitempty"` // "bgp" or "bmp".
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Address       string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"` // An address, or a range that routers may connect from.
+	Asn           uint32                 `protobuf:"varint,4,opt,name=asn,proto3" json:"asn,omitempty"`
+	LocalAsn      uint32                 `protobuf:"varint,5,opt,name=local_asn,json=localAsn,proto3" json:"local_asn,omitempty"`
+	Password      string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
+	Families      []string               `protobuf:"bytes,7,rep,name=families,proto3" json:"families,omitempty"`
+	Location      string                 `protobuf:"bytes,8,opt,name=location,proto3" json:"location,omitempty"`
+	Addresses     []string               `protobuf:"bytes,9,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	AddPath       bool                   `protobuf:"varint,10,opt,name=add_path,json=addPath,proto3" json:"add_path,omitempty"`
+	HoldTime      uint32                 `protobuf:"varint,11,opt,name=hold_time,json=holdTime,proto3" json:"hold_time,omitempty"` // Seconds.
+	Connect       bool                   `protobuf:"varint,12,opt,name=connect,proto3" json:"connect,omitempty"`
+	Port          uint32                 `protobuf:"varint,13,opt,name=port,proto3" json:"port,omitempty"`
+	TtlSecurity   uint32                 `protobuf:"varint,14,opt,name=ttl_security,json=ttlSecurity,proto3" json:"ttl_security,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Neighbor) Reset() {
+	*x = Neighbor{}
+	mi := &file_collector_v1_collector_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Neighbor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Neighbor) ProtoMessage() {}
+
+func (x *Neighbor) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Neighbor.ProtoReflect.Descriptor instead.
+func (*Neighbor) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Neighbor) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
+}
+
+func (x *Neighbor) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Neighbor) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *Neighbor) GetAsn() uint32 {
+	if x != nil {
+		return x.Asn
+	}
+	return 0
+}
+
+func (x *Neighbor) GetLocalAsn() uint32 {
+	if x != nil {
+		return x.LocalAsn
+	}
+	return 0
+}
+
+func (x *Neighbor) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+func (x *Neighbor) GetFamilies() []string {
+	if x != nil {
+		return x.Families
+	}
+	return nil
+}
+
+func (x *Neighbor) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *Neighbor) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+func (x *Neighbor) GetAddPath() bool {
+	if x != nil {
+		return x.AddPath
+	}
+	return false
+}
+
+func (x *Neighbor) GetHoldTime() uint32 {
+	if x != nil {
+		return x.HoldTime
+	}
+	return 0
+}
+
+func (x *Neighbor) GetConnect() bool {
+	if x != nil {
+		return x.Connect
+	}
+	return false
+}
+
+func (x *Neighbor) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *Neighbor) GetTtlSecurity() uint32 {
+	if x != nil {
+		return x.TtlSecurity
+	}
+	return 0
+}
+
+// The addresses that the routers at one location connect from.
+type Place struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Ranges        []string               `protobuf:"bytes,2,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Place) Reset() {
+	*x = Place{}
+	mi := &file_collector_v1_collector_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Place) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Place) ProtoMessage() {}
+
+func (x *Place) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Place.ProtoReflect.Descriptor instead.
+func (*Place) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Place) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Place) GetRanges() []string {
+	if x != nil {
+		return x.Ranges
+	}
+	return nil
+}
+
+type ConfigStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      string                 `protobuf:"bytes,1,opt,name=revision,proto3" json:"revision,omitempty"` // In use now.
+	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`   // Why another one could not be used, or what was left out.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfigStatus) Reset() {
+	*x = ConfigStatus{}
+	mi := &file_collector_v1_collector_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigStatus) ProtoMessage() {}
+
+func (x *ConfigStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigStatus.ProtoReflect.Descriptor instead.
+func (*ConfigStatus) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ConfigStatus) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *ConfigStatus) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CollectorId   string                 `protobuf:"bytes,1,opt,name=collector_id,json=collectorId,proto3" json:"collector_id,omitempty"`
@@ -176,7 +515,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_collector_v1_collector_proto_msgTypes[2]
+	mi := &file_collector_v1_collector_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -188,7 +527,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[2]
+	mi := &file_collector_v1_collector_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -201,7 +540,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{2}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Hello) GetCollectorId() string {
@@ -248,7 +587,7 @@ type Batch struct {
 
 func (x *Batch) Reset() {
 	*x = Batch{}
-	mi := &file_collector_v1_collector_proto_msgTypes[3]
+	mi := &file_collector_v1_collector_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -260,7 +599,7 @@ func (x *Batch) String() string {
 func (*Batch) ProtoMessage() {}
 
 func (x *Batch) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[3]
+	mi := &file_collector_v1_collector_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -273,7 +612,7 @@ func (x *Batch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Batch.ProtoReflect.Descriptor instead.
 func (*Batch) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{3}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Batch) GetBootId() uint64 {
@@ -340,7 +679,7 @@ type Peer struct {
 
 func (x *Peer) Reset() {
 	*x = Peer{}
-	mi := &file_collector_v1_collector_proto_msgTypes[4]
+	mi := &file_collector_v1_collector_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +691,7 @@ func (x *Peer) String() string {
 func (*Peer) ProtoMessage() {}
 
 func (x *Peer) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[4]
+	mi := &file_collector_v1_collector_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +704,7 @@ func (x *Peer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Peer.ProtoReflect.Descriptor instead.
 func (*Peer) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{4}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Peer) GetId() string {
@@ -486,7 +825,7 @@ type Route struct {
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_collector_v1_collector_proto_msgTypes[5]
+	mi := &file_collector_v1_collector_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -498,7 +837,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[5]
+	mi := &file_collector_v1_collector_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -511,7 +850,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{5}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Route) GetPeer() uint32 {
@@ -611,7 +950,7 @@ type Evpn struct {
 
 func (x *Evpn) Reset() {
 	*x = Evpn{}
-	mi := &file_collector_v1_collector_proto_msgTypes[6]
+	mi := &file_collector_v1_collector_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -623,7 +962,7 @@ func (x *Evpn) String() string {
 func (*Evpn) ProtoMessage() {}
 
 func (x *Evpn) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[6]
+	mi := &file_collector_v1_collector_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -636,7 +975,7 @@ func (x *Evpn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Evpn.ProtoReflect.Descriptor instead.
 func (*Evpn) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{6}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Evpn) GetRouteType() uint32 {
@@ -707,7 +1046,7 @@ type Attributes struct {
 
 func (x *Attributes) Reset() {
 	*x = Attributes{}
-	mi := &file_collector_v1_collector_proto_msgTypes[7]
+	mi := &file_collector_v1_collector_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -719,7 +1058,7 @@ func (x *Attributes) String() string {
 func (*Attributes) ProtoMessage() {}
 
 func (x *Attributes) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[7]
+	mi := &file_collector_v1_collector_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -732,7 +1071,7 @@ func (x *Attributes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attributes.ProtoReflect.Descriptor instead.
 func (*Attributes) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{7}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Attributes) GetOrigin() string {
@@ -917,6 +1256,7 @@ type Control struct {
 	//	*Control_PeerUp
 	//	*Control_PeerDown
 	//	*Control_EndOfRib
+	//	*Control_RouterInfo
 	Body          isControl_Body `protobuf_oneof:"body"`
 	Seq           uint64         `protobuf:"varint,4,opt,name=seq,proto3" json:"seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -925,7 +1265,7 @@ type Control struct {
 
 func (x *Control) Reset() {
 	*x = Control{}
-	mi := &file_collector_v1_collector_proto_msgTypes[8]
+	mi := &file_collector_v1_collector_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -937,7 +1277,7 @@ func (x *Control) String() string {
 func (*Control) ProtoMessage() {}
 
 func (x *Control) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[8]
+	mi := &file_collector_v1_collector_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -950,7 +1290,7 @@ func (x *Control) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Control.ProtoReflect.Descriptor instead.
 func (*Control) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{8}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Control) GetBody() isControl_Body {
@@ -987,6 +1327,15 @@ func (x *Control) GetEndOfRib() *EndOfRib {
 	return nil
 }
 
+func (x *Control) GetRouterInfo() *RouterInfo {
+	if x != nil {
+		if x, ok := x.Body.(*Control_RouterInfo); ok {
+			return x.RouterInfo
+		}
+	}
+	return nil
+}
+
 func (x *Control) GetSeq() uint64 {
 	if x != nil {
 		return x.Seq
@@ -1010,11 +1359,17 @@ type Control_EndOfRib struct {
 	EndOfRib *EndOfRib `protobuf:"bytes,3,opt,name=end_of_rib,json=endOfRib,proto3,oneof"`
 }
 
+type Control_RouterInfo struct {
+	RouterInfo *RouterInfo `protobuf:"bytes,5,opt,name=router_info,json=routerInfo,proto3,oneof"`
+}
+
 func (*Control_PeerUp) isControl_Body() {}
 
 func (*Control_PeerDown) isControl_Body() {}
 
 func (*Control_EndOfRib) isControl_Body() {}
+
+func (*Control_RouterInfo) isControl_Body() {}
 
 type PeerUp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1025,7 +1380,7 @@ type PeerUp struct {
 
 func (x *PeerUp) Reset() {
 	*x = PeerUp{}
-	mi := &file_collector_v1_collector_proto_msgTypes[9]
+	mi := &file_collector_v1_collector_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1037,7 +1392,7 @@ func (x *PeerUp) String() string {
 func (*PeerUp) ProtoMessage() {}
 
 func (x *PeerUp) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[9]
+	mi := &file_collector_v1_collector_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1050,7 +1405,7 @@ func (x *PeerUp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerUp.ProtoReflect.Descriptor instead.
 func (*PeerUp) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{9}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PeerUp) GetPeer() *Peer {
@@ -1070,7 +1425,7 @@ type PeerDown struct {
 
 func (x *PeerDown) Reset() {
 	*x = PeerDown{}
-	mi := &file_collector_v1_collector_proto_msgTypes[10]
+	mi := &file_collector_v1_collector_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1082,7 +1437,7 @@ func (x *PeerDown) String() string {
 func (*PeerDown) ProtoMessage() {}
 
 func (x *PeerDown) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[10]
+	mi := &file_collector_v1_collector_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1095,7 +1450,7 @@ func (x *PeerDown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerDown.ProtoReflect.Descriptor instead.
 func (*PeerDown) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{10}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PeerDown) GetPeer() *Peer {
@@ -1112,6 +1467,75 @@ func (x *PeerDown) GetReason() string {
 	return ""
 }
 
+// What is known about a router changed, while its sessions stay up.
+type RouterInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	Router        string                 `protobuf:"bytes,2,opt,name=router,proto3" json:"router,omitempty"`
+	Location      string                 `protobuf:"bytes,3,opt,name=location,proto3" json:"location,omitempty"`
+	Addresses     []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouterInfo) Reset() {
+	*x = RouterInfo{}
+	mi := &file_collector_v1_collector_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouterInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouterInfo) ProtoMessage() {}
+
+func (x *RouterInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouterInfo.ProtoReflect.Descriptor instead.
+func (*RouterInfo) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *RouterInfo) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *RouterInfo) GetRouter() string {
+	if x != nil {
+		return x.Router
+	}
+	return ""
+}
+
+func (x *RouterInfo) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *RouterInfo) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
 // Everything older than this session, for this peer and family, is stale.
 type EndOfRib struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1123,7 +1547,7 @@ type EndOfRib struct {
 
 func (x *EndOfRib) Reset() {
 	*x = EndOfRib{}
-	mi := &file_collector_v1_collector_proto_msgTypes[11]
+	mi := &file_collector_v1_collector_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1135,7 +1559,7 @@ func (x *EndOfRib) String() string {
 func (*EndOfRib) ProtoMessage() {}
 
 func (x *EndOfRib) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[11]
+	mi := &file_collector_v1_collector_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1148,7 +1572,7 @@ func (x *EndOfRib) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndOfRib.ProtoReflect.Descriptor instead.
 func (*EndOfRib) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{11}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EndOfRib) GetPeer() *Peer {
@@ -1169,14 +1593,42 @@ var File_collector_v1_collector_proto protoreflect.FileDescriptor
 
 const file_collector_v1_collector_proto_rawDesc = "" +
 	"\n" +
-	"\x1ccollector/v1/collector.proto\x12\fcollector.v1\"q\n" +
+	"\x1ccollector/v1/collector.proto\x12\fcollector.v1\"\xb4\x01\n" +
 	"\rStreamRequest\x12+\n" +
 	"\x05hello\x18\x01 \x01(\v2\x13.collector.v1.HelloH\x00R\x05hello\x12+\n" +
-	"\x05batch\x18\x02 \x01(\v2\x13.collector.v1.BatchH\x00R\x05batchB\x06\n" +
-	"\x04body\"I\n" +
+	"\x05batch\x18\x02 \x01(\v2\x13.collector.v1.BatchH\x00R\x05batch\x12A\n" +
+	"\rconfig_status\x18\x03 \x01(\v2\x1a.collector.v1.ConfigStatusH\x00R\fconfigStatusB\x06\n" +
+	"\x04body\"w\n" +
 	"\x0eStreamResponse\x12\x1e\n" +
 	"\vack_boot_id\x18\x01 \x01(\x04R\tackBootId\x12\x17\n" +
-	"\aack_seq\x18\x02 \x01(\x04R\x06ackSeq\"y\n" +
+	"\aack_seq\x18\x02 \x01(\x04R\x06ackSeq\x12,\n" +
+	"\x06config\x18\x03 \x01(\v2\x14.collector.v1.ConfigR\x06config\"\x87\x01\n" +
+	"\x06Config\x12\x1a\n" +
+	"\brevision\x18\x01 \x01(\tR\brevision\x124\n" +
+	"\tneighbors\x18\x02 \x03(\v2\x16.collector.v1.NeighborR\tneighbors\x12+\n" +
+	"\x06places\x18\x03 \x03(\v2\x13.collector.v1.PlaceR\x06places\"\xfe\x02\n" +
+	"\bNeighbor\x12\x1a\n" +
+	"\bprotocol\x18\x01 \x01(\tR\bprotocol\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
+	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x10\n" +
+	"\x03asn\x18\x04 \x01(\rR\x03asn\x12\x1b\n" +
+	"\tlocal_asn\x18\x05 \x01(\rR\blocalAsn\x12\x1a\n" +
+	"\bpassword\x18\x06 \x01(\tR\bpassword\x12\x1a\n" +
+	"\bfamilies\x18\a \x03(\tR\bfamilies\x12\x1a\n" +
+	"\blocation\x18\b \x01(\tR\blocation\x12\x1c\n" +
+	"\taddresses\x18\t \x03(\tR\taddresses\x12\x19\n" +
+	"\badd_path\x18\n" +
+	" \x01(\bR\aaddPath\x12\x1b\n" +
+	"\thold_time\x18\v \x01(\rR\bholdTime\x12\x18\n" +
+	"\aconnect\x18\f \x01(\bR\aconnect\x12\x12\n" +
+	"\x04port\x18\r \x01(\rR\x04port\x12!\n" +
+	"\fttl_security\x18\x0e \x01(\rR\vttlSecurity\"3\n" +
+	"\x05Place\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06ranges\x18\x02 \x03(\tR\x06ranges\"D\n" +
+	"\fConfigStatus\x12\x1a\n" +
+	"\brevision\x18\x01 \x01(\tR\brevision\x12\x18\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\"y\n" +
 	"\x05Hello\x12!\n" +
 	"\fcollector_id\x18\x01 \x01(\tR\vcollectorId\x12\x17\n" +
 	"\aboot_id\x18\x02 \x01(\x04R\x06bootId\x12\x18\n" +
@@ -1272,19 +1724,27 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"\x04_medB\r\n" +
 	"\v_local_prefB\a\n" +
 	"\x05_aigpB\x0f\n" +
-	"\r_mac_mobility\"\xc3\x01\n" +
+	"\r_mac_mobility\"\x80\x02\n" +
 	"\aControl\x12/\n" +
 	"\apeer_up\x18\x01 \x01(\v2\x14.collector.v1.PeerUpH\x00R\x06peerUp\x125\n" +
 	"\tpeer_down\x18\x02 \x01(\v2\x16.collector.v1.PeerDownH\x00R\bpeerDown\x126\n" +
 	"\n" +
-	"end_of_rib\x18\x03 \x01(\v2\x16.collector.v1.EndOfRibH\x00R\bendOfRib\x12\x10\n" +
+	"end_of_rib\x18\x03 \x01(\v2\x16.collector.v1.EndOfRibH\x00R\bendOfRib\x12;\n" +
+	"\vrouter_info\x18\x05 \x01(\v2\x18.collector.v1.RouterInfoH\x00R\n" +
+	"routerInfo\x12\x10\n" +
 	"\x03seq\x18\x04 \x01(\x04R\x03seqB\x06\n" +
 	"\x04body\"0\n" +
 	"\x06PeerUp\x12&\n" +
 	"\x04peer\x18\x01 \x01(\v2\x12.collector.v1.PeerR\x04peer\"J\n" +
 	"\bPeerDown\x12&\n" +
 	"\x04peer\x18\x01 \x01(\v2\x12.collector.v1.PeerR\x04peer\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"J\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"v\n" +
+	"\n" +
+	"RouterInfo\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x16\n" +
+	"\x06router\x18\x02 \x01(\tR\x06router\x12\x1a\n" +
+	"\blocation\x18\x03 \x01(\tR\blocation\x12\x1c\n" +
+	"\taddresses\x18\x04 \x03(\tR\taddresses\"J\n" +
 	"\bEndOfRib\x12&\n" +
 	"\x04peer\x18\x01 \x01(\v2\x12.collector.v1.PeerR\x04peer\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family2[\n" +
@@ -1303,42 +1763,52 @@ func file_collector_v1_collector_proto_rawDescGZIP() []byte {
 	return file_collector_v1_collector_proto_rawDescData
 }
 
-var file_collector_v1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_collector_v1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_collector_v1_collector_proto_goTypes = []any{
 	(*StreamRequest)(nil),  // 0: collector.v1.StreamRequest
 	(*StreamResponse)(nil), // 1: collector.v1.StreamResponse
-	(*Hello)(nil),          // 2: collector.v1.Hello
-	(*Batch)(nil),          // 3: collector.v1.Batch
-	(*Peer)(nil),           // 4: collector.v1.Peer
-	(*Route)(nil),          // 5: collector.v1.Route
-	(*Evpn)(nil),           // 6: collector.v1.Evpn
-	(*Attributes)(nil),     // 7: collector.v1.Attributes
-	(*Control)(nil),        // 8: collector.v1.Control
-	(*PeerUp)(nil),         // 9: collector.v1.PeerUp
-	(*PeerDown)(nil),       // 10: collector.v1.PeerDown
-	(*EndOfRib)(nil),       // 11: collector.v1.EndOfRib
+	(*Config)(nil),         // 2: collector.v1.Config
+	(*Neighbor)(nil),       // 3: collector.v1.Neighbor
+	(*Place)(nil),          // 4: collector.v1.Place
+	(*ConfigStatus)(nil),   // 5: collector.v1.ConfigStatus
+	(*Hello)(nil),          // 6: collector.v1.Hello
+	(*Batch)(nil),          // 7: collector.v1.Batch
+	(*Peer)(nil),           // 8: collector.v1.Peer
+	(*Route)(nil),          // 9: collector.v1.Route
+	(*Evpn)(nil),           // 10: collector.v1.Evpn
+	(*Attributes)(nil),     // 11: collector.v1.Attributes
+	(*Control)(nil),        // 12: collector.v1.Control
+	(*PeerUp)(nil),         // 13: collector.v1.PeerUp
+	(*PeerDown)(nil),       // 14: collector.v1.PeerDown
+	(*RouterInfo)(nil),     // 15: collector.v1.RouterInfo
+	(*EndOfRib)(nil),       // 16: collector.v1.EndOfRib
 }
 var file_collector_v1_collector_proto_depIdxs = []int32{
-	2,  // 0: collector.v1.StreamRequest.hello:type_name -> collector.v1.Hello
-	3,  // 1: collector.v1.StreamRequest.batch:type_name -> collector.v1.Batch
-	4,  // 2: collector.v1.Batch.peers:type_name -> collector.v1.Peer
-	7,  // 3: collector.v1.Batch.attributes:type_name -> collector.v1.Attributes
-	5,  // 4: collector.v1.Batch.routes:type_name -> collector.v1.Route
-	8,  // 5: collector.v1.Batch.controls:type_name -> collector.v1.Control
-	6,  // 6: collector.v1.Route.evpn:type_name -> collector.v1.Evpn
-	9,  // 7: collector.v1.Control.peer_up:type_name -> collector.v1.PeerUp
-	10, // 8: collector.v1.Control.peer_down:type_name -> collector.v1.PeerDown
-	11, // 9: collector.v1.Control.end_of_rib:type_name -> collector.v1.EndOfRib
-	4,  // 10: collector.v1.PeerUp.peer:type_name -> collector.v1.Peer
-	4,  // 11: collector.v1.PeerDown.peer:type_name -> collector.v1.Peer
-	4,  // 12: collector.v1.EndOfRib.peer:type_name -> collector.v1.Peer
-	0,  // 13: collector.v1.CollectorService.Stream:input_type -> collector.v1.StreamRequest
-	1,  // 14: collector.v1.CollectorService.Stream:output_type -> collector.v1.StreamResponse
-	14, // [14:15] is the sub-list for method output_type
-	13, // [13:14] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	6,  // 0: collector.v1.StreamRequest.hello:type_name -> collector.v1.Hello
+	7,  // 1: collector.v1.StreamRequest.batch:type_name -> collector.v1.Batch
+	5,  // 2: collector.v1.StreamRequest.config_status:type_name -> collector.v1.ConfigStatus
+	2,  // 3: collector.v1.StreamResponse.config:type_name -> collector.v1.Config
+	3,  // 4: collector.v1.Config.neighbors:type_name -> collector.v1.Neighbor
+	4,  // 5: collector.v1.Config.places:type_name -> collector.v1.Place
+	8,  // 6: collector.v1.Batch.peers:type_name -> collector.v1.Peer
+	11, // 7: collector.v1.Batch.attributes:type_name -> collector.v1.Attributes
+	9,  // 8: collector.v1.Batch.routes:type_name -> collector.v1.Route
+	12, // 9: collector.v1.Batch.controls:type_name -> collector.v1.Control
+	10, // 10: collector.v1.Route.evpn:type_name -> collector.v1.Evpn
+	13, // 11: collector.v1.Control.peer_up:type_name -> collector.v1.PeerUp
+	14, // 12: collector.v1.Control.peer_down:type_name -> collector.v1.PeerDown
+	16, // 13: collector.v1.Control.end_of_rib:type_name -> collector.v1.EndOfRib
+	15, // 14: collector.v1.Control.router_info:type_name -> collector.v1.RouterInfo
+	8,  // 15: collector.v1.PeerUp.peer:type_name -> collector.v1.Peer
+	8,  // 16: collector.v1.PeerDown.peer:type_name -> collector.v1.Peer
+	8,  // 17: collector.v1.EndOfRib.peer:type_name -> collector.v1.Peer
+	0,  // 18: collector.v1.CollectorService.Stream:input_type -> collector.v1.StreamRequest
+	1,  // 19: collector.v1.CollectorService.Stream:output_type -> collector.v1.StreamResponse
+	19, // [19:20] is the sub-list for method output_type
+	18, // [18:19] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_collector_v1_collector_proto_init() }
@@ -1349,12 +1819,14 @@ func file_collector_v1_collector_proto_init() {
 	file_collector_v1_collector_proto_msgTypes[0].OneofWrappers = []any{
 		(*StreamRequest_Hello)(nil),
 		(*StreamRequest_Batch)(nil),
+		(*StreamRequest_ConfigStatus)(nil),
 	}
-	file_collector_v1_collector_proto_msgTypes[7].OneofWrappers = []any{}
-	file_collector_v1_collector_proto_msgTypes[8].OneofWrappers = []any{
+	file_collector_v1_collector_proto_msgTypes[11].OneofWrappers = []any{}
+	file_collector_v1_collector_proto_msgTypes[12].OneofWrappers = []any{
 		(*Control_PeerUp)(nil),
 		(*Control_PeerDown)(nil),
 		(*Control_EndOfRib)(nil),
+		(*Control_RouterInfo)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1362,7 +1834,7 @@ func file_collector_v1_collector_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_collector_v1_collector_proto_rawDesc), len(file_collector_v1_collector_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
