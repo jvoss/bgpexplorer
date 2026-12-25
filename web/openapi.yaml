@@ -1820,6 +1820,9 @@ components:
           type: array
         name:
           type: string
+        reference:
+          description: What another system calls it
+          type: string
         routers:
           items:
             type: string
@@ -1851,8 +1854,13 @@ components:
           maxLength: 100
           minLength: 1
           type: string
+        reference:
+          description: What the system that plans the work calls it, such as a ticket number. Posting the same one again changes that work instead of adding another
+          maxLength: 100
+          pattern: ^[A-Za-z0-9._:-]*$
+          type: string
         routers:
-          description: Names of routers. With neither routers nor locations, the whole network is meant
+          description: Names or addresses of routers. With neither routers nor locations, the whole network is meant
           items:
             type: string
           maxItems: 500
@@ -1864,8 +1872,48 @@ components:
         - name
         - starts_at
         - ends_at
+      type: object
+    MaintenanceSaved:
+      additionalProperties: false
+      properties:
+        created_by:
+          type: string
+        ends_at:
+          format: date-time
+          type: string
+        id:
+          format: int64
+          type: integer
+        locations:
+          items:
+            type: string
+          type: array
+        name:
+          type: string
+        reference:
+          description: What another system calls it
+          type: string
+        routers:
+          items:
+            type: string
+          type: array
+        starts_at:
+          format: date-time
+          type: string
+        unknown:
+          description: Routers and locations that nobody here has heard of. Alerts wait for them once they appear
+          items:
+            type: string
+          type: array
+      required:
+        - unknown
+        - id
+        - name
+        - starts_at
+        - ends_at
         - routers
         - locations
+        - created_by
       type: object
     Mark:
       additionalProperties: false
@@ -8283,7 +8331,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Maintenance"
+                $ref: "#/components/schemas/MaintenanceSaved"
           description: OK
         "401":
           content:
@@ -8318,7 +8366,58 @@ paths:
       security:
         - key: []
         - session: []
-      summary: Plan work. Alerts about it are sent at the end if the problem is still there
+      summary: Plan work, or change what has the same reference. Alerts about it are sent at the end if the problem is still there
+      tags:
+        - Alerts
+  /api/v1/maintenance/by-reference/{reference}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-maintenance-by-reference
+      parameters:
+        - in: path
+          name: reference
+          required: true
+          schema:
+            maxLength: 100
+            minLength: 1
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: End or cancel the work that another system planned
       tags:
         - Alerts
   /api/v1/maintenance/{id}:
@@ -8394,7 +8493,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Maintenance"
+                $ref: "#/components/schemas/MaintenanceSaved"
           description: OK
         "401":
           content:

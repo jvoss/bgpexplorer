@@ -14,6 +14,7 @@ import (
 type planned struct {
 	now      []metastore.Maintenance
 	location map[string]string // By router name.
+	working  map[string]bool   // Routers named by the maintenance.
 	name     map[string]string // By collector and peer.
 }
 
@@ -23,7 +24,7 @@ func (d *Dispatcher) quiet(ctx context.Context, now time.Time) (*planned, error)
 	if err != nil {
 		return nil, err
 	}
-	p := &planned{location: map[string]string{}, name: map[string]string{}}
+	p := &planned{location: map[string]string{}, working: map[string]bool{}, name: map[string]string{}}
 	for i := range ms {
 		if !ms[i].StartsAt.After(now) && ms[i].EndsAt.After(now) {
 			p.now = append(p.now, ms[i])
@@ -40,6 +41,11 @@ func (d *Dispatcher) quiet(ctx context.Context, now time.Time) (*planned, error)
 		x := &peers[i]
 		p.location[x.RouterName] = x.Location
 		p.name[x.Collector+"/"+x.ID] = x.RouterName
+		for k := range p.now {
+			if slices.ContainsFunc(p.now[k].Routers, x.Is) {
+				p.working[x.RouterName] = true
+			}
+		}
 	}
 	return p, nil
 }
@@ -52,7 +58,7 @@ func (p *planned) covers(routers []string) bool {
 		}
 		return slices.ContainsFunc(routers, func(r string) bool {
 			at := p.location[r]
-			return slices.Contains(m.Routers, r) || (at != "" && slices.Contains(m.Locations, at))
+			return p.working[r] || (at != "" && slices.Contains(m.Locations, at))
 		})
 	})
 }

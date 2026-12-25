@@ -86,6 +86,12 @@ type Peer struct {
 // Standby reports whether another collector's copy of this view is in use.
 func (p *Peer) Standby() bool { return p.Speaker != "" && p.Speaker != p.Collector }
 
+// Is reports whether somebody who writes this name or address means the router.
+func (p *Peer) Is(who string) bool {
+	return who == p.RouterName || who == p.Router || slices.Contains(p.Addresses, who) ||
+		(who == p.BGPID && who != "" && (p.Source == "bgp" || p.RIB == "loc-rib")) // Otherwise that of a neighbor.
+}
+
 // Copy names one collector's record of a view.
 type Copy struct {
 	Collector string `db:"collector"`

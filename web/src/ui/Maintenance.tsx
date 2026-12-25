@@ -215,7 +215,15 @@ export function MaintenanceWindows() {
                       <Status tone="info">Planned</Status>
                     ),
                 },
-                { head: "Name", sort: (m) => m.name, cell: (m) => m.name },
+                {
+                  head: "Name",
+                  sort: (m) => m.name,
+                  cell: (m) => (
+                    <>
+                      {m.name} {m.reference !== undefined && <span className="hint">{m.reference}</span>}
+                    </>
+                  ),
+                },
                 { head: "About", wide: true, cell: about },
                 { head: "Start", sort: (m) => m.starts_at, cell: (m) => stamp(m.starts_at) },
                 { head: "End", sort: (m) => m.ends_at, cell: (m) => stamp(m.ends_at) },

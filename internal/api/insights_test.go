@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -196,4 +197,27 @@ func TestMaintenance(t *testing.T) {
 	}
 	require.Equal(t, 204, e.as(auth.Operator, "DELETE", at, nil).Code)
 	assert.Equal(t, 404, e.as(auth.Operator, "DELETE", at, nil).Code)
+}
+
+// Another system plans work by its own ticket numbers.
+func TestMaintenanceFromElsewhere(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p", RouterName: "fra1", Router: "10.0.0.1", Location: "Frankfurt", Families: []string{}, Since: time.Now(), SessionID: 1}))
+	post := func(name string, routers ...string) api.MaintenanceSaved {
+		w := e.as(auth.Operator, "POST", "/maintenance", map[string]any{"name": name, "reference": "CHG-0042", "starts_at": time.Now(), "ends_at": time.Now().Add(time.Hour), "routers": routers})
+		require.Equal(t, 200, w.Code, w.Body)
+		var m api.MaintenanceSaved
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &m))
+		return m
+	}
+	first := post("Line card", "10.0.0.1", "fra1", "fra-1")
+	assert.Equal(t, []string{"fra-1"}, first.Unknown, "a typo is reported")
+	assert.Equal(t, first.ID, post("Line card, later", "fra1").ID, "the same ticket")
+	ms := get[page[metastore.Maintenance]](e, "/maintenance").Items
+	require.Len(t, ms, 1)
+	assert.Equal(t, "Line card, later", ms[0].Name)
+	assert.Equal(t, 403, e.as(auth.Viewer, "DELETE", "/maintenance/by-reference/CHG-0042", nil).Code)
+	require.Equal(t, 204, e.as(auth.Operator, "DELETE", "/maintenance/by-reference/CHG-0042", nil).Code)
+	assert.Equal(t, 404, e.as(auth.Operator, "DELETE", "/maintenance/by-reference/CHG-0042", nil).Code)
 }

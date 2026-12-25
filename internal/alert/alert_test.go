@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -433,10 +434,10 @@ func TestMaintenanceHoldsAlerts(t *testing.T) {
 	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
 	for i, at := range []string{"Berlin", "Paris"} {
 		id := []string{"ber1", "par1"}[i]
-		require.NoError(t, l.meta.PeerUp(ctx, &metastore.Peer{Collector: "c1", ID: id, RouterName: id, Location: at, Families: []string{}, Since: time.Now(), SessionID: 1}))
+		require.NoError(t, l.meta.PeerUp(ctx, &metastore.Peer{Collector: "c1", ID: id, RouterName: id, Router: "10.0.0." + strconv.Itoa(i+1), Location: at, Families: []string{}, Since: time.Now(), SessionID: 1}))
 	}
 	now := time.Now()
-	work := metastore.Maintenance{Name: "Berlin", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Routers: []string{}, Locations: []string{"Berlin"}, CreatedBy: "t"}
+	work := metastore.Maintenance{Name: "Berlin", StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour), Routers: []string{"10.0.0.1"}, Locations: []string{}, CreatedBy: "t"}
 	work, err := l.meta.SaveMaintenance(ctx, &work)
 	require.NoError(t, err)
 	l.rule("all", "anomaly", dest, metastore.Selector{})

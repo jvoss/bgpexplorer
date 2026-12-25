@@ -354,8 +354,10 @@ CREATE TABLE maintenance (
     routers    text[] NOT NULL DEFAULT '{}',
     locations  text[] NOT NULL DEFAULT '{}',
     created_by text NOT NULL,
+    reference  text, -- What another system calls it.
     CHECK (starts_at < ends_at)
 );
+CREATE UNIQUE INDEX maintenance_reference ON maintenance (reference);
 CREATE INDEX maintenance_end ON maintenance (ends_at);
 CREATE TABLE held_alerts (
     rule_id    bigint NOT NULL REFERENCES alert_rules ON DELETE CASCADE,

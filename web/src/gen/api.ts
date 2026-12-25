@@ -1104,11 +1104,31 @@ export interface paths {
     get: operations["maintenance"];
     put?: never;
     /**
-     * Plan work. Alerts about it are sent at the end if the problem is still there
+     * Plan work, or change what has the same reference. Alerts about it are sent at the end if the problem is still there
      * @description Requires the operator role.
      */
     post: operations["create-maintenance"];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/maintenance/by-reference/{reference}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * End or cancel the work that another system planned
+     * @description Requires the operator role.
+     */
+    delete: operations["delete-maintenance-by-reference"];
     options?: never;
     head?: never;
     patch?: never;
@@ -2650,6 +2670,8 @@ export interface components {
       id: number;
       locations: string[];
       name: string;
+      /** @description What another system calls it */
+      reference?: string;
       routers: string[];
       /** Format: date-time */
       starts_at: string;
@@ -2657,12 +2679,30 @@ export interface components {
     MaintenanceInput: {
       /** Format: date-time */
       ends_at: string;
+      locations?: string[];
+      name: string;
+      /** @description What the system that plans the work calls it, such as a ticket number. Posting the same one again changes that work instead of adding another */
+      reference?: string;
+      /** @description Names or addresses of routers. With neither routers nor locations, the whole network is meant */
+      routers?: string[];
+      /** Format: date-time */
+      starts_at: string;
+    };
+    MaintenanceSaved: {
+      created_by: string;
+      /** Format: date-time */
+      ends_at: string;
+      /** Format: int64 */
+      id: number;
       locations: string[];
       name: string;
-      /** @description Names of routers. With neither routers nor locations, the whole network is meant */
+      /** @description What another system calls it */
+      reference?: string;
       routers: string[];
       /** Format: date-time */
       starts_at: string;
+      /** @description Routers and locations that nobody here has heard of. Alerts wait for them once they appear */
+      unknown: string[];
     };
     Mark: {
       /** Format: int64 */
@@ -8260,8 +8300,73 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Maintenance"];
+          "application/json": components["schemas"]["MaintenanceSaved"];
         };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ErrorModel"];
+        };
+      };
+    };
+  };
+  "delete-maintenance-by-reference": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        reference: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Unauthorized */
       401: {
@@ -8331,7 +8436,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Maintenance"];
+          "application/json": components["schemas"]["MaintenanceSaved"];
         };
       };
       /** @description Unauthorized */
