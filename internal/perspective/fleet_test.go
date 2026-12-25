@@ -20,7 +20,9 @@ func TestFleet(t *testing.T) {
 	for s := range sites {
 		for n := range each {
 			name, addr := fmt.Sprintf("s%c-edge%d", 'a'+s, n), fmt.Sprintf("10.%d.%d.1", s, n)
-			peers = append(peers, peer(name, addr))
+			p := peer(name, addr)
+			p.Location = fmt.Sprintf("s%c", 'a'+s)
+			peers = append(peers, p)
 			exit, asn := fmt.Sprintf("10.%d.0.1", s%2), uint32(1299+s%2)
 			if s == 5 && n == 7 {
 				exit, asn = "10.0.0.1", 1299 // Everyone else at the site uses the other exit.
@@ -52,19 +54,27 @@ func TestFleet(t *testing.T) {
 	assert.Equal(t, time.Unix(1, 0), r.ChangedAt)
 }
 
-func TestSites(t *testing.T) {
+func TestLocationIsOptional(t *testing.T) {
 	var peers []metastore.Peer
-	for i, name := range []string{"ams2-edge1", "cr1.fra2.example.net", "core.example", "10", "2001:db8::1"} {
-		peers = append(peers, peer(name, fmt.Sprintf("10.0.0.%d", i+1)))
+	var routes []routestore.Route
+	for i := range 20 {
+		name, addr, exit := fmt.Sprintf("ams2-edge%d", i), fmt.Sprintf("10.0.0.%d", i+1), "192.0.2.1"
+		if i == 7 {
+			exit = "192.0.2.2"
+		}
+		peers = append(peers, peer(name, addr))
+		routes = append(routes, route(name, addr, "8.8.8.0/24", exit, []uint32{1299, 15169}))
 	}
-	peers = append(peers, metastore.Peer{RouterName: "x1", Router: "10.0.0.9", Location: "Berlin"})
-	res := perspective.Build(nil, peers)
-	got := map[string]string{}
-	for _, r := range res.Fleet().Routers {
-		got[r.Router] = r.Location
-		assert.Equal(t, -1, r.Path)
+	peers = append(peers, metastore.Peer{RouterName: "x1", Router: "10.0.0.99", Location: "Berlin"})
+	res := perspective.Build(routes, peers)
+	f := res.Fleet()
+	require.Len(t, f.Routers, 21, "every router is there")
+	for _, r := range f.Routers[:20] {
+		assert.Empty(t, r.Location, "nothing is made up from the name")
+		assert.Empty(t, r.Odd, "routers without a location have no neighbors to differ from")
 	}
-	assert.Equal(t, map[string]string{"ams2-edge1": "ams", "cr1.fra2.example.net": "fra", "core.example": "core", "10": "", "2001:db8::1": "", "x1": "Berlin"}, got)
+	res.At("berlin")
+	assert.Len(t, res.Routers, 1)
 }
 
 func TestOddTraffic(t *testing.T) {

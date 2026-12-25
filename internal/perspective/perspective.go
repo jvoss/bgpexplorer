@@ -160,7 +160,6 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 	for _, k := range sortedKeys(nodes) {
 		n := nodes[k]
 		n.follow(owners)
-		n.Location = cmp.Or(n.Location, LocationOf(k))
 		res.Routers = append(res.Routers, n.View)
 		i := slices.IndexFunc(res.Exits, func(g Group) bool { return g.Exit == n.Exit })
 		if i < 0 {

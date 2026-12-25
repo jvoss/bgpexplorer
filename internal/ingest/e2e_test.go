@@ -387,7 +387,7 @@ func TestRoutersAreManagedOnTheServer(t *testing.T) {
 	r.Announce(bgp.RF_IPv4_UC, v4("198.51.100.0/24"), "10.255.0.1", testbgp.Path(65009)...)
 	testbgp.Eventually(t, "a router from the range is accepted", func() bool { return s.peer().Up && len(s.live()) == 1 })
 	first := s.peer()
-	assert.NotEqual(t, "Berlin", first.Location)
+	assert.Empty(t, first.Location, "nobody said where it is, and that is fine")
 
 	approve := func([]metastore.Location) error { return nil }
 	require.NoError(t, s.meta.SaveLocations(ctx, []metastore.Location{{Name: "Berlin", Ranges: []string{"127.0.0.0/16"}}}, true, approve))

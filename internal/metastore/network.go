@@ -72,7 +72,7 @@ type Peer struct {
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
-	Location   string    `db:"location" json:"location,omitempty" doc:"From the collector configuration, or else the start of the router's name"`
+	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its peering entry, or by a location's address ranges"`
 	Up         bool      `db:"up" json:"up"`
 	Since      time.Time `db:"since" json:"since"`
 	SessionID  int64     `db:"session_id" json:"-"`

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -231,25 +232,45 @@ func (d *Detector) invalid(ctx context.Context, p *pass) error {
 	if err != nil {
 		return err
 	}
-	type key struct{ collector, peer string }
-	counts, examples := map[key]int{}, map[key][]string{}
+	// One per origin. Hundreds of routers that carry the same route are one problem.
+	type finding struct {
+		first             *routestore.OriginPair
+		prefixes, routers map[string]bool
+	}
+	found := map[uint32]*finding{}
 	for i := range pairs {
 		x := &pairs[i]
 		pfx := netip.PrefixFrom(x.Addr.Unmap(), int(x.Len))
 		if st, _ := d.rpki.Validate(pfx, x.Origin); st != rpki.Invalid || p.repeated(x.Collector, x.PeerID) {
 			continue
 		}
-		k := key{x.Collector, x.PeerID}
-		if counts[k]++; counts[k] <= 10 {
-			examples[k] = append(examples[k], fmt.Sprintf("%s AS%d", pfx, x.Origin))
+		f := found[x.Origin]
+		if f == nil {
+			f = &finding{x, map[string]bool{}, map[string]bool{}}
+			found[x.Origin] = f
 		}
+		f.prefixes[pfx.String()] = true
+		f.routers[p.peerName(x.Collector, x.PeerID)] = true
 	}
-	for k, n := range counts {
-		p.add(metastore.Anomaly{Kind: KindRPKIInvalid, Severity: Warning, Collector: k.collector, PeerID: k.peer,
-			Title: p.peerName(k.collector, k.peer) + " accepts RPKI-invalid routes"},
-			map[string]any{"count": n, "examples": examples[k]}, k.collector, k.peer)
+	for origin, f := range found {
+		title := fmt.Sprintf("AS%d announces %s that RPKI forbids", origin, plural(len(f.prefixes), "prefix", "prefixes"))
+		p.add(metastore.Anomaly{Kind: KindRPKIInvalid, Severity: Warning, Collector: f.first.Collector, PeerID: f.first.PeerID, Title: title},
+			map[string]any{"origin": origin, "prefixes": len(f.prefixes), "examples": some(f.prefixes), "accepted_by": len(f.routers), "routers": some(f.routers)}, asn(origin))
 	}
 	return nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "a " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// some returns the first few names in order, enough to look into.
+func some(names map[string]bool) []string {
+	s := slices.Sorted(maps.Keys(names))
+	return s[:min(len(s), 10)]
 }
 
 func (d *Detector) leaks(ctx context.Context, p *pass) error {

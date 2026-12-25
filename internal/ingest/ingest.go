@@ -2,7 +2,6 @@
 package ingest
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,7 +26,6 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/obs"
-	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
@@ -310,7 +308,7 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		return idle.elect(ctx, s.meta)
 	case *pb.Control_RouterInfo:
 		r := v.RouterInfo
-		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses(), perspective.LocationOf)
+		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses())
 	case *pb.Control_EndOfRib:
 		// The initial table of this family is complete, so anything left from
 		// an earlier session is gone. Other families wait for their own marker
@@ -388,7 +386,7 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 	return &metastore.Peer{
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
-		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: cmp.Or(p.GetLocation(), perspective.LocationOf(p.GetRouterName())),
+		VRFRD: p.GetDistinguisher(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: p.GetLocation(),
 		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

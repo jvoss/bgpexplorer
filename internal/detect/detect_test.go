@@ -86,7 +86,8 @@ func TestHijacks(t *testing.T) {
 	require.Len(t, got[detect.KindSubPrefix], 2)
 	assert.ElementsMatch(t, []string{"13.0.1.0/24", "2600:0:1::/48"}, []string{got[detect.KindSubPrefix][0].NLRI, got[detect.KindSubPrefix][1].NLRI})
 	assert.Len(t, got[detect.KindRPKIInvalid], 1)
-	assert.Contains(t, got[detect.KindRPKIInvalid][0].Title, "rr1")
+	assert.Contains(t, got[detect.KindRPKIInvalid][0].Title, "AS666 announces a prefix")
+	assert.Contains(t, string(got[detect.KindRPKIInvalid][0].Details), "rr1")
 
 	assert.Len(t, l.run()[detect.KindOriginChange], 2, "a second pass reports nothing twice")
 }

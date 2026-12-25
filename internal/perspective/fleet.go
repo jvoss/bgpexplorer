@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -44,22 +43,6 @@ type Fleet struct {
 	Routers []Summary `json:"routers"`
 	Exits   []Place   `json:"exits" doc:"Most used first. More than one means routers disagree"`
 	Paths   []PathUse `json:"paths" doc:"Distinct paths in use, most used first"`
-}
-
-// LocationOf guesses a location from a router name: "ams-edge1" and "ams2" stand in
-// ams, and "cr1.ams2.example.net" in ams.
-func LocationOf(name string) string {
-	first, rest, dotted := strings.Cut(name, ".")
-	if dotted && !strings.Contains(first, "-") {
-		if second, _, more := strings.Cut(rest, "."); more {
-			first = second
-		}
-	}
-	first, _, _ = strings.Cut(first, "-")
-	if s := strings.TrimRight(first, "0123456789"); s != "" && !strings.ContainsAny(name, ":") {
-		return s
-	}
-	return ""
 }
 
 func pathKey(r *routestore.Route) string {
