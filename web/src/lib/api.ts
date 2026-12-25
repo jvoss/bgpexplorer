@@ -4,10 +4,13 @@ import type { components, paths } from "../gen/api";
 type Schemas = components["schemas"];
 export type Route = Schemas["Route"];
 export type View = Schemas["View"];
-export type Exit = Schemas["Exit"];
-export type Fleet = Schemas["Fleet"];
+export type Exit = Schemas["Exit"] & {
+  /** Set when exits are grouped by the router they are on: where each of them goes. */
+  leaves?: Schemas["Exit"][];
+};
+export type Fleet = Omit<Schemas["Fleet"], "exits"> & { exits: Place[] };
 export type Summary = Schemas["Summary"];
-export type Place = Schemas["Place"];
+export type Place = Schemas["Place"] & Pick<Exit, "leaves">;
 export type Mark = Schemas["Mark"];
 export type Moment = Schemas["Moment"];
 export type Found = Schemas["DestinationSummary"];
@@ -21,6 +24,10 @@ export type Neighbor = Schemas["NeighborInfo"];
 export type NeighborInput = Schemas["NeighborInput"];
 export type Location = Schemas["Location"];
 export type Collector = Schemas["Collector"];
+export type ASName = Schemas["ASName"];
+export type ASRange = Schemas["ASRange"];
+export type EgressRow = Schemas["EgressRow"];
+export type KindInfo = Schemas["KindInfo"];
 export type Me = Schemas["Me"];
 export type Rule = Schemas["AlertRule"];
 export type RuleInput = Schemas["RuleInput"];

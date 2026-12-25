@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { Exit, Fleet, Place, Summary } from "../lib/api";
-import { BASIS, exitHelp, exitKey, exitName } from "../lib/bgp";
+import { BASIS, exitHelp, exitKey, exitName, neighbors } from "../lib/bgp";
+import { useASLabels } from "../lib/asnames";
 import { plural } from "../lib/format";
 
 const ROW = 48;
@@ -45,6 +46,7 @@ export interface MapProps {
 
 /** Draws every router's way to a destination as a strand that ends at its exit. */
 export function Strands({ of, color, selected, onSelect }: MapProps) {
+  const as = useASLabels(neighbors(of.exits));
   const { groups, height } = place(of);
   return (
     <div className="strands">
@@ -68,7 +70,7 @@ export function Strands({ of, color, selected, onSelect }: MapProps) {
             key={exitKey(g.exit)}
             className={`strand-group ${g.exit.kind}`}
             style={{ top: g.top, height: g.height, "--strand": color(g.exit) } as CSSProperties}
-            aria-label={`${exitName(g.exit)}, ${plural(g.exit.routers, "router")}`}
+            aria-label={`${exitName(g.exit, as)}, ${plural(g.exit.routers, "router")}`}
           >
             <ul>
               {g.rows.map(({ router: r }) => (
@@ -86,8 +88,8 @@ export function Strands({ of, color, selected, onSelect }: MapProps) {
               ))}
             </ul>
             <div className="exit">
-              <p className="exit-name">{exitName(g.exit)}</p>
-              <p>{exitHelp(g.exit)}</p>
+              <p className="exit-name">{exitName(g.exit, as)}</p>
+              <p>{exitHelp(g.exit, as)}</p>
             </div>
           </section>
         ))}

@@ -12,6 +12,7 @@ const KINDS: Record<Suggestion["kind"], string> = {
   vrf: "VRFs",
   location: "Locations",
   router: "Routers",
+  as: "Networks",
 };
 
 function useSettled(value: string, delay: number): string {

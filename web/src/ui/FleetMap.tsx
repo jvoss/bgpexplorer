@@ -1,6 +1,7 @@
 import { type CSSProperties, useState } from "react";
 import type { Fleet, Place, Summary } from "../lib/api";
-import { BASIS, exitHelp, exitKey, exitName } from "../lib/bgp";
+import { BASIS, exitHelp, exitKey, exitName, neighbors } from "../lib/bgp";
+import { type Label, useASLabels } from "../lib/asnames";
 import { count, plural } from "../lib/format";
 import type { MapProps } from "./Strands";
 
@@ -115,11 +116,11 @@ interface FleetMapProps extends MapProps {
   onExit: (exit: number | undefined) => void;
 }
 
-function describe(r: Summary, f: Fleet): string {
+function describe(r: Summary, f: Fleet, as: Label): string {
   const e = f.exits[r.exit];
   return [
     r.router,
-    e === undefined ? "" : exitName(e),
+    e === undefined ? "" : exitName(e, as),
     BASIS[r.basis].name.toLowerCase(),
     r.up ? "" : "session down",
     r.odd ?? "",
@@ -130,6 +131,7 @@ function describe(r: Summary, f: Fleet): string {
 
 /** Shows how hundreds of routers reach a destination: a cell for each, a ribbon for each site and exit. */
 export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetMapProps) {
+  const as = useASLabels(neighbors(of.exits));
   const [all, setAll] = useState(false);
   const list = sites(of);
   const shown = all ? list : list.slice(0, SITES);
@@ -157,8 +159,8 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
                     className={["cell-router", r.basis, r.up ? "" : "down", r.odd === undefined ? "" : "odd"].join(" ")}
                     style={{ "--strand": paint(at(r.exit)) } as CSSProperties}
                     aria-pressed={selected === r.router}
-                    aria-label={describe(r, of)}
-                    title={describe(r, of)}
+                    aria-label={describe(r, of, as)}
+                    title={describe(r, of, as)}
                     data-dim={exit !== undefined && at(r.exit) !== exit}
                     onClick={() => onSelect(r.router)}
                   />
@@ -182,11 +184,11 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
                 onClick={() => onExit(exit === p.index ? undefined : p.index)}
               >
                 <span className="exit-name">
-                  {p.index === other ? `${count(folded)} other exits` : exitName(p.place)}
+                  {p.index === other ? `${count(folded)} other exits` : exitName(p.place, as)}
                 </span>
                 <span className="hint">
                   {plural(p.place.routers, "router")}
-                  {p.index !== other && `, ${exitHelp(p.place)}`}
+                  {p.index !== other && `, ${exitHelp(p.place, as)}`}
                 </span>
               </button>
             </li>

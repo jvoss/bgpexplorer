@@ -18,10 +18,12 @@ const SECTIONS: [to: string, name: string, icon: IconName][][] = [
     ["/changes", "Changes", "changes"],
     ["/vrfs", "VRFs", "vrf"],
     ["/route-targets", "Route targets", "target"],
+    ["/as-names", "AS names", "tag"],
   ],
   [
     ["/network", "Network", "network"],
     ["/peering", "Peering", "plug"],
+    ["/egress", "Egress", "egress"],
     ["/analytics", "Analytics", "chart"],
     ["/anomalies", "Anomalies", "warning"],
     ["/alerts", "Alerts", "bell"],

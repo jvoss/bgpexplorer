@@ -39,6 +39,82 @@ components:
         - created_at
         - expires_at
       type: object
+    ASName:
+      additionalProperties: false
+      properties:
+        asn:
+          format: int64
+          type: integer
+        description:
+          type: string
+        name:
+          type: string
+        public:
+          description: The public name, when an own one replaces it
+          type: string
+        source:
+          enum:
+            - own
+            - public
+            - reserved
+            - none
+          type: string
+      required:
+        - asn
+        - name
+        - source
+      type: object
+    ASRange:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        first:
+          format: int64
+          type: integer
+        id:
+          format: int64
+          type: integer
+        last:
+          format: int64
+          type: integer
+        name:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - first
+        - last
+        - name
+        - description
+        - updated_at
+      type: object
+    ASRangeInput:
+      additionalProperties: false
+      properties:
+        description:
+          maxLength: 500
+          type: string
+        first:
+          description: The AS number, or the first one of a range
+          format: int32
+          minimum: 1
+          type: integer
+        last:
+          description: The last one of a range. Left out, the name is for one AS
+          format: int32
+          minimum: 0
+          type: integer
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+      required:
+        - first
+        - name
+      type: object
     AlertDestination:
       additionalProperties: false
       properties:
@@ -562,6 +638,47 @@ components:
         - to
         - route_targets
       type: object
+    EgressRow:
+      additionalProperties: false
+      properties:
+        destinations:
+          format: int64
+          minimum: 0
+          type: integer
+        location:
+          description: Empty when nobody said where it stands
+          type: string
+        router:
+          type: string
+        uses:
+          description: Most used first
+          items:
+            $ref: "#/components/schemas/EgressUse"
+          type: array
+      required:
+        - router
+        - location
+        - destinations
+        - uses
+      type: object
+    EgressUse:
+      additionalProperties: false
+      properties:
+        destinations:
+          format: int64
+          minimum: 0
+          type: integer
+        egress:
+          description: The router that owns the next hop, or the next hop when none does
+          type: string
+        known:
+          description: Whether egress names a router
+          type: boolean
+      required:
+        - egress
+        - known
+        - destinations
+      type: object
     ErrorDetail:
       additionalProperties: false
       properties:
@@ -744,6 +861,18 @@ components:
         - prefix
         - next_hop
       type: object
+    Import-as-namesRequest:
+      additionalProperties: false
+      properties:
+        names:
+          items:
+            $ref: "#/components/schemas/ASRangeInput"
+          maxItems: 10000
+          minItems: 1
+          type: array
+      required:
+        - names
+      type: object
     Import-locationsRequest:
       additionalProperties: false
       properties:
@@ -789,12 +918,43 @@ components:
       required:
         - imported
       type: object
+    KindInfo:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        kind:
+          type: string
+        needs:
+          description: What is missing. Until then, this kind finds nothing
+          enum:
+            - rpki
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        updated_by:
+          type: string
+      required:
+        - kind
+        - enabled
+      type: object
     ListAPIKey:
       additionalProperties: false
       properties:
         items:
           items:
             $ref: "#/components/schemas/APIKey"
+          type: array
+      required:
+        - items
+      type: object
+    ListASName:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ASName"
           type: array
       required:
         - items
@@ -889,12 +1049,32 @@ components:
       required:
         - items
       type: object
+    ListEgressRow:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/EgressRow"
+          type: array
+      required:
+        - items
+      type: object
     ListFlapper:
       additionalProperties: false
       properties:
         items:
           items:
             $ref: "#/components/schemas/Flapper"
+          type: array
+      required:
+        - items
+      type: object
+    ListKindInfo:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/KindInfo"
           type: array
       required:
         - items
@@ -988,6 +1168,16 @@ components:
           type: array
       required:
         - items
+      type: object
+    Load-public-as-namesRequest:
+      additionalProperties: false
+      properties:
+        list:
+          description: Such as the asn.txt that RIPE NCC publishes
+          minLength: 1
+          type: string
+      required:
+        - list
       type: object
     Location:
       additionalProperties: false
@@ -1540,6 +1730,24 @@ components:
         - history
         - roas
       type: object
+    OwnNames:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ASRange"
+          type: array
+        public:
+          description: How many names the public list holds
+          format: int64
+          type: integer
+        public_loaded_at:
+          format: date-time
+          type: string
+      required:
+        - items
+        - public
+      type: object
     PasswordInBody:
       additionalProperties: false
       properties:
@@ -2061,6 +2269,7 @@ components:
             - vrf
             - location
             - router
+            - as
           type: string
         name:
           type: string
@@ -2125,6 +2334,14 @@ components:
         - via
         - paths
         - changed_at
+      type: object
+    Switch-anomaly-kindRequest:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+      required:
+        - enabled
       type: object
     TargetInfo:
       additionalProperties: false
@@ -2442,6 +2659,11 @@ components:
           type: array
         exit:
           $ref: "#/components/schemas/Exit"
+        learned_via:
+          description: Route reflectors that passed the path on, nearest first, then the router that brought it into the AS
+          items:
+            type: string
+          type: array
         location:
           type: string
         prefix:
@@ -2473,6 +2695,7 @@ components:
         - candidates
         - advertised_to
         - trail
+        - learned_via
         - exit
       type: object
     VrfDetail:
@@ -3128,6 +3351,69 @@ paths:
       summary: Rank destinations by an attribute
       tags:
         - Analytics
+  /api/v1/analytics/egress:
+    get:
+      description: Requires the viewer role.
+      operationId: egress
+      parameters:
+        - explode: false
+          in: query
+          name: family
+          schema:
+            default: ipv4-unicast
+            enum:
+              - ipv4-unicast
+              - ipv6-unicast
+              - ipv4-labeled
+              - ipv6-labeled
+              - vpnv4
+              - vpnv6
+              - l2vpn-evpn
+              - l2vpn-vpls
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListEgressRow"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Which routers carry each router's traffic out
+      tags:
+        - Analytics
   /api/v1/analytics/flapping:
     get:
       description: Requires the viewer role.
@@ -3383,6 +3669,103 @@ paths:
       summary: List anomalies, newest first
       tags:
         - Anomalies
+  /api/v1/anomalies/kinds:
+    get:
+      description: Requires the viewer role.
+      operationId: anomaly-kinds
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListKindInfo"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What the detectors look for
+      tags:
+        - Anomalies
+  /api/v1/anomalies/kinds/{kind}:
+    put:
+      description: Requires the operator role.
+      operationId: switch-anomaly-kind
+      parameters:
+        - in: path
+          name: kind
+          required: true
+          schema:
+            maxLength: 50
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Switch-anomaly-kindRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Turn a kind of anomaly on or off. Turning it off resolves the open ones
+      tags:
+        - Anomalies
   /api/v1/anomalies/{id}:
     patch:
       description: Requires the operator role.
@@ -3588,6 +3971,362 @@ paths:
       summary: Revoke an API key
       tags:
         - Administration
+  /api/v1/as-names:
+    get:
+      description: Requires the viewer role.
+      operationId: as-names
+      parameters:
+        - description: Separated by commas
+          explode: false
+          in: query
+          name: asn
+          required: true
+          schema:
+            description: Separated by commas
+            items:
+              format: int32
+              minimum: 0
+              type: integer
+            maxItems: 500
+            minItems: 1
+            type: array
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListASName"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Look up the names of AS numbers
+      tags:
+        - AS names
+  /api/v1/as-names/own:
+    get:
+      description: Requires the viewer role.
+      operationId: own-as-names
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnNames"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: List the names set here, for single numbers and ranges
+      tags:
+        - AS names
+    post:
+      description: Requires the operator role.
+      operationId: create-as-name
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ASRangeInput"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Name an AS or a range. The narrowest range applies, before the public name
+      tags:
+        - AS names
+  /api/v1/as-names/own/import:
+    post:
+      description: Requires the operator role.
+      operationId: import-as-names
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Import-as-namesRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Add or replace many own names by range, all or nothing
+      tags:
+        - AS names
+  /api/v1/as-names/own/{id}:
+    delete:
+      description: Requires the operator role.
+      operationId: delete-as-name
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Delete a name. The public one shows again
+      tags:
+        - AS names
+    put:
+      description: Requires the operator role.
+      operationId: update-as-name
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ASRangeInput"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Change a name
+      tags:
+        - AS names
+  /api/v1/as-names/public:
+    put:
+      description: Requires the operator role.
+      operationId: load-public-as-names
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Load-public-as-namesRequest"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: Replace the public list, one "13335 CLOUDFLARENET" per line. Servers can also fetch it themselves
+      tags:
+        - AS names
   /api/v1/audit:
     get:
       description: Requires the admin role.

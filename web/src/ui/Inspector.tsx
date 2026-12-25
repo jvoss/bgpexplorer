@@ -1,10 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { call, client, query, type View } from "../lib/api";
-import { BASIS, follow } from "../lib/bgp";
+import { useASLabels } from "../lib/asnames";
+import { BASIS, exitHelp, exitName, follow } from "../lib/bgp";
 import { ago } from "../lib/format";
 import { timed } from "../lib/live";
 import { Load, Notice, Status } from "./base";
-import { Anatomy, ASPath } from "./route";
+import { Anatomy, AS, ASPath } from "./route";
 
 export interface Destination {
   address?: string | undefined;
@@ -30,8 +31,47 @@ export function Inspector({ target, router, at }: { target: Destination; router:
   );
 }
 
+/** The way through our own network: hop by hop for traffic, and back for how the route spread. */
+function Inside({ view }: { view: View }) {
+  const as = useASLabels([view.exit.neighbor_as ?? 0]);
+  if (view.trail.length < 2 && view.learned_via.length === 0) return null;
+  const last = view.trail.at(-1);
+  return (
+    <section>
+      <h3>Inside the network</h3>
+      {view.trail.length > 1 && (
+        <ol className="origin-chain">
+          {view.trail.map((h) => (
+            <li key={h.router}>
+              <strong>{h.router}</strong>
+              {h.next_hop !== "" && (
+                <p className="hint">
+                  Matches {h.prefix}, sends it to {h.next_hop}
+                </p>
+              )}
+            </li>
+          ))}
+          <li>
+            <strong>{view.exit.kind === "local" ? "Destination" : exitName(view.exit, as)}</strong>
+            <p className="hint">
+              {view.exit.kind === "local" ? `behind ${last?.router ?? ""}` : exitHelp(view.exit, as)}
+            </p>
+          </li>
+        </ol>
+      )}
+      {view.learned_via.length > 0 && (
+        <p>
+          The route itself came from {view.learned_via.join(", which had it from ")}
+          {view.learned_via.length > 1 && ", over iBGP reflection"}.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Decision({ view }: { view: View }) {
   const route = view.selected[0];
+  const as = useASLabels([view.exit.neighbor_as ?? 0]);
   const received = view.candidates.length > 1 || view.candidates.some((c) => c.route.source === "bmp");
   return (
     <>
@@ -40,7 +80,7 @@ function Decision({ view }: { view: View }) {
         <p className="hint">{[view.location, view.addresses[0]].filter(Boolean).join(", ")}</p>
       </div>
       {!view.up && <Notice tone="warning">The session with this router is down. This is the last known state.</Notice>}
-      <p>{follow(view)}</p>
+      <p>{follow(view, as)}</p>
       <p className="hint">{BASIS[view.basis].help}.</p>
       {received && (
         <section>
@@ -51,7 +91,7 @@ function Decision({ view }: { view: View }) {
                 <div>
                   {c.selected ? <Status tone="good">In use</Status> : <span className="quiet">Not used</span>}
                   <span>
-                    AS{c.route.peer_as} <span className="addr quiet">{c.route.peer_address}</span>
+                    <AS n={c.route.peer_as} /> <span className="addr quiet">{c.route.peer_address}</span>
                   </span>
                 </div>
                 <ASPath route={c.route} />
@@ -71,6 +111,7 @@ function Decision({ view }: { view: View }) {
       {route !== undefined && (
         <>
           <p className="hint">Changed {ago(route.changed_at)}</p>
+          <Inside view={view} />
           <Anatomy route={route} />
         </>
       )}

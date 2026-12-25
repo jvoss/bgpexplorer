@@ -5,6 +5,11 @@ export const overviewQuery = {
   queryFn: () => call(client.GET("/api/v1/overview")),
 } as const;
 
+export const kindsQuery = {
+  queryKey: ["anomaly-kinds"],
+  queryFn: () => call(client.GET("/api/v1/anomalies/kinds")),
+} as const;
+
 export const collectorsQuery = {
   queryKey: ["collectors"],
   queryFn: () => call(client.GET("/api/v1/collectors")),

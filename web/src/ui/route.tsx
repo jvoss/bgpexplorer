@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { call, client, type Peer, type Route } from "../lib/api";
+import { type ASName, call, client, type Peer, type Route } from "../lib/api";
+import { brief, useASLabels, useASName } from "../lib/asnames";
 import { communityHelp, evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
@@ -32,19 +33,45 @@ export function Find({ q, children }: { q: string; children: ReactNode }) {
   );
 }
 
+/** An AS number that leads to its routes, with its name beside it. */
+export function AS({ n, q = `AS${n}` }: { n: number; q?: string }) {
+  const name = useASName(n);
+  return (
+    <span className="as" title={asTitle(name)}>
+      <Find q={q}>AS{n}</Find>
+      {brief(name) !== "" && <span className="hint">{brief(name)}</span>}
+    </span>
+  );
+}
+
+function asTitle(n: ASName | undefined): string | undefined {
+  if (n === undefined || n.name === "") return undefined;
+  return [n.name, n.description, n.public === undefined ? "" : `public name ${n.public}`].filter(Boolean).join(", ");
+}
+
+/** One number of a path. The name appears on hover, because paths are long. */
+function Step({ n }: { n: number }) {
+  const title = asTitle(useASName(n));
+  return (
+    <span title={title}>
+      <Find q={`AS${n}`}>{n}</Find>
+    </span>
+  );
+}
+
+/** The networks of a path by name, repeated numbers once. */
+function Networks({ asns }: { asns: number[] }) {
+  const once = asns.filter((n, i) => n !== asns[i - 1]);
+  const label = useASLabels(once);
+  const named = once.map(label);
+  return named.every((x) => x.startsWith("AS")) ? null : <>{named.join(", then ")}</>;
+}
+
 export function ASPath({ route }: { route: Pick<Route, "as_path" | "as_path_asns"> }) {
   if (route.as_path === "") return <span className="quiet">Empty, from inside the AS</span>;
   return (
     <span className="path">
-      {route.as_path.split(/(\d+)/).map((part, i) =>
-        /^\d+$/.test(part) ? (
-          <Find key={i} q={`AS${part}`}>
-            {part}
-          </Find>
-        ) : (
-          part
-        ),
-      )}
+      {route.as_path.split(/(\d+)/).map((part, i) => (/^\d+$/.test(part) ? <Step key={i} n={Number(part)} /> : part))}
     </span>
   );
 }
@@ -109,7 +136,10 @@ export function Anatomy({ route: r }: { route: Route }) {
         <ol className="origin-chain">
           {!direct && r.rib !== "loc-rib" && (
             <li>
-              <strong>AS{r.peer_as}</strong> <span className="addr">{r.peer_address}</span>
+              <strong>
+                <AS n={r.peer_as} />
+              </strong>{" "}
+              <span className="addr">{r.peer_address}</span>
               <p className="hint">Neighbor that sent the route</p>
             </li>
           )}
@@ -146,10 +176,23 @@ export function Anatomy({ route: r }: { route: Route }) {
           <Fact name="Next hop" help={owner}>
             <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find>
           </Fact>
-          <Fact name="AS path" help={r.as_path_length > 0 ? `Length ${r.as_path_length}` : undefined}>
+          <Fact
+            name="AS path"
+            help={
+              r.as_path_length > 0 ? (
+                <>
+                  Length {r.as_path_length}. <Networks asns={r.as_path_asns} />
+                </>
+              ) : undefined
+            }
+          >
             <ASPath route={r} />
           </Fact>
-          {r.origin_as !== undefined && <Fact name="Origin AS">AS{r.origin_as}</Fact>}
+          {r.origin_as !== undefined && (
+            <Fact name="Origin AS">
+              <AS n={r.origin_as} q={`origin:${r.origin_as}`} />
+            </Fact>
+          )}
           <Fact name="Origin" help={ORIGINS[r.origin]}>
             {r.origin}
           </Fact>

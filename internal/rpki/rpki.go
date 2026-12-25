@@ -126,6 +126,6 @@ func (v *Validator) Refresh(ctx context.Context, source string, every time.Durat
 	fetch.Repeat(ctx, "RPKI data", every, log, func(ctx context.Context) (int, error) {
 		err := fetch.Load(ctx, source, v.Load)
 		n, _ := v.Status()
-		return n, err //nolint:wrapcheck // says enough
+		return n, err
 	})
 }

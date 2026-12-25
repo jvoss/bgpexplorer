@@ -6,7 +6,7 @@ import { evpnType, FAMILIES, familyName } from "../lib/bgp";
 import { ago, count } from "../lib/format";
 import { Bars, Lines } from "../ui/Chart";
 import { Choice, Empty, Load, SelectField, Table } from "../ui/base";
-import { Find, RouteLink } from "../ui/route";
+import { AS, Find, RouteLink } from "../ui/route";
 
 const RANGES = [
   ["1", "1 h"],
@@ -32,9 +32,9 @@ type By =
   | "evpn_type"
   | "vni";
 
-const as = (k: string) => <Find q={`AS${k}`}>AS{k}</Find>;
+const as = (k: string) => <AS n={Number(k)} />;
 const GROUPS: { by: By; title: string; label: (k: string) => React.ReactNode }[] = [
-  { by: "origin_as", title: "Origin AS", label: (k) => <Find q={`origin:${k}`}>AS{k}</Find> },
+  { by: "origin_as", title: "Origin AS", label: (k) => <AS n={Number(k)} q={`origin:${k}`} /> },
   { by: "transit_as", title: "Transit AS", label: as },
   { by: "neighbor_as", title: "Neighbor AS", label: as },
   { by: "next_hop", title: "Next hop", label: (k) => <Find q={`nh:${k}`}>{k}</Find> },

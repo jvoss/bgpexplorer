@@ -2,14 +2,16 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
 import { call, client, type Fleet, type Moment, query, type Summary, without } from "../lib/api";
-import { exitHelp, exitName, familyName, RPKI, summarize, routeName } from "../lib/bgp";
+import { useASLabels } from "../lib/asnames";
+import { kindsQuery } from "../lib/queries";
+import { exitHelp, exitName, familyName, RPKI, summarize, routeName, byEgress, neighbors } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
 import { timed } from "../lib/live";
-import { Empty, Load, Status, Table } from "../ui/base";
+import { Choice, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
-import { Find, RouteLink, ASPath } from "../ui/route";
+import { AS, Find, RouteLink, ASPath } from "../ui/route";
 import { Strands } from "../ui/Strands";
 import { type Span, Timeline } from "../ui/Timeline";
 
@@ -58,7 +60,10 @@ function Answer({
   at: string | undefined;
 }) {
   const navigate = useNavigate({ from: "/reach" });
-  const color = useExitColors(of.exits);
+  const [group, setGroup] = useState<"exit" | "egress">("exit");
+  const shownAs = group === "egress" ? byEgress(of) : of;
+  const color = useExitColors(shownAs.exits);
+  const as = useASLabels(neighbors(of.exits));
   const [exit, setExit] = useState<number>();
   const routed = of.exits.some((e) => e.kind !== "no-route");
   const origin = of.paths[0]?.route;
@@ -70,10 +75,10 @@ function Answer({
   const select = (r: string) =>
     void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
   const odd = of.routers.filter((r) => r.odd !== undefined).length;
-  const map = { of, color, selected: shown?.router, onSelect: select };
+  const map = { of: shownAs, color, selected: shown?.router, onSelect: select };
   return (
     <>
-      <p className="verdict">{summarize(of.exits)}</p>
+      <p className="verdict">{summarize(of.exits, as)}</p>
       <Matched of={of} asked={target.address} />
       {odd > 0 && (
         <p>
@@ -86,14 +91,28 @@ function Answer({
       {routed && (
         <div className="split">
           <div>
+            {of.exits.some((e) => e.kind === "neighbor") && (
+              <Choice
+                label="Group the routers"
+                value={group}
+                options={[
+                  ["exit", "By neighbor network"],
+                  ["egress", "By egress router"],
+                ]}
+                onChange={(g) => {
+                  setGroup(g);
+                  setExit(undefined);
+                }}
+              />
+            )}
             {of.routers.length <= FEW ? <Strands {...map} /> : <FleetMap {...map} exit={exit} onExit={setExit} />}
           </div>
           {shown !== undefined && <Inspector target={target} router={shown.router} at={at} />}
         </div>
       )}
       {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
-      {routed && <Routers of={of} color={color} exit={exit} selected={shown?.router} onSelect={select} />}
-      {routed && origin !== undefined && <Paths of={of} color={color} at={at} />}
+      {routed && <Routers of={shownAs} color={color} exit={exit} selected={shown?.router} onSelect={select} />}
+      {routed && origin !== undefined && <Paths of={shownAs} color={color} at={at} />}
     </>
   );
 }
@@ -152,14 +171,15 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
       (exit === undefined || r.exit === exit) &&
       `${r.router} ${r.location}`.toLowerCase().includes(text.trim().toLowerCase()),
   );
+  const as = useASLabels(neighbors(of.exits));
   const place = (r: Summary) => {
     const e = of.exits[r.exit];
     return e === undefined ? (
       ""
     ) : (
-      <span title={exitHelp(e)}>
+      <span title={exitHelp(e, as)}>
         <span className="swatch" style={{ background: color(e) }} />
-        {exitName(e)}
+        {exitName(e, as)}
       </span>
     );
   };
@@ -224,6 +244,9 @@ function Routers({ of, color, exit, selected, onSelect }: RoutersProps) {
 }
 
 function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at: string | undefined }) {
+  const as = useASLabels(neighbors(of.exits));
+  const kinds = useQuery(kindsQuery);
+  const rpki = kinds.data?.items.find((k) => k.kind === "rpki-invalid")?.enabled !== false;
   const route = of.paths[0]?.route;
   const key = { family: route?.family ?? "", nlri: route?.nlri ?? "", rd: route?.rd, at };
   const detail = useQuery({
@@ -247,8 +270,9 @@ function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at:
         const state = RPKI[o.state] ?? { name: o.state, tone: "neutral" as const };
         return (
           <p key={o.asn}>
-            Originated by AS{o.asn}. <Status tone={state.tone}>{state.name}</Status>
-            {o.roas.map((r) => (
+            Originated by <AS n={o.asn} q={`origin:${o.asn}`} />{" "}
+            {rpki && o.state !== "unknown" && <Status tone={state.tone}>{state.name}</Status>}
+            {(rpki ? o.roas : []).map((r) => (
               <span key={`${r.prefix}-${r.asn}-${r.max_length}`} className="hint">
                 {" "}
                 AS{r.asn} may announce {r.prefix} up to /{r.max_length}
@@ -271,13 +295,18 @@ function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at:
                 return e === undefined ? null : (
                   <span key={i} className="exit-tag">
                     <span className="swatch" style={{ background: color(e) }} />
-                    {exitName(e)}
+                    {exitName(e, as)}
                   </span>
                 );
               }),
           },
           { head: "Destination", cell: (p) => routeName(p.route.nlri) },
           { head: "AS path", wide: true, cell: (p) => <ASPath route={p.route} /> },
+          {
+            head: "Reflected by",
+            cell: (p) =>
+              p.route.cluster_list.length === 0 ? "" : <span className="addr">{p.route.cluster_list.join(" ")}</span>,
+          },
           { head: "Local pref", num: true, cell: (p) => p.route.local_pref ?? "" },
           { head: "MED", num: true, cell: (p) => p.route.med ?? "" },
           { head: "Communities", wide: true, cell: (p) => p.route.communities.join(" ") },

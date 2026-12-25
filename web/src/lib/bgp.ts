@@ -1,4 +1,5 @@
-import type { Exit, Place, Route, View } from "./api";
+import type { Exit, Place, Route, View, Fleet } from "./api";
+import { type Label, plainLabel } from "./asnames";
 
 export const FAMILIES: Record<string, string> = {
   "ipv4-unicast": "IPv4 unicast",
@@ -97,10 +98,26 @@ export const KINDS: Record<string, { name: string; help: string }> = {
   "duplicate-ip": { name: "Duplicate IP", help: "Several MAC addresses claim one IP address" },
   "customer-leak": { name: "Customer leak", help: "One distinguisher exports route targets of different customers" },
   "unknown-route-target": { name: "Unknown route target", help: "No VRF in the catalog uses this route target" },
+  "egress-shift": { name: "Egress shift", help: "Routers moved most of their routes to another egress router at once" },
+  "egress-down": { name: "Egress down", help: "Routers still use a next hop on a router whose sessions are gone" },
+  "location-outlier": {
+    name: "Odd one out",
+    help: "A router leaves through another egress than the others at its location, like after a forgotten metric",
+  },
   "session-down": { name: "Session down", help: "A monitored session ended" },
   "session-flapping": { name: "Session flapping", help: "A session keeps resetting" },
   "collector-offline": { name: "Collector offline", help: "A collector stopped reporting" },
 };
+/** How the kinds are sorted for people who choose what to watch. */
+export const KIND_GROUPS: [title: string, kinds: string[]][] = [
+  ["Internet routing", ["origin-change", "sub-prefix-origin", "rpki-invalid", "route-leak", "filter-hygiene"]],
+  [
+    "Inside the network",
+    ["egress-shift", "egress-down", "location-outlier", "default-route-lost", "mass-withdrawal", "table-growth"],
+  ],
+  ["Stability", ["route-flapping", "update-storm", "session-down", "session-flapping", "collector-offline"]],
+  ["VPN and EVPN", ["customer-leak", "unknown-route-target", "duplicate-ip", "mac-flapping"]],
+];
 export const kindName = (k: string): string => KINDS[k]?.name ?? k;
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\/\d{1,2})?$/;
@@ -114,13 +131,19 @@ export function isDestination(text: string): boolean {
   return /^[0-9a-f:.]+$/i.test(a) && (a.includes("::") ? a.split(":").length <= 9 : a.split(":").length === 8);
 }
 
-export const exitKey = (e: Exit): string => [e.kind, e.router, e.next_hop, e.neighbor_as].join("|");
+export const exitKey = (e: Exit): string =>
+  e.leaves !== undefined ? `egress|${e.router ?? ""}` : [e.kind, e.router, e.next_hop, e.neighbor_as].join("|");
+
+/** The AS numbers that a set of exits mentions. */
+export const neighbors = (exits: Exit[]): number[] =>
+  exits.flatMap((e) => (e.leaves ?? [e]).map((x) => x.neighbor_as ?? 0));
 
 /** Names an exit in a few words. */
-export function exitName(e: Exit): string {
+export function exitName(e: Exit, as: Label = plainLabel): string {
+  if (e.leaves !== undefined) return e.router ?? "Unknown router";
   switch (e.kind) {
     case "neighbor":
-      return `AS${e.neighbor_as ?? 0}`;
+      return as(e.neighbor_as ?? 0);
     case "local":
       return e.router ?? "Local";
     case "unresolved":
@@ -132,7 +155,12 @@ export function exitName(e: Exit): string {
   }
 }
 
-export function exitHelp(e: Exit): string {
+export function exitHelp(e: Exit, as: Label = plainLabel): string {
+  if (e.leaves !== undefined) {
+    const to = [...new Set(e.leaves.filter((x) => x.kind === "neighbor").map((x) => as(x.neighbor_as ?? 0)))];
+    if (to.length === 0) return "ends here, the router originates the route";
+    return `hands over to ${to.slice(0, 3).join(", ")}${to.length > 3 ? ` and ${to.length - 3} more` : ""}`;
+  }
   const at = e.router ?? "a router";
   switch (e.kind) {
     case "neighbor":
@@ -149,16 +177,16 @@ export function exitHelp(e: Exit): string {
 }
 
 /** Tells in one sentence what happens to a router's traffic. */
-export function follow(v: Pick<View, "trail" | "exit">): string {
+export function follow(v: Pick<View, "trail" | "exit">, as: Label = plainLabel): string {
   const hops = v.trail.slice(1).map((h) => h.router);
   const goes = hops.length === 0 ? "Traffic" : `Traffic goes to ${hops.join(", then ")} and`;
   switch (v.exit.kind) {
     case "neighbor":
-      return `${goes} leaves to ${exitName(v.exit)}.`;
+      return `${goes} leaves to ${exitName(v.exit, as)}.`;
     case "local":
       return `${goes} stays there, because the router originates the route.`;
     case "unresolved":
-      return `${goes} is sent to ${exitName(v.exit)}. No peered router owns that next hop, so the way beyond is not visible.`;
+      return `${goes} is sent to ${exitName(v.exit, as)}. No peered router owns that next hop, so the way beyond is not visible.`;
     case "loop":
       return `${goes} comes back to ${v.exit.router ?? "a router it already passed"}. This is a forwarding loop.`;
     case "no-route":
@@ -167,7 +195,7 @@ export function follow(v: Pick<View, "trail" | "exit">): string {
 }
 
 /** Sums up how the routers behave in one sentence. */
-export function summarize(exits: Place[]): string {
+export function summarize(exits: Place[], as: Label = plainLabel): string {
   const first = exits[0];
   if (first === undefined) return "No router has shown a route to this destination.";
   const total = exits.reduce((n, e) => n + e.routers, 0);
@@ -178,22 +206,43 @@ export function summarize(exits: Place[]): string {
     const one = total === 1;
     switch (first.kind) {
       case "neighbor":
-        return `${all} ${one ? "leaves" : "leave"} through ${first.router ?? "one router"} to ${exitName(first)}.`;
+        return `${all} ${one ? "leaves" : "leave"} through ${first.router ?? "one router"} to ${exitName(first, as)}.`;
       case "local":
-        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first)}.`;
+        return `${all} ${one ? "delivers" : "deliver"} to ${exitName(first, as)}.`;
       case "loop":
         return `${all} ${one ? "is" : "are"} caught in a forwarding loop.`;
       default:
-        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first)}, which no peered router owns.`;
+        return `${all} ${one ? "uses" : "use"} next hop ${exitName(first, as)}, which no peered router owns.`;
     }
   }
   const missing = total - routes.reduce((n, e) => n + e.routers, 0);
   const lead = routes[0] ?? first;
   const main =
     routes.length === 1
-      ? `${lead.routers} of ${total} routers reach it through ${exitName(lead)}`
-      : `${total - missing} routers use ${routes.length} different exits. ${exitName(lead)} at ${lead.router ?? "an unknown router"} is the most common`;
+      ? `${lead.routers} of ${total} routers reach it through ${exitName(lead, as)}`
+      : `${total - missing} routers use ${routes.length} different exits. ${exitName(lead, as)} at ${lead.router ?? "an unknown router"} is the most common`;
   return missing === 0 ? `${main}.` : `${main}, and ${missing === 1 ? "one router has" : `${missing} have`} no route.`;
+}
+
+/** Groups exits by the router they are on, to show how traffic crosses the network itself. */
+export function byEgress(f: Fleet): Fleet {
+  const exits: Place[] = [];
+  const at = f.exits.map((e) => {
+    if ((e.kind !== "neighbor" && e.kind !== "local") || e.router === undefined) return exits.push(e) - 1;
+    const i = exits.findIndex((x) => x.leaves !== undefined && x.router === e.router);
+    const same = exits[i];
+    if (same === undefined) return exits.push({ kind: "local", router: e.router, routers: e.routers, leaves: [e] }) - 1;
+    exits[i] = { ...same, routers: same.routers + e.routers, leaves: [...(same.leaves ?? []), e] };
+    return i;
+  });
+  const order = exits.map((_, i) => i).toSorted((a, b) => (exits[b]?.routers ?? 0) - (exits[a]?.routers ?? 0));
+  const move = (i: number): number => order.indexOf(at[i] ?? 0);
+  return {
+    ...f,
+    exits: order.flatMap((i) => exits[i] ?? []),
+    routers: f.routers.map((r) => ({ ...r, exit: move(r.exit) })),
+    paths: f.paths.map((p) => ({ ...p, exits: [...new Set(p.exits.map(move))] })),
+  };
 }
 
 const COMPARED: [keyof Route, string][] = [

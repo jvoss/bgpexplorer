@@ -3,7 +3,9 @@ import { Shell } from "./ui/Shell";
 import { Alerts } from "./pages/Alerts";
 import { Analytics } from "./pages/Analytics";
 import { Anomalies } from "./pages/Anomalies";
+import { ASNames } from "./pages/ASNames";
 import { Changes } from "./pages/Changes";
+import { Egress } from "./pages/Egress";
 import { Home } from "./pages/Home";
 import { Network } from "./pages/Network";
 import { Peering } from "./pages/Peering";
@@ -73,6 +75,8 @@ const vrf = createRoute({ ...at, path: "/vrfs/$id", component: VRFDetail });
 const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
 const network = createRoute({ ...at, path: "/network", component: Network });
 const peering = createRoute({ ...at, path: "/peering", component: Peering });
+const egress = createRoute({ ...at, path: "/egress", component: Egress });
+const asNames = createRoute({ ...at, path: "/as-names", component: ASNames });
 const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
 const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
 const alerts = createRoute({ ...at, path: "/alerts", component: Alerts });
@@ -89,6 +93,8 @@ export const routeTree = root.addChildren([
   targets,
   network,
   peering,
+  egress,
+  asNames,
   analytics,
   anomalies,
   alerts,

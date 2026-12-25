@@ -1,8 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Anomaly, call, client, query } from "../lib/api";
-import { KINDS, kindName, type Tone } from "../lib/bgp";
+import { KIND_GROUPS, KINDS, kindName, type Tone } from "../lib/bgp";
 import { ago, plural, stamp } from "../lib/format";
+import { kindsQuery } from "../lib/queries";
 import { useCan } from "../lib/session";
 import { Choice, Empty, errorText, Load, Notice, SelectField, Status } from "../ui/base";
 import { RouteLink } from "../ui/route";
@@ -84,7 +85,58 @@ function Item({ of: a }: { of: Anomaly }) {
   );
 }
 
+/** Chooses what the detectors look for. */
+function Watched() {
+  const operator = useCan("operator");
+  const queries = useQueryClient();
+  const kinds = useQuery(kindsQuery);
+  const turn = useMutation({
+    mutationFn: ({ kind, enabled }: { kind: string; enabled: boolean }) =>
+      call(client.PUT("/api/v1/anomalies/kinds/{kind}", { params: { path: { kind } }, body: { enabled } })),
+    onSuccess: () => queries.invalidateQueries(),
+  });
+  return (
+    <section>
+      <p>Turning a kind off resolves its open anomalies and stops its alerts. Changes apply within half a minute.</p>
+      {turn.error !== null && <Notice tone="critical">{errorText(turn.error)}</Notice>}
+      <Load of={kinds}>
+        {(l) => (
+          <div className="multiples">
+            {KIND_GROUPS.map(([title, members]) => (
+              <fieldset key={title} className="switches">
+                <legend>{title}</legend>
+                {members.map((k) => {
+                  const info = l.items.find((x) => x.kind === k);
+                  if (info === undefined) return null;
+                  return (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={info.enabled}
+                        disabled={!operator || turn.isPending}
+                        onChange={(e) => turn.mutate({ kind: k, enabled: e.target.checked })}
+                      />
+                      <span>
+                        {kindName(k)}
+                        <span className="hint">
+                          {info.needs === "rpki" ? "Quiet, because no RPKI data is loaded" : KINDS[k]?.help}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+            ))}
+          </div>
+        )}
+      </Load>
+    </section>
+  );
+}
+
 export function Anomalies() {
+  const [choosing, setChoosing] = useState(false);
   const [status, setStatus] = useState<Anomaly["status"]>("open");
   const [kind, setKind] = useState("");
   const list = useQuery({
@@ -96,7 +148,12 @@ export function Anomalies() {
     <>
       <div className="head">
         <h1>Anomalies</h1>
+        <p>Unusual routing, found by {Object.keys(KINDS).length} kinds of checks.</p>
+        <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
+          {choosing ? "Done" : "Choose what to watch"}
+        </button>
       </div>
+      {choosing && <Watched />}
       <div className="filters">
         <Choice
           label="Status"

@@ -2,7 +2,7 @@ import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { type FeedState, follow } from "./feed";
 
-type Topic = "routes" | "watched" | "network" | "anomalies" | "vrfs" | "alerts" | "peering" | "health";
+type Topic = "routes" | "watched" | "network" | "anomalies" | "vrfs" | "alerts" | "peering" | "names" | "health";
 
 /**
  * What each query depends on, and how often it may reload at most, in
@@ -33,6 +33,10 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   churn: { routes: 15_000, health: 0 },
   sizes: { routes: 30_000, health: 0 },
   flapping: { routes: 30_000, health: 0 },
+  egress: { routes: 60_000, network: 5_000, health: 0 },
+  "as-name": { names: 0 },
+  "own-names": { names: 0 },
+  "anomaly-kinds": { anomalies: 1_000 },
   distribution: { routes: 30_000, health: 0 },
   rules: { alerts: 500 },
   destinations: { alerts: 500 },
