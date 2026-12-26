@@ -235,7 +235,7 @@ func TestEveryOperationIsAuthorized(t *testing.T) {
 			}
 		}
 	}
-	assert.ElementsMatch(t, []string{"login", "auth-options"}, open)
+	assert.ElementsMatch(t, []string{"login", "auth-options", "theme"}, open)
 	for _, h := range []string{"Bearer bgpx_nope", "Bearer nope", "Basic YTpi"} {
 		assert.Equal(t, 401, e.do(&req{method: "GET", path: "/api/v1/auth/me", header: map[string]string{"Authorization": h}}).Code)
 	}

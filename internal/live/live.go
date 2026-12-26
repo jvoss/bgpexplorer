@@ -21,6 +21,8 @@ const (
 	Health = "health"
 	// Collectors is what collectors are told to accept.
 	Collectors = "collectors"
+	// Theme is how the site looks.
+	Theme = "theme"
 )
 
 type message struct {
@@ -125,7 +127,7 @@ func (p *Publisher) take() []message {
 
 // Update is what a page learns.
 type Update struct {
-	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, health, or resync when changes may have been missed"`
+	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, health, or resync when changes may have been missed"`
 	Routes  int      `json:"routes" doc:"Route changes since the last message"`
 	Watched bool     `json:"watched" doc:"Whether the watched destination may be among them"`
 }
@@ -216,7 +218,7 @@ func (s *Subscriber) add(m *message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.limited {
-		if m.Topic != Routes && m.Topic != Resync && m.Topic != Health {
+		if m.Topic != Routes && m.Topic != Resync && m.Topic != Health && m.Topic != Theme {
 			return
 		}
 		changed := m.Topic == Routes && (s.vague || m.More || s.watch.any(m.Keys))

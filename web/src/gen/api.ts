@@ -1950,6 +1950,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/theme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The colors of the site */
+        get: operations["theme"];
+        /**
+         * Change the colors of the site, for everyone
+         * @description Requires the admin role.
+         */
+        put: operations["set-theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -3660,6 +3681,23 @@ export interface components {
             /** Format: int64 */
             valid: number;
         };
+        Palette: {
+            /** @description VRFs */
+            accent: string;
+            /** @description Behind everything */
+            background: string;
+            /** @description Down, withdrawn, invalid */
+            critical: string;
+            /** @description Up, valid, in use */
+            good: string;
+            /** @description Buttons, links and selection */
+            primary: string;
+            /** @description Tables, panels and the menu */
+            surface: string;
+            text: string;
+            /** @description Changed, worth a look */
+            warning: string;
+        };
         PasswordInBody: {
             current_password: string;
             new_password: string;
@@ -4132,6 +4170,14 @@ export interface components {
             delivered: boolean;
             error?: string;
         };
+        Theme: {
+            /** @description Left out for the default colors */
+            colors?: components["schemas"]["ThemeColors"];
+        };
+        ThemeColors: {
+            dark: components["schemas"]["Palette"];
+            light: components["schemas"]["Palette"];
+        };
         TopologyOut: {
             edges: components["schemas"]["Edge"][];
             /**
@@ -4153,7 +4199,7 @@ export interface components {
              * @description Route changes since the last message
              */
             routes: number;
-            /** @description What changed: routes, network, anomalies, vrfs, alerts, collectors, health, or resync when changes may have been missed */
+            /** @description What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, health, or resync when changes may have been missed */
             topics: string[];
             /** @description Whether the watched destination may be among them */
             watched: boolean;
@@ -11948,6 +11994,113 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["Update"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-theme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Theme"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Theme"];
                 };
             };
             /** @description Unauthorized */

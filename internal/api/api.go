@@ -163,6 +163,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	s.registerAuth(api)
 	s.registerAccess(api, mux)
 	s.registerNetBox(api)
+	s.registerTheme(api)
 	s.registerRoutes(api)
 	s.registerStream(api)
 	s.registerVRFs(api)

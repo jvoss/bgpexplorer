@@ -44,6 +44,9 @@ mean, from your own list, the public one, and the standards. Set your own on the
 page "Communities" or with `/communities/own`. `GET /communities?community=`
 explains any others.
 
+`GET /theme` gives the colors of the site to anybody. Administrators change them
+with `PUT /theme`, or without colors go back to the default.
+
 Other systems can also write: VRFs (`/vrfs/import`), AS names, community
 meanings, peers, monitors, and [planned maintenance](MONITORING.md).
 

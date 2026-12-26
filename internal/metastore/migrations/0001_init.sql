@@ -370,6 +370,14 @@ CREATE TABLE netbox (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The colors of the site, for light and dark. No row means the default.
+CREATE TABLE theme (
+    one        boolean PRIMARY KEY DEFAULT true CHECK (one),
+    colors     jsonb NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Where NetBox says that routers are. An empty location was looked up in vain.
 CREATE TABLE router_places (
     router    text PRIMARY KEY,
@@ -523,6 +531,7 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEM
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_places FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON theme FOR EACH STATEMENT EXECUTE FUNCTION announce_change('theme');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON neighbors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON locations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON as_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');

@@ -63,6 +63,9 @@ func TestLimitedPages(t *testing.T) {
 	}
 	h.Receive(`{"topic":"routes","n":7,"k":["20.0.0.0/8"]}`)
 	assert.Equal(t, live.Update{Topics: []string{live.Routes}, Watched: true}, next(t, may), "no count of the whole network")
+	h.Receive(`{"topic":"vrfs"}`)
+	h.Receive(`{"topic":"theme"}`)
+	assert.Equal(t, live.Update{Topics: []string{live.Theme}}, next(t, may), "the colors are for everybody")
 }
 
 func TestRouteChangesReachWatchers(t *testing.T) {
