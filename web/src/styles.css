@@ -120,6 +120,10 @@ a {
 main:focus {
   outline: none;
 }
+/* After a click, only a field to write in keeps its ring. See lib/rings.ts. */
+[data-pointer] :focus-visible:not(textarea, select, input:not([type="range"], [type="checkbox"], [type="radio"])) {
+  outline: none;
+}
 code,
 .addr,
 .path,
@@ -2717,8 +2721,15 @@ kbd {
   border-radius: 5px;
   background: var(--strand);
 }
-.cell-router:hover:not(:disabled),
-.cell-router[aria-pressed="true"] {
+/* A finger leaves the last thing it touched hovered. */
+@media (hover: hover) {
+  .cell-router:hover:not(:disabled) {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+  }
+}
+.cell-router[aria-pressed="true"],
+[data-pointer] .cell-router[aria-pressed="true"]:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 1px;
 }
