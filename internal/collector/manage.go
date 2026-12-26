@@ -74,7 +74,7 @@ func bgpNeighbor(n *pb.Neighbor) Neighbor {
 }
 
 func bmpRouter(n *pb.Neighbor) BMPRouter {
-	return BMPRouter{Name: n.GetName(), Address: n.GetAddress(), Location: n.GetLocation(), Addresses: n.GetAddresses()}
+	return BMPRouter{Name: n.GetName(), Address: n.GetAddress(), Location: n.GetLocation(), Addresses: n.GetAddresses(), password: n.GetPassword()}
 }
 
 // merge adds the server's part to a file. skipped names what the file already has.
@@ -283,7 +283,9 @@ func (c *Collector) apply(cfg *Config) error {
 		}
 	}
 	if c.station != nil {
-		c.station.SetRouters(routers)
+		if err := c.station.SetRouters(routers); err != nil {
+			return fmt.Errorf("reload BMP: %w", err)
+		}
 	}
 	return nil
 }

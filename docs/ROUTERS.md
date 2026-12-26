@@ -17,9 +17,32 @@ iBGP, so that LOCAL_PREF and the other internal attributes are included, and mak
 the collector a route reflector client. Otherwise a router keeps back what it
 learned from other iBGP routers.
 
+## Vendors
+
+BGP works with every router. BMP differs:
+
+| System | BMP | Loc-RIB | Password for BMP |
+| --- | --- | --- | --- |
+| Cisco IOS XR | Yes | Newer releases | Not documented |
+| Cisco IOS XE | Yes | Not documented | Not documented |
+| Juniper Junos | Yes | From 19.2R1 | MD5 |
+| Nokia SR OS | From 16.0.R1 | Not documented | Not documented |
+| Arista EOS | Yes | Yes | MD5 |
+| Huawei VRP | Yes | Yes | MD5 |
+| FRRouting | Yes | Yes | No |
+
+"Not documented" means that we did not find it in the vendor's documentation.
+Your release may differ. Where there is no Loc-RIB, use BMP for what the
+neighbors sent, and a BGP session for what the router chose.
+
 ## Examples
 
-Replace `192.0.2.10` with the collector and `64500` with your AS.
+Replace `192.0.2.10` with the collector, `64500` with your AS, and `10.0.0.1`
+with the router. Leave out the families that you do not use.
+
+The tests run real sessions against FRRouting. The other examples follow
+documentation, and have not been run against real devices here. Check them
+against the guide of your release, and please tell us what you had to change.
 
 ### Cisco IOS XR
 
@@ -41,6 +64,75 @@ router bgp 64500
   address-family l2vpn evpn
    route-reflector-client
 ```
+
+BMP, with one line for each neighbor to watch:
+
+```
+bmp server 1
+ host 192.0.2.10 port 11019
+ update-source Loopback0
+router bgp 64500
+ neighbor 198.51.100.1
+  bmp-activate server 1
+```
+
+### Cisco IOS XE
+
+```
+router bgp 64500
+ neighbor 192.0.2.10 remote-as 64500
+ neighbor 192.0.2.10 update-source Loopback0
+ address-family ipv4
+  neighbor 192.0.2.10 activate
+  neighbor 192.0.2.10 route-reflector-client
+ exit-address-family
+ address-family vpnv4
+  neighbor 192.0.2.10 activate
+  neighbor 192.0.2.10 send-community both
+  neighbor 192.0.2.10 route-reflector-client
+ exit-address-family
+```
+
+BMP:
+
+```
+router bgp 64500
+ bmp server 1
+  address 192.0.2.10 port-number 11019
+  activate
+ exit-bmp-server-mode
+ neighbor 198.51.100.1 bmp-activate all
+```
+
+IOS and IOS XE send communities only when `send-community` says so. Without
+`both` or `extended`, route targets are missing and routes match no VRF.
+
+### Nokia SR OS
+
+In the MD-CLI:
+
+```
+/configure router "Base" bgp group "COLLECTOR" peer-as 64500
+/configure router "Base" bgp group "COLLECTOR" cluster cluster-id 10.0.0.1
+/configure router "Base" bgp group "COLLECTOR" family ipv4 true
+/configure router "Base" bgp group "COLLECTOR" family vpn-ipv4 true
+/configure router "Base" bgp group "COLLECTOR" family evpn true
+/configure router "Base" bgp neighbor "192.0.2.10" group "COLLECTOR"
+```
+
+BMP:
+
+```
+/configure bmp admin-state enable
+/configure bmp station "COLLECTOR" admin-state enable
+/configure bmp station "COLLECTOR" connection station-address ip-address 192.0.2.10
+/configure bmp station "COLLECTOR" connection station-address port 11019
+/configure router "Base" bgp monitor admin-state enable
+/configure router "Base" bgp monitor route-monitoring post-policy true
+/configure router "Base" bgp monitor station "COLLECTOR" { }
+```
+
+Without `route-monitoring`, SR OS tells only which peers are up.
 
 ### Juniper Junos
 
@@ -64,6 +156,40 @@ set routing-options bmp station COLLECTOR connection-mode active
 set routing-options bmp station COLLECTOR route-monitoring loc-rib
 ```
 
+With a password for BMP:
+
+```
+set routing-options bmp station COLLECTOR authentication-algorithm md5
+set routing-options bmp station COLLECTOR authentication-key "THE-PASSWORD"
+```
+
+### Arista EOS
+
+```
+router bgp 64500
+   neighbor 192.0.2.10 remote-as 64500
+   neighbor 192.0.2.10 update-source Loopback0
+   neighbor 192.0.2.10 route-reflector-client
+   neighbor 192.0.2.10 send-community
+   address-family evpn
+      neighbor 192.0.2.10 activate
+```
+
+BMP:
+
+```
+router bgp 64500
+   bgp monitoring
+   monitoring station COLLECTOR
+      update-source Loopback0
+      connection address 192.0.2.10
+      connection mode active port 11019
+      export-policy received routes pre-policy
+      export-policy bgp rib bestpaths
+```
+
+`authentication-key` under the station sets a password.
+
 ### FRRouting
 
 ```
@@ -82,12 +208,9 @@ router bgp 64500
   bmp monitor ipv4 unicast loc-rib
 ```
 
-The tests run real sessions against FRRouting. The other examples follow the
-vendors' documentation and have not been run against real devices here.
-
 ## Peers
 
-First [add a collector](INSTALL.md#collectors), under "Collectors". It has the AS
+First [connect a collector](INSTALL.md#collectors), under "Collectors". It has the AS
 number that your routers peer with.
 
 A peer is one address, or a range from which any router may connect. A dynamic
@@ -96,8 +219,25 @@ peer of `10.0.0.0/24` covers a whole site. Manage them on the same page or with
 stay up. Peers from a collector's YAML file are shown there too, but can be
 changed only in the file.
 
-Collectors never connect to a router unless a peer says so (`connect`). MD5
-passwords, TTL security, families, ADD-PATH and hold time can be set for each.
+Collectors never connect to a router unless a peer says so (`connect`). TTL
+security, families, ADD-PATH and hold time can be set for each.
+
+## Protecting sessions
+
+A collector accepts only the addresses that its peers name, and a peer can also
+require an AS number. On top of that:
+
+| Protection | BGP | BMP |
+| --- | --- | --- |
+| Password (TCP MD5) | Yes | Yes, if the router can |
+| TTL security (GTSM) | Yes | No |
+
+A range shares one password. From an address with a password, the collector's
+kernel drops everything that is not signed with it, before the session opens.
+A more specific peer inside such a range needs a password too.
+
+BMP is not encrypted, and neither is BGP. Keep collectors close to their routers,
+on a management network. The way from there to the server is always encrypted.
 
 ## Locations
 

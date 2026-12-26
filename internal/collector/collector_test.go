@@ -1,6 +1,7 @@
 package collector_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -157,7 +158,7 @@ bgp:
   neighbors:
     - {name: a, address: 10.0.0.0/24, addresses: ["2001:db8::9"], asn: 65001, password_file: DIR/pw, families: [vpnv4, l2vpn-evpn]}
     - {name: b, address: "2001:db8::1", asn: 65002}
-bmp: {listen: "127.0.0.1:0", routers: [{name: c, address: 10.0.0.9}]}
+bmp: {listen: "127.0.0.1:0", routers: [{name: c, address: 10.0.0.9, password_file: DIR/bmp-pw}]}
 `
 
 func load(t *testing.T, dir, text string) (*collector.Config, error) {
@@ -170,6 +171,8 @@ func load(t *testing.T, dir, text string) (*collector.Config, error) {
 func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pw"), []byte("s3cret\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bmp-pw"), []byte("other\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "long"), bytes.Repeat([]byte("x"), 81), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty"), nil, 0o600))
 	c, err := load(t, dir, good)
 	require.NoError(t, err)
@@ -177,27 +180,32 @@ func TestConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "s3cret", sc.Neighbors[0].Password)
 	assert.Len(t, sc.Neighbors[0].Families, 2)
+	routers, err := c.BMPRouters()
+	require.NoError(t, err)
+	assert.Equal(t, "other", routers[0].Password)
 	assert.Greater(t, len(sc.Neighbors[1].Families), 6, "all families by default")
 	assert.Equal(t, "2001:db8::9", sc.Neighbors[0].Addresses[0].String())
 	assert.Equal(t, 128, sc.Neighbors[1].Prefix.Bits())
 
 	for old, change := range map[string][2]string{
-		"id must":        {"id: edge-1", "id: Edge_1"},
-		"server.address": {`address: "127.0.0.1:1", insecure`, `insecure`},
-		"server.ca":      {", insecure: true", ", ca: x"},
-		"without cert":   {", insecure: true", ", insecure: true, pass_file: x"},
-		"spool.dir":      {"spool: {dir: DIR}", ""},
-		"field asnn":     {"asn: 65000", "asnn: 65000"},
-		"router_id":      {"router_id: 10.0.0.1", ""},
-		"bgp.listen":     {`listen: ["127.0.0.1:0"]`, `listen: ["x"]`},
-		"parse prefix":   {"10.0.0.0/24", "10.0.0.0/99"},
-		"parse address":  {`"2001:db8::1"`, "x"},
-		"read password":  {"DIR/pw", "DIR/nope"},
-		"is empty":       {"DIR/pw", "DIR/empty"},
-		"addresses":      {`"2001:db8::9"`, "x"},
-		"families":       {"vpnv4", "ipx"},
-		"bmp router":     {"address: 10.0.0.9", "address: x"},
-		"bgp: ":          {"  asn: 65000\n", "  asn: 0\n"},
+		"id must":                   {"id: edge-1", "id: Edge_1"},
+		"server.address":            {`address: "127.0.0.1:1", insecure`, `insecure`},
+		"server.ca":                 {", insecure: true", ", ca: x"},
+		"without cert":              {", insecure: true", ", insecure: true, pass_file: x"},
+		"spool.dir":                 {"spool: {dir: DIR}", ""},
+		"field asnn":                {"asn: 65000", "asnn: 65000"},
+		"router_id":                 {"router_id: 10.0.0.1", ""},
+		"bgp.listen":                {`listen: ["127.0.0.1:0"]`, `listen: ["x"]`},
+		"parse prefix":              {"10.0.0.0/24", "10.0.0.0/99"},
+		"parse address":             {`"2001:db8::1"`, "x"},
+		"read password":             {"DIR/pw", "DIR/nope"},
+		"is empty":                  {"DIR/pw", "DIR/empty"},
+		"addresses":                 {`"2001:db8::9"`, "x"},
+		"families":                  {"vpnv4", "ipx"},
+		"bmp router":                {"address: 10.0.0.9", "address: x"},
+		"bmp router 10.0.0.9: read": {"DIR/bmp-pw", "DIR/nope"},
+		"longer than 80":            {"DIR/bmp-pw", "DIR/long"},
+		"bgp: ":                     {"  asn: 65000\n", "  asn: 0\n"},
 	} {
 		require.Contains(t, good, change[0], old)
 		_, err := load(t, dir, strings.Replace(good, change[0], change[1], 1))
@@ -212,6 +220,7 @@ func TestConfig(t *testing.T) {
 func TestAssembly(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "pw"), []byte("s3cret"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bmp-pw"), []byte("other"), 0o600))
 	cfg, err := load(t, dir, good)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())

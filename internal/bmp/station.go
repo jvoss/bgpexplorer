@@ -54,6 +54,7 @@ type Router struct {
 	Places   speaker.Places
 	// Addresses the router uses as next hop, besides its own.
 	Addresses []netip.Addr
+	Password  string // TCP MD5 (RFC 2385), for routers that can sign BMP.
 }
 
 // Station accepts BMP sessions.
@@ -66,7 +67,7 @@ type Station struct {
 
 	mu        sync.Mutex
 	routers   []Router
-	listeners []net.Listener
+	listeners []*net.TCPListener
 	conns     map[net.Conn]*monitor
 	wg        sync.WaitGroup
 }
@@ -89,16 +90,32 @@ func (s *Station) SetTimeouts(message, idle time.Duration) {
 // Listen binds the station's addresses, all or none.
 func (s *Station) Listen(ctx context.Context, addrs ...string) error {
 	lc := net.ListenConfig{KeepAlive: keepAlive}
-	var ls []net.Listener
+	lc.SetMultipathTCP(false) // It knows no TCP MD5.
+	var ls []*net.TCPListener
+	drop := func() {
+		for _, l := range ls {
+			_ = l.Close()
+		}
+	}
 	for _, addr := range addrs {
 		l, err := lc.Listen(ctx, "tcp", addr)
 		if err != nil {
-			for _, l := range ls {
-				_ = l.Close()
-			}
+			drop()
 			return fmt.Errorf("listen for BMP on %s: %w", addr, err)
 		}
-		ls = append(ls, l)
+		tl, ok := l.(*net.TCPListener)
+		if !ok {
+			_ = l.Close()
+			drop()
+			return fmt.Errorf("listener for %s is not TCP", addr)
+		}
+		ls = append(ls, tl)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := speaker.ApplyKeys(ls, nil, passwords(s.routers)); err != nil {
+		drop()
+		return fmt.Errorf("protect BMP: %w", err)
 	}
 	s.listeners = ls
 	return nil
@@ -113,17 +130,28 @@ func (s *Station) Addrs() []net.Addr {
 	return out
 }
 
+func passwords(rs []Router) map[netip.Prefix]string {
+	out := map[netip.Prefix]string{}
+	for i := range rs {
+		out[rs[i].Prefix] = rs[i].Password
+	}
+	return out
+}
+
 // SetRouters replaces the admission list. Routers whose entry did not change
 // stay connected.
-func (s *Station) SetRouters(routers []Router) {
+func (s *Station) SetRouters(routers []Router) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := speaker.ApplyKeys(s.listeners, passwords(s.routers), passwords(routers)); err != nil {
+		return fmt.Errorf("protect BMP: %w", err)
+	}
 	s.routers = routers
 	s.gate.Reset()
 	told := map[netip.Addr]bool{}
 	for conn, m := range s.conns {
 		r, ok := s.match(m.router)
-		if !ok || r.Prefix != m.entry.Prefix || r.Name != m.entry.Name {
+		if !ok || r.Prefix != m.entry.Prefix || r.Name != m.entry.Name || r.Password != m.entry.Password {
 			_ = conn.Close()
 			continue
 		}
@@ -136,6 +164,7 @@ func (s *Station) SetRouters(routers []Router) {
 			go d.Describe("bmp", m.router.String(), *about) // It may wait for a full spool.
 		}
 	}
+	return nil
 }
 
 func (r *Router) about() *speaker.About {

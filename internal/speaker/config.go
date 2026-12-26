@@ -20,7 +20,8 @@ import (
 const (
 	defaultHoldTime = 180 * time.Second
 	minHoldTime     = 3 * time.Second
-	maxMD5KeyLen    = 80 // TCP_MD5SIG_MAXKEYLEN
+	// MaxPassword is how long a password can be, in bytes: TCP_MD5SIG_MAXKEYLEN.
+	MaxPassword = 80
 )
 
 // Neighbor describes one configured peer, or a range that peers may dial from.
@@ -79,8 +80,8 @@ func (n *Neighbor) Validate() error {
 	if n.Connect && !n.Prefix.IsSingleIP() {
 		return errors.New("connect needs a single address, not a range")
 	}
-	if len(n.Password) > maxMD5KeyLen {
-		return fmt.Errorf("password is longer than %d bytes", maxMD5KeyLen)
+	if len(n.Password) > MaxPassword {
+		return fmt.Errorf("password is longer than %d bytes", MaxPassword)
 	}
 	if n.HoldTime != 0 && n.HoldTime < minHoldTime {
 		return fmt.Errorf("hold time must be at least %s", minHoldTime)

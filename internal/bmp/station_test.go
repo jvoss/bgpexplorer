@@ -9,6 +9,9 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 	"github.com/jvoss/bgpexplorer/internal/bmp"
@@ -308,7 +312,7 @@ func TestHostileInput(t *testing.T) {
 			require.ErrorIs(t, err, io.EOF, "the station must close the session")
 		})
 	}
-	st.SetRouters(nil)
+	require.NoError(t, st.SetRouters(nil))
 	c := dial(t, st)
 	_, err := c.Read(make([]byte, 1))
 	assert.Error(t, err, "an unlisted router is refused")
@@ -350,4 +354,68 @@ func TestSeveralAddresses(t *testing.T) {
 	}
 	cancel()
 	require.NoError(t, <-done)
+}
+
+// Every kind of address goes through one listener, as in a container.
+func TestMD5(t *testing.T) {
+	entry := func(name, prefix, password string) bmp.Router {
+		return bmp.Router{Name: name, Prefix: netip.MustParsePrefix(prefix), Password: password}
+	}
+	rec := &testbgp.Recorder{}
+	st := bmp.New([]bmp.Router{entry("one", "127.0.0.31/32", "s3cret"), entry("", "127.0.31.0/24", "range-key"), entry("six", "::1/128", "six-key"), entry("open", "127.0.0.33/32", "")}, rec, slog.New(slog.DiscardHandler))
+	require.NoError(t, st.Listen(t.Context(), ":0"))
+	go func() { _ = st.Serve(t.Context()) }()
+	port := st.Addrs()[0].(*net.TCPAddr).Port
+	// gets tells whether a router with this address and key is let in.
+	gets := func(from, key string) bool {
+		to := "127.0.0.1"
+		if strings.Contains(from, ":") {
+			to = "::1"
+		}
+		d := net.Dialer{Timeout: 700 * time.Millisecond, LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}, Control: func(_, _ string, c syscall.RawConn) error {
+			if key == "" {
+				return nil
+			}
+			sig := &unix.TCPMD5Sig{Keylen: uint16(len(key))}
+			copy(sig.Key[:], key)
+			if a := netip.MustParseAddr(to); a.Is6() {
+				sig.Addr.Family = unix.AF_INET6
+				copy(sig.Addr.Data[6:], a.AsSlice())
+			} else {
+				sig.Addr.Family = unix.AF_INET
+				copy(sig.Addr.Data[2:], a.AsSlice())
+			}
+			var err error
+			return errors.Join(c.Control(func(fd uintptr) { err = unix.SetsockoptTCPMD5Sig(int(fd), unix.IPPROTO_TCP, unix.TCP_MD5SIG, sig) }), err)
+		}}
+		d.SetMultipathTCP(false)
+		c, err := d.DialContext(t.Context(), "tcp", net.JoinHostPort(to, strconv.Itoa(port)))
+		if err != nil {
+			return false
+		}
+		_ = c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		_, err = c.Read(make([]byte, 1))
+		_ = c.Close()
+		return errors.Is(err, os.ErrDeadlineExceeded) // Not closed, so it was accepted.
+	}
+	for _, x := range []struct {
+		from, key string
+		want      bool
+	}{
+		{"127.0.0.31", "s3cret", true},
+		{"127.0.0.31", "wrong", false},
+		{"127.0.0.31", "", false},
+		{"127.0.31.9", "range-key", true},
+		{"127.0.31.9", "", false},
+		{"::1", "six-key", true},
+		{"::1", "", false},
+		{"127.0.0.33", "", true},
+	} {
+		assert.Equal(t, x.want, gets(x.from, x.key), "from %s with %q", x.from, x.key)
+	}
+	require.NoError(t, st.SetRouters([]bmp.Router{entry("one", "127.0.0.31/32", "changed"), entry("", "127.0.31.0/24", "")}))
+	assert.True(t, gets("127.0.0.31", "changed"))
+	assert.False(t, gets("127.0.0.31", "s3cret"))
+	assert.True(t, gets("127.0.31.9", ""), "no password any more")
+	require.NoError(t, st.SetRouters(nil))
 }

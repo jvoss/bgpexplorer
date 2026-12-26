@@ -195,31 +195,45 @@ func (s *Speaker) closeListeners() {
 	s.listeners = nil
 }
 
-// applyKeys syncs MD5 keys onto the listening sockets. The kernel checks the
-// key during the handshake, so it has to be there before the peer dials.
 func (s *Speaker) applyKeys(old, neighbors []Neighbor) error {
+	return ApplyKeys(s.listeners, keys(old), keys(neighbors))
+}
+
+func keys(ns []Neighbor) map[netip.Prefix]string {
+	out := map[netip.Prefix]string{}
+	for i := range ns {
+		out[ns[i].Prefix] = ns[i].Password
+	}
+	return out
+}
+
+// ApplyKeys syncs MD5 keys onto listening sockets. The kernel checks the key
+// during the handshake, so it has to be there before the peer dials. From an
+// address with a key it takes nothing else.
+func ApplyKeys(listeners []*net.TCPListener, old, now map[netip.Prefix]string) error {
 	want := map[netip.Prefix]string{}
-	for _, n := range old {
-		if n.Password != "" {
-			want[n.Prefix] = ""
+	for p, key := range old {
+		if key != "" {
+			want[p] = ""
 		}
 	}
-	for _, n := range neighbors {
-		if n.Password != "" {
-			want[n.Prefix] = n.Password
+	for p, key := range now {
+		if key != "" {
+			want[p] = key
 		}
 	}
-	for _, l := range s.listeners {
+	for _, l := range listeners {
 		la, ok := l.Addr().(*net.TCPAddr)
 		if !ok {
 			continue
 		}
 		v6 := la.AddrPort().Addr().Unmap().Is6()
 		for p, key := range want {
-			if p.Addr().Is6() != v6 {
+			if p.Addr().Is6() && !v6 {
 				continue
 			}
-			if err := withFD(l, func(fd int) error { return setMD5(fd, p, key, v6) }); err != nil {
+			err := withFD(l, func(fd int) error { return setMD5(fd, p, key, v6) })
+			if err != nil && (key != "" || !errors.Is(err, syscall.ENOENT)) { // One that is gone needs no removal.
 				return err
 			}
 		}

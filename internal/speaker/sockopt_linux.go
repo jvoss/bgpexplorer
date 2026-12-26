@@ -20,12 +20,9 @@ func setMD5(fd int, peer netip.Prefix, password string, v6Socket bool) error {
 	addr := peer.Addr()
 	if v6Socket {
 		sig.Addr.Family = unix.AF_INET6
-		b := addr.As16()
+		b := addr.As16() // The kernel counts the length of an IPv4 range within IPv4.
 		// sockaddr_in6: port (2), flowinfo (4), then the address.
 		copy(sig.Addr.Data[6:], b[:])
-		if addr.Is4() {
-			sig.Prefixlen += 96
-		}
 	} else {
 		sig.Addr.Family = unix.AF_INET
 		b := addr.As4()

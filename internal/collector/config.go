@@ -107,6 +107,9 @@ type BMPRouter struct {
 	Address   string   `yaml:"address"`
 	Location  string   `yaml:"location"`
 	Addresses []string `yaml:"addresses"`
+	// PasswordFile holds a TCP MD5 password, for routers that can sign BMP.
+	PasswordFile string `yaml:"password_file"`
+	password     string // From the server.
 }
 
 // LoadConfig reads and validates a configuration file. Unknown keys are
@@ -277,17 +280,8 @@ func (n *Neighbor) convert() (speaker.Neighbor, error) {
 	if out.Addresses, err = parseAddresses(n.Addresses); err != nil {
 		return out, err
 	}
-	if n.PasswordFile != "" {
-		b, err := os.ReadFile(n.PasswordFile)
-		if err != nil {
-			return out, fmt.Errorf("read password: %w", err)
-		}
-		if out.Password = strings.TrimSpace(string(b)); out.Password == "" {
-			return out, fmt.Errorf("password file %s is empty", n.PasswordFile)
-		}
-	}
-	if n.password != "" {
-		out.Password = n.password
+	if out.Password, err = sessionPassword(n.PasswordFile, n.password); err != nil {
+		return out, err
 	}
 	names := n.Families
 	if len(names) == 0 {
@@ -300,6 +294,21 @@ func (n *Neighbor) convert() (speaker.Neighbor, error) {
 		}
 	}
 	return out, nil
+}
+
+func sessionPassword(file, managed string) (string, error) {
+	if managed != "" || file == "" {
+		return managed, nil
+	}
+	b, err := os.ReadFile(file) //nolint:gosec // operator-supplied path
+	if err != nil {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	password := strings.TrimSpace(string(b))
+	if password == "" {
+		return "", fmt.Errorf("password file %s is empty", file)
+	}
+	return password, nil
 }
 
 func (c *Config) places() (speaker.Places, error) {
@@ -338,7 +347,14 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
 		}
-		out = append(out, bmp.Router{Name: r.Name, Location: r.Location, Places: places, Prefix: p, Addresses: as})
+		password, err := sessionPassword(r.PasswordFile, r.password)
+		if err == nil && len(password) > speaker.MaxPassword {
+			err = fmt.Errorf("the password is longer than %d bytes", speaker.MaxPassword)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
+		}
+		out = append(out, bmp.Router{Password: password, Name: r.Name, Location: r.Location, Places: places, Prefix: p, Addresses: as})
 	}
 	return out, nil
 }

@@ -124,7 +124,7 @@ Otherwise it reads one YAML file. A key that it does not know is an error.
 | `bgp.flap_limit` | 30 | Changes of one route in a minute before they are summed up. Below 0 every change is recorded |
 | `bgp.neighbors` | | Peers in the file, see below. They can also be managed in the web interface |
 | `bmp.listen` | | Turn BMP on, for example `0.0.0.0:11019` |
-| `bmp.routers` | | Routers that may connect: `name`, `address`, `location`, `addresses` |
+| `bmp.routers` | | Routers that may connect: `name`, `address`, `location`, `addresses`, `password_file` |
 | `bmp.idle_timeout` | | Close silent sessions. Set it only if routers send statistics |
 
 A neighbor has `address` (or a range for dynamic peers), `name`, `asn`,

@@ -495,8 +495,9 @@ func TestNeighbors(t *testing.T) {
 	}
 	code, _ = op("POST", "/neighbors", map[string]any{"address": "10.1.0.0/16", "collectors": []string{"col-1"}})
 	assert.Equal(t, 409, code, "an entry for every collector exists")
-	code, _ = op("POST", "/neighbors", map[string]any{"address": "10.1.0.0/16", "protocol": "bmp"})
+	code, body = op("POST", "/neighbors", map[string]any{"address": "10.1.0.0/16", "protocol": "bmp", "password": "s3cret"})
 	assert.Equal(t, 200, code)
+	assert.Contains(t, body, `"has_password":true`)
 	many := map[string]any{"neighbors": []any{map[string]any{"address": "10.1.0.0/16", "asn": 65009}, map[string]any{"address": "127.0.0.9", "name": "x"}}}
 	code, body = op("POST", "/neighbors/import", many)
 	require.Equal(t, 200, code, body)

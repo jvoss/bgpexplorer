@@ -150,6 +150,30 @@ export function NeighborForm({ of, locations, collectors, onClose }: NeighborFor
                 hint="Loopbacks that appear as next hops, separated by spaces"
               />
             )}
+            <TextField
+              label="TCP MD5 password"
+              type="password"
+              autoComplete="new-password"
+              value={password ?? ""}
+              onChange={setPassword}
+              hint={
+                of?.has_password === true
+                  ? "One is set. Type to replace it"
+                  : bgp
+                    ? "Both sides need the same one"
+                    : "Only some routers can protect BMP, for example Junos, Arista EOS and Huawei VRP"
+              }
+            />
+            {of?.has_password === true && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={password === ""}
+                  onChange={(e) => setPassword(e.target.checked ? "" : undefined)}
+                />{" "}
+                Remove the password
+              </label>
+            )}
             {bgp && (
               <>
                 <fieldset>
@@ -165,24 +189,6 @@ export function NeighborForm({ of, locations, collectors, onClose }: NeighborFor
                     </label>
                   ))}
                 </fieldset>
-                <TextField
-                  label="TCP MD5 password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={password ?? ""}
-                  onChange={setPassword}
-                  hint={of?.has_password === true ? "One is set. Type to replace it" : "Both sides need the same one"}
-                />
-                {of?.has_password === true && (
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={password === ""}
-                      onChange={(e) => setPassword(e.target.checked ? "" : undefined)}
-                    />{" "}
-                    Remove the password
-                  </label>
-                )}
                 <TextField
                   label="Local AS number"
                   type="number"
