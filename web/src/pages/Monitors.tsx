@@ -459,7 +459,7 @@ export function Monitors() {
         </Confirm>
       )}
       {toggle.error !== null && <Notice tone="critical">{errorText(toggle.error)}</Notice>}
-      <Load of={list}>
+      <Load of={list} rows={8}>
         {(l) =>
           l.items.length === 0 ? (
             <Empty title="No monitor yet">

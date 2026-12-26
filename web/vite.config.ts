@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => ({
   test: {
     environment: "jsdom",
     globals: true,
+    // A test reads the stylesheet, which is empty otherwise.
+    css: true,
     setupFiles: ["src/test/setup.ts"],
     coverage: {
       include: ["src/**/*.{ts,tsx}"],

@@ -177,8 +177,8 @@ func TestStartupFailures(t *testing.T) {
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "32 characters")
 	c.SecretKey, c.Kafka.Brokers, c.Kafka.Username, c.Kafka.Mechanism = "", []string{"x"}, "u", "md5"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "mechanism")
-	c.Kafka.Brokers, c.Roles, c.IngestCA = nil, []string{"ingest"}, "/nope"
-	require.Error(t, server.Run(t.Context(), c, quiet))
+	c.Kafka.Brokers, c.Roles, c.IngestCA, c.IngestCert, c.IngestKey = nil, []string{"ingest"}, "/nope", "/nope", "/nope"
+	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "/nope")
 	c.IngestInsecure, c.IngestListen, c.MetricsListen = true, "256.0.0.1:1", "127.0.0.1:0"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "listen for collectors")
 }

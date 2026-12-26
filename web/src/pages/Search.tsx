@@ -6,7 +6,7 @@ import { routeName, viewName } from "../lib/bgp";
 import { count, plural } from "../lib/format";
 import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
-import { useMedia } from "../lib/media";
+import { PHONE, useMedia } from "../lib/media";
 import { type PageOf, type Pages, useServerPages } from "../lib/rows";
 import { HELP } from "../lib/terms";
 import { Filters } from "../ui/Filters";
@@ -114,7 +114,7 @@ function Found<T>({
   children: (rows: T[]) => ReactNode;
 }) {
   return (
-    <Load of={of}>
+    <Load of={of} rows={12}>
       {({ items }) =>
         items.length === 0 ? (
           <Empty title={at === undefined ? "No route matches" : "No route matched at that time"}>
@@ -149,6 +149,7 @@ function List<T extends Listed>({
   const path = useLocation({ select: (l) => l.pathname });
   const here = path === "/search";
   const wide = useMedia(WIDE) && here;
+  const phone = useMedia(PHONE);
   // Rows of another moment are other rows.
   const [ticked, setTicked] = useState<{ at: string | undefined; rows: T[] }>({ at, rows: [] });
   const some = ticked.at === at ? ticked.rows : [];
@@ -166,10 +167,11 @@ function List<T extends Listed>({
         pages={pages}
         id={id}
         columns={columns}
+        cards
         selected={(r) => r === chosen}
         onPick={wide ? (r) => choose(id(r)) : undefined}
         tick={
-          here
+          here && !phone
             ? {
                 chosen: ids,
                 max: MOST,
@@ -179,7 +181,7 @@ function List<T extends Listed>({
             : undefined
         }
       />
-      <Tray rows={some} ids={some.map(id)} onDrop={drop} onClear={() => keep([])} />
+      {!phone && <Tray rows={some} ids={some.map(id)} onDrop={drop} onClear={() => keep([])} />}
       {chosen !== undefined && <RoutePanel row={chosen} at={at} onClose={() => choose(undefined)} />}
     </>
   );

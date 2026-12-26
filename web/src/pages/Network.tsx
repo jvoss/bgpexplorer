@@ -8,7 +8,7 @@ import { ago, count, plural, stamp } from "../lib/format";
 import { CollectorState } from "./CollectorList";
 import { collectorsQuery, peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
-import { Find } from "../ui/route";
+import { Changed, Find } from "../ui/route";
 import { Empty, Load, Notice, Status, Table } from "../ui/base";
 
 const natural = new Intl.Collator("en", { numeric: true });
@@ -94,7 +94,7 @@ function Sessions({ of }: { of: Router }) {
               .map(([f, n]) => `${count(n)} ${familyName(f)}`)
               .join(", "),
         },
-        { head: "Since", cell: (p) => <span title={stamp(p.since)}>{ago(p.since)}</span> },
+        { head: "Since", cell: (p) => <Changed at={p.since} /> },
         { head: "Resets", num: true, cell: (p) => count(p.flaps) },
       ]}
     />
@@ -115,7 +115,7 @@ function Routers({ peers }: { peers: Peer[] }) {
   return (
     <section>
       <div className="head">
-        <h2>Routers</h2>
+        <h2>All routers</h2>
         <p>
           {count(all.length - down)} of {count(all.length)} up, over {plural(peers.length, "session")}
         </p>
@@ -227,7 +227,7 @@ function Log() {
   return (
     <section>
       <h2>Session log</h2>
-      <Load of={events}>
+      <Load of={events} rows={12}>
         {(l) => (
           <Table
             label="Session log"
@@ -257,10 +257,10 @@ export function Network() {
   return (
     <>
       <div className="head">
-        <h1>Network</h1>
+        <h1>Routers</h1>
         <p>Routers that send their routes, and the collectors that receive them.</p>
       </div>
-      <Load of={peers}>
+      <Load of={peers} rows={12}>
         {(l) =>
           l.items.length === 0 ? (
             <Notice tone="info">

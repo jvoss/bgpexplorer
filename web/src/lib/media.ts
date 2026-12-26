@@ -13,3 +13,5 @@ export const useMedia = (query: string): boolean =>
 
 /** The menu lies over the page. The stylesheet uses the same width. */
 export const NARROW = "(max-width: 64rem)";
+/** Too narrow for tables. The stylesheet uses the same width. */
+export const PHONE = "(max-width: 48rem)";

@@ -174,7 +174,7 @@ export function Anomalies() {
           onChange={setKind}
         />
       </div>
-      <Load of={list}>
+      <Load of={list} rows={8}>
         {(l) =>
           l.items.length === 0 ? (
             <Empty title={status === "open" ? "Nothing unusual right now" : `No ${status} anomaly`}>

@@ -426,6 +426,22 @@ div + div > .plain {
 .loading {
   color: var(--soft);
 }
+.loading.rows {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.quiet-row {
+  height: 2.75rem;
+  background: linear-gradient(var(--hair), var(--hair)) 0.875rem 50% / 60% 0.5rem no-repeat;
+}
+.quiet-row + .quiet-row {
+  border-top: 1px solid var(--hair);
+}
+.quiet-row:nth-child(even) {
+  background-size: 45% 0.5rem;
+}
 .empty {
   padding: 1.25rem 0;
 }
@@ -917,6 +933,9 @@ section.membership > * + * {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
+}
+main > .tiles:not(.columns) > .tile.tile {
+  margin-top: 0;
 }
 .tile h2 {
   font-size: 0.875rem;
@@ -2781,6 +2800,9 @@ main > .columns > section {
   }
 }
 @media (max-width: 64rem) {
+  .tiles:not(.one) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  }
   .app {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2814,6 +2836,55 @@ main > .columns > section {
   }
 }
 @media (max-width: 48rem) {
+  button,
+  .button,
+  select,
+  input:not([type="checkbox"], [type="radio"], [type="color"]) {
+    min-height: 2.75rem;
+  }
+  .choice > button {
+    min-height: 2.75rem;
+  }
+  button.link {
+    min-height: 0;
+  }
+  .table.cards {
+    overflow: visible;
+    max-height: none;
+    border: 0;
+    background: none;
+  }
+  .cards :is(table, tbody) {
+    display: grid;
+    gap: 0.625rem;
+  }
+  .cards thead {
+    display: none;
+  }
+  .cards tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .cards td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .cards td:empty {
+    display: none;
+  }
+  .cards td:is([data-head="Destination"], [data-head="Routing table"], [data-head="AS path"]) {
+    flex-basis: 100%;
+  }
+  .cards td:is([data-head="Next hops"], [data-head="Routers"])::before {
+    content: attr(data-head) " ";
+    color: var(--soft);
+  }
   .color {
     grid-template-columns: 2rem minmax(0, 1fr) 6.5rem;
   }

@@ -96,10 +96,12 @@ interface LoadProps<T> {
   of: UseQueryResult<T>;
   /** `stale` says that the data belongs to an earlier question, until the new answer arrives. */
   children: (data: T, stale: boolean) => ReactNode;
+  /** A list that is about this long comes. Quiet rows keep its place until then. */
+  rows?: number;
 }
 
 /** Shows a query's result, and keeps the last one visible while it reloads. */
-export function Load<T>({ of, children }: LoadProps<T>) {
+export function Load<T>({ of, children, rows }: LoadProps<T>) {
   if (of.data !== undefined) {
     return (
       <div className={of.isPlaceholderData ? "stale" : undefined} aria-busy={of.isPlaceholderData}>
@@ -118,6 +120,14 @@ export function Load<T>({ of, children }: LoadProps<T>) {
       </Notice>
     );
   }
+  if (rows !== undefined)
+    return (
+      <div className="loading rows" role="status" aria-busy="true" aria-label="Loading">
+        {Array.from({ length: rows }, (_, i) => (
+          <span key={i} className="quiet-row" />
+        ))}
+      </div>
+    );
   return (
     <p className="loading" role="status">
       Loading
@@ -151,6 +161,8 @@ interface TableProps<T> {
   onPick?: ((row: T) => void) | undefined;
   /** Adds a box to each row, to choose some of them. */
   tick?: Ticks<T> | undefined;
+  /** On a phone each row is a card, and every value says what it is. */
+  cards?: boolean;
 }
 
 export interface Ticks<T> {
@@ -207,7 +219,19 @@ function Pager({ label, of }: { label: string; of: Pages }) {
   );
 }
 
-export function Table<T>({ label, columns: all, rows, id, selected, group, find, pages, onPick, tick }: TableProps<T>) {
+export function Table<T>({
+  label,
+  columns: all,
+  rows,
+  id,
+  selected,
+  group,
+  find,
+  pages,
+  onPick,
+  tick,
+  cards,
+}: TableProps<T>) {
   const [hidden] = useHidden(label);
   const columns = all.filter((c, i) => i === 0 || !hidden.includes(c.head));
   const [size] = useRowSize();
@@ -275,7 +299,14 @@ export function Table<T>({ label, columns: all, rows, id, selected, group, find,
         />
       )}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- it takes the focus to scroll, and so the arrow keys */}
-      <div className="table" role="region" aria-label={label} tabIndex={0} ref={box} onKeyDown={key}>
+      <div
+        className={cards === true ? "table cards" : "table"}
+        role="region"
+        aria-label={label}
+        tabIndex={0}
+        ref={box}
+        onKeyDown={key}
+      >
         <table>
           <thead>
             <tr>
@@ -333,7 +364,11 @@ export function Table<T>({ label, columns: all, rows, id, selected, group, find,
                     </td>
                   )}
                   {columns.map((c) => (
-                    <td key={c.head} className={c.num === true ? "num" : c.wide === true ? "wide" : undefined}>
+                    <td
+                      key={c.head}
+                      data-head={c.head}
+                      className={c.num === true ? "num" : c.wide === true ? "wide" : undefined}
+                    >
                       {c.cell(r, first)}
                     </td>
                   ))}

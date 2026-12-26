@@ -147,7 +147,7 @@ export function VRFs() {
         value={find}
         onChange={(v) => void navigate({ search: query({ find: v }), replace: true })}
       />
-      <Load of={vrfs}>
+      <Load of={vrfs} rows={12}>
         {({ items: rows }) => {
           if (rows.length === 0) {
             return find === "" ? (

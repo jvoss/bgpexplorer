@@ -96,7 +96,7 @@ function Live({ q }: { q: string }) {
         </button>
         <span className="hint">{paused ? "Paused" : "New changes appear at the top"}</span>
       </div>
-      <Load of={events}>
+      <Load of={events} rows={12}>
         {(e) =>
           e.items.length === 0 ? (
             <Empty title="No change matches yet">
@@ -176,7 +176,7 @@ function Compare({ q, from, to }: { q: string; from: string; to: string | undefi
           Compare
         </button>
       </form>
-      <Load of={diff}>
+      <Load of={diff} rows={12}>
         {(d) =>
           d.items.length === 0 ? (
             <Empty title="Nothing differs between these times" />

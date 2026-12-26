@@ -56,7 +56,7 @@ export function Targets() {
           Only unknown ones{totals !== undefined && `, ${count(totals.unknown)}`}
         </label>
       </div>
-      <Load of={targets}>
+      <Load of={targets} rows={12}>
         {({ items: rows }) => {
           return rows.length === 0 ? (
             <Empty title={find === "" && !unknown ? "No route target seen yet" : "No route target matches"}>

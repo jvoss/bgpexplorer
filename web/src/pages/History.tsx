@@ -93,7 +93,7 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
             ))}
           </div>
         )}
-        <Load of={events}>
+        <Load of={events} rows={12}>
           {() => (
             <>
               {shown.length === 0 && (
