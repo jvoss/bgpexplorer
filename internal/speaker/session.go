@@ -185,7 +185,7 @@ func (s *session) handshake(r *bufio.Reader) error {
 
 func describe(m *bgp.BGPMessage) string {
 	if n, ok := m.Body.(*bgp.BGPNotification); ok {
-		return fmt.Sprintf("NOTIFICATION %s", bgp.NewNotificationErrorCode(n.ErrorCode, n.ErrorSubcode))
+		return "a notification: " + bgpdecode.Notification(n.ErrorCode, n.ErrorSubcode, n.Data)
 	}
 	return fmt.Sprintf("message type %d", m.Header.Type)
 }

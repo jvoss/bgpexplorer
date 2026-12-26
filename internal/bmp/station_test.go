@@ -234,6 +234,33 @@ func TestNameOfVRF(t *testing.T) {
 	}
 }
 
+func TestWhyASessionWentDown(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	c := dial(t, start(t, rec, lo("r")))
+	u, _ := update(0)
+	ph := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	limit := bgp.NewBGPNotificationMessage(6, 1, []byte{0, 1, 1, 0, 0, 3, 232})
+	for i, x := range []struct {
+		reason uint8
+		pdu    *bgp.BGPMessage
+		data   []byte
+		want   string
+	}{
+		{gobmp.BMP_PEER_DOWN_REASON_REMOTE_BGP_NOTIFICATION, limit, nil, "peer sent a notification: maximum number of prefixes reached, 1000 for ipv4-unicast (code 6/1)"},
+		{gobmp.BMP_PEER_DOWN_REASON_LOCAL_BGP_NOTIFICATION, limit, nil, "router sent a notification: maximum number of prefixes reached, 1000 for ipv4-unicast (code 6/1)"},
+		{gobmp.BMP_PEER_DOWN_REASON_REMOTE_BGP_NOTIFICATION, nil, nil, "peer sent a notification"},
+		{gobmp.BMP_PEER_DOWN_REASON_REMOTE_BGP_NOTIFICATION, bgp.NewBGPKeepAliveMessage(), nil, "peer sent a notification"},
+		{gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION, nil, []byte{0, 18}, "router closed the session: the TCP connection failed"},
+		{gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION, nil, []byte{0, 99}, "router closed the session (event 99)"},
+		{gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION, nil, []byte{0, 0}, "router closed the session"},
+		{gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION, nil, nil, "router closed the session"},
+	} {
+		send(t, c, monitoring(t, ph, u, nil), gobmp.NewBMPPeerDownNotification(*ph, x.reason, x.pdu, x.data))
+		testbgp.Eventually(t, "peer down", func() bool { return len(rec.Reasons()) == i+1 })
+		assert.Equal(t, x.want, rec.Reasons()[i])
+	}
+}
+
 func TestLocRIBAndSessionLoss(t *testing.T) {
 	rec := &testbgp.Recorder{}
 	st := start(t, rec, lo("r"))

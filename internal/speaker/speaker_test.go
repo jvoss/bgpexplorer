@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -337,10 +336,10 @@ func TestSessionErrors(t *testing.T) {
 	t.Run("peer notification", func(t *testing.T) {
 		r := dial(t, s, "127.0.0.45")
 		r.establish(90)
-		r.send(bgp.NewBGPNotificationMessage(bgp.BGP_ERROR_CEASE, bgp.BGP_ERROR_SUB_ADMINISTRATIVE_SHUTDOWN, nil))
+		r.send(bgp.NewBGPNotificationMessage(bgp.BGP_ERROR_CEASE, bgp.BGP_ERROR_SUB_ADMINISTRATIVE_SHUTDOWN, []byte("\x03bye")))
 		// The reasons of the sessions above can still arrive.
 		testbgp.Eventually(t, "down because of the notification", func() bool {
-			return slices.ContainsFunc(rec.Reasons(), func(why string) bool { return strings.Contains(why, "NOTIFICATION") })
+			return slices.Contains(rec.Reasons(), `peer sent a notification: administrative shutdown, "bye" (code 6/2)`)
 		})
 	})
 	t.Run("second open", func(t *testing.T) {
