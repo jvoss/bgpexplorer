@@ -197,7 +197,7 @@ func (s *Store) Purge(ctx context.Context, collector string, covered []string, a
 	}
 	q := newQuery()
 	sql := "INSERT INTO table_sizes (collector, peer_id, family, routes, seq) SELECT DISTINCT collector, peer_id, '', 0, " +
-		q.u64(uint64(time.Now().UnixNano())) + " FROM table_sizes WHERE collector = " + q.str(collector) //nolint:gosec // after 1970
+		q.u64(uint64(time.Now().UnixNano())) + " FROM table_sizes WHERE collector = " + q.str(collector)
 	if err := s.conn.Exec(clickhouse.Context(ctx, clickhouse.WithParameters(q.params)), sql); err != nil {
 		return fmt.Errorf("close table sizes of a collector: %w", err)
 	}

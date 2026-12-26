@@ -176,7 +176,8 @@ func (p *Pipeline) ReportSizes() {
 func (s *ribState) tables(id string) []*pb.TableSize {
 	s.sizesMu.Lock()
 	defer s.sizesMu.Unlock()
-	out := []*pb.TableSize{{PeerId: id}}
+	out := make([]*pb.TableSize, 0, 1+len(s.sizes))
+	out = append(out, &pb.TableSize{PeerId: id})
 	for family, n := range s.sizes {
 		out = append(out, &pb.TableSize{PeerId: id, Family: family, Routes: n})
 	}

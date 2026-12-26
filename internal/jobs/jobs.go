@@ -153,7 +153,7 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID + 1, Seq: boots[p.Collector]}, false); err != nil {
 			return err
 		}
-		if err := r.Routes.SaveSizes(ctx, p.Collector, uint64(now.UnixNano()), []routestore.Size{{PeerID: p.ID}}); err != nil { //nolint:gosec // after 1970
+		if err := r.Routes.SaveSizes(ctx, p.Collector, uint64(now.UnixNano()), []routestore.Size{{PeerID: p.ID}}); err != nil {
 			return err
 		}
 		if err := r.Meta.PeerDown(ctx, p, now, "did not return after the collector restarted"); err != nil {

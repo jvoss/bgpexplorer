@@ -171,11 +171,13 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 		has("has(as_path_asns, " + q.u32(a) + ")")
 	}
 	if f.ASPath != "" {
+		for _, a := range pathNumbers(f.ASPath) {
+			has("has(as_path_asns, " + q.u32(a) + ")")
+		}
 		has("match(as_path, " + q.str(f.ASPath) + ")")
 	}
 	for _, c := range f.Communities {
-		p := q.str(c)
-		has("(has(communities, " + p + ") OR has(large_communities, " + p + ") OR has(ext_communities, " + p + "))")
+		has("has(arrayConcat(communities, large_communities, ext_communities), " + q.str(c) + ")") // As the index has it.
 	}
 	if len(f.RouteTargets) > 0 {
 		has("hasAny(route_targets, [" + q.list(f.RouteTargets) + "])")

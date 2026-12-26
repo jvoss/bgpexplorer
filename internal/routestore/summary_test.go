@@ -98,9 +98,10 @@ func TestOneReadCountsAllFamilies(t *testing.T) {
 	}
 }
 
-// Detection runs twice a minute, so it must not read millions of routes to find
-// a handful.
-func TestDetectionReadsByKey(t *testing.T) {
+// big is a store with half a million routes of one router, and a look at how many
+// rows of the live table a query reads.
+func big(t *testing.T) (s *routestore.Store, reads func(func()) uint64) {
+	t.Helper()
 	dsn, ctx := testdb.RoutesDSN(t), t.Context()
 	s, err := routestore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -111,15 +112,91 @@ func TestDetectionReadsByKey(t *testing.T) {
 	conn, err := clickhouse.Open(opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.Exec(ctx, `INSERT INTO rib (seq, collector, peer_id, rib, family, prefix_addr, prefix_len, nlri)
-		SELECT number + 1, 'c1', 'p1', 'adj-in-pre', 'ipv4-unicast', toIPv6(concat('::ffff:', IPv4NumToString(toUInt32(335544320 + number * 256)))), 24, toString(number) FROM numbers(500000)`))
-	now := time.Now()
-	_, err = s.LostDefaults(ctx, now.Add(-time.Minute), now)
-	require.NoError(t, err)
-	_, err = s.RDTargets(ctx)
-	require.NoError(t, err)
-	require.NoError(t, conn.Exec(ctx, "SYSTEM FLUSH LOGS"))
-	var most uint64
-	require.NoError(t, conn.QueryRow(ctx, "SELECT max(read_rows) FROM system.query_log WHERE type = 'QueryFinish' AND current_database = $1 AND query_kind = 'Select' AND has(tables, concat($1, '.rib'))", opts.Auth.Database).Scan(&most))
-	assert.Less(t, most, uint64(50_000))
+	require.NoError(t, conn.Exec(ctx, `INSERT INTO rib (seq, collector, peer_id, source, router, router_name, rib, family, prefix_addr, prefix_len, nlri, as_path_asns, origin_as, next_hop, communities, large_communities, ext_communities)
+		SELECT number + 1, 'c1', 'p1', 'bgp', '10.0.0.1', 'rr1', 'adj-in-pre', 'ipv4-unicast', toIPv6(concat('::ffff:', IPv4NumToString(toUInt32(335544320 + number * 256)))), 24,
+		  concat(IPv4NumToString(toUInt32(335544320 + number * 256)), '/24'), [174, if(number = 300000, 64999, 3356), 100000 + intDiv(number, 10)], 100000 + intDiv(number, 10),
+		  if(number = 300000, '10.9.9.9', '10.0.0.1'), ['174:1', if(number = 300000, '64999:1', '174:2')], [if(number = 300000, '64999:1:1', '174:1:1')], [if(number = 300000, 'color:9', 'color:1')]
+		FROM numbers(500000)`))
+	return s, func(f func()) (most uint64) {
+		t.Helper()
+		var from string
+		require.NoError(t, conn.QueryRow(ctx, "SELECT toString(now64(6))").Scan(&from))
+		f()
+		require.NoError(t, conn.Exec(ctx, "SYSTEM FLUSH LOGS"))
+		require.NoError(t, conn.QueryRow(ctx, `SELECT max(read_rows) FROM system.query_log WHERE type = 'QueryFinish' AND current_database = $1 AND query_kind = 'Select'
+			AND event_time_microseconds >= toDateTime64($2, 6) AND has(tables, concat($1, '.rib'))`, opts.Auth.Database, from).Scan(&most))
+		return most
+	}
+}
+
+// Detection runs twice a minute, so it must not read millions of routes to find
+// a handful.
+func TestDetectionReadsByKey(t *testing.T) {
+	s, reads := big(t)
+	assert.Less(t, reads(func() {
+		now := time.Now()
+		_, err := s.LostDefaults(t.Context(), now.Add(-time.Minute), now)
+		require.NoError(t, err)
+		_, err = s.RDTargets(t.Context())
+		require.NoError(t, err)
+	}), uint64(50_000))
+}
+
+// Looking up routes is live, so it must be quick in a table of any size: by what
+// is rare, and for the first page of what is not.
+func TestSearchesReadLittle(t *testing.T) {
+	s, reads := big(t)
+	ctx := routestore.OneThread(t.Context())
+	origin := uint32(130000)
+	for name, x := range map[string]struct {
+		f     routestore.Filter
+		paths int
+	}{
+		"everything":      {routestore.Filter{}, 50},
+		"a family":        {routestore.Filter{Families: []string{"ipv4-unicast"}}, 50},
+		"a common AS":     {routestore.Filter{ASNs: []uint32{174}}, 50},
+		"a rare AS":       {routestore.Filter{ASNs: []uint32{64999}}, 1},
+		"an origin":       {routestore.Filter{OriginAS: &origin}, 10},
+		"a path":          {routestore.Filter{ASPath: "^174 64999 .*$"}, 1},
+		"end of a path":   {routestore.Filter{ASPath: " 130000$"}, 10},
+		"a next hop":      {routestore.Filter{NextHop: "10.9.9.9"}, 1},
+		"a community":     {routestore.Filter{Communities: []string{"64999:1"}}, 1},
+		"a large one":     {routestore.Filter{Communities: []string{"64999:1:1"}}, 1},
+		"an extended one": {routestore.Filter{Communities: []string{"color:9"}}, 1},
+	} {
+		most := reads(func() {
+			ds, _, err := s.Destinations(ctx, &x.f, "", 50)
+			require.NoError(t, err)
+			assert.Len(t, ds, x.paths, name)
+			rs, _, err := s.Routes(ctx, &x.f, "", 50)
+			require.NoError(t, err)
+			assert.Len(t, rs, x.paths, name)
+		})
+		assert.Less(t, most, uint64(250_000), name)
+	}
+}
+
+// What a pattern asks for beyond doubt narrows the search. What it does not
+// must not hide a route.
+func TestNumbersOfAPattern(t *testing.T) {
+	for pattern, want := range map[string][]uint32{
+		"^174 3356 .*$":       {174, 3356},
+		" 13335$":             {13335},
+		`\b174\b`:             {174},
+		"^174 .* 13335$":      {174, 13335},
+		"13335$":              nil, // Also the end of 113335.
+		"174":                 nil,
+		"^174":                nil,
+		"^174( 3356)? 5$":     {5},
+		"^(174|3356) 5$":      {5},
+		"^17[0-9] 5$":         {5},
+		" 174* ":              nil,
+		" 174 | 3356 ":        nil,
+		"^(?i:174 )":          {174},
+		`\{1,2\}`:             {1, 2},
+		" 99999999999999999 ": nil,
+		"(":                   nil,
+	} {
+		assert.Equal(t, want, routestore.PathNumbers(pattern), pattern)
+	}
 }

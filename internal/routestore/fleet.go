@@ -58,9 +58,10 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	if err != nil {
 		return nil, "", err
 	}
-	best := ""
+	// In the order of the key, ClickHouse stops reading when the page is full.
+	pick := fmt.Sprintf("SELECT DISTINCT %[1]s FROM (%[2]s) WHERE 1%[3]s ORDER BY %[1]s LIMIT %[4]d", groupKey, keys, page, limit+1)
 	if f.Match == MatchLongest {
-		best = " QUALIFY prefix_len = max(prefix_len) OVER (PARTITION BY family, rd)"
+		pick = fmt.Sprintf("SELECT * FROM (SELECT DISTINCT %[1]s FROM (%[2]s) WHERE 1%[3]s QUALIFY prefix_len = max(prefix_len) OVER (PARTITION BY family, rd)) ORDER BY %[1]s LIMIT %[4]d", groupKey, keys, page, limit+1)
 	}
 	sql := fmt.Sprintf(`SELECT %[1]s, uniqExact(router_name) AS routers, count() AS paths, topK(3)(as_path) AS as_paths, uniqExact(as_path) AS as_path_n,
 		uniqExact(next_hop) AS next_hops, arraySort(groupUniqArrayIf(5)(origin_as, origin_as != 0)) AS origins,
@@ -68,10 +69,10 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 		arraySort(groupUniqArrayArrayIf(10000)(route_targets, rd != '' OR peer_rd != '')) AS vpn_rts,
 		countIf(rd = '' AND peer_rd = '') > 0 AS in_global,
 		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops,
-		uniqExactIf(%[7]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used
+		uniqExactIf(%[4]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used
 		FROM (SELECT *, max(rib = 'loc-rib') OVER (PARTITION BY %[1]s, router_name) AS decides,
-			uniqExactIf((%[7]s, next_hop), source = 'bgp') OVER (PARTITION BY %[1]s, router_name) AS offers FROM (%[2]s) WHERE (%[1]s) IN (SELECT %[1]s FROM (SELECT DISTINCT %[1]s FROM (%[3]s) WHERE 1%[4]s%[5]s) ORDER BY %[1]s LIMIT %[6]d))
-		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, keys, page, best, limit+1, pathHash)
+			uniqExactIf((%[4]s, next_hop), source = 'bgp') OVER (PARTITION BY %[1]s, router_name) AS offers FROM (%[2]s) WHERE (%[1]s) IN (%[3]s))
+		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, pick, pathHash)
 	rows, err := fetch[DestinationSummary](ctx, s, sql, q)
 	if err != nil {
 		return nil, "", err

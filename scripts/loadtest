@@ -80,7 +80,7 @@ done
 echo "prepared all summaries in $((SECONDS - start)) s"
 asn=$(ch "SELECT any(origin_as) FROM loadtest.rib")
 for p in "/routes?q=20.1.2.3" "/routes/routers?address=20.1.2.3" "/routes?q=within:20.1.0.0/16" "/routes?q=as$asn" "/routes/count?q=as$asn" \
-  "/routes?q=path:%22${asn}$%22" "/routes?q=family:ipv4-unicast" "/events?q=20.1.2.0/24"; do
+  "/routes?q=path:%22${asn}$%22" "/routes?q=family:ipv4-unicast" "/routes/destinations" "/routes/destinations?q=20.1.2.3" "/routes/destinations?q=as$asn" "/routes/destinations?q=path:%22${asn}$%22" "/routes/count" "/events?q=20.1.2.0/24"; do
   curl -sf -b "$dir/jar" -o /dev/null -w "%{time_total} s  %{size_download} bytes  $p\n" "$api$p"
 done
 slow=0

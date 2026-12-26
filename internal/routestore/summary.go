@@ -14,12 +14,12 @@ type backgroundKey struct{}
 // Background marks work that nobody waits for. Its queries may take minutes,
 // and use few threads, so that people who look something up go first.
 func Background(ctx context.Context) context.Context {
-	return context.WithValue(ctx, backgroundKey{}, true)
+	return context.WithValue(ctx, backgroundKey{}, 4)
 }
 
 func unhurried(ctx context.Context, s clickhouse.Settings) clickhouse.Settings {
-	if ctx.Value(backgroundKey{}) != nil {
-		s["max_execution_time"], s["max_threads"] = 240, 4
+	if threads, ok := ctx.Value(backgroundKey{}).(int); ok {
+		s["max_execution_time"], s["max_threads"] = 240, threads
 	}
 	return s
 }
