@@ -173,6 +173,7 @@ message Control {
     PeerDown peer_down = 2;
     EndOfRib end_of_rib = 3;
     RouterInfo router_info = 5;
+    TableSizes table_sizes = 6;
   }
   uint64 seq = 4;
 }
@@ -192,6 +193,18 @@ message RouterInfo {
   string router = 2;
   string location = 3;
   repeated string addresses = 4;
+}
+
+// How many routes each open session holds. A session has a line without a family
+// as well, so that an empty one is told too.
+message TableSizes {
+  repeated TableSize sizes = 1;
+}
+
+message TableSize {
+  string peer_id = 1;
+  string family = 2;
+  uint64 routes = 3;
 }
 
 // Everything older than this session, for this peer and family, is stale.

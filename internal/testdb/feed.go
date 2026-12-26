@@ -85,3 +85,26 @@ func (f *Feed) put(at time.Time, family, rd, nlri string, withdrawn bool, opts .
 	}
 	require.NoError(f.T, f.Store.Insert(f.T.Context(), "col-1", b, nil))
 }
+
+// Sample reports the size of every live table as its collector would, and
+// records them.
+func Sample(t *testing.T, s *routestore.Store, at time.Time, standby []routestore.View) {
+	t.Helper()
+	type table struct{ collector, peer, family string }
+	routes, after := map[table]uint64{}, ""
+	for {
+		rs, next, err := s.Routes(t.Context(), &routestore.Filter{}, after, 1000)
+		require.NoError(t, err)
+		for i := range rs {
+			routes[table{rs[i].Collector, rs[i].PeerID, rs[i].Family}]++
+			routes[table{rs[i].Collector, rs[i].PeerID, ""}] = 0
+		}
+		if after = next; after == "" {
+			break
+		}
+	}
+	for x, n := range routes {
+		require.NoError(t, s.SaveSizes(t.Context(), x.collector, uint64(at.UnixNano()), []routestore.Size{{PeerID: x.peer, Family: x.family, Routes: n}}))
+	}
+	require.NoError(t, s.SampleCounts(t.Context(), at, standby))
+}

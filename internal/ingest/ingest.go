@@ -464,6 +464,9 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Before: int64(p.GetSessionId()) + 1, Seq: int64(c.GetSeq())}, false); err != nil { //nolint:gosec // nanoseconds fit until 2262
 			return err
 		}
+		if err := s.routes.SaveSizes(ctx, id, c.GetSeq(), []routestore.Size{{PeerID: p.GetId()}}); err != nil {
+			return err
+		}
 		if err := s.meta.PeerDown(ctx, record(id, p), at, v.PeerDown.GetReason()); err != nil {
 			return err
 		}
@@ -471,6 +474,12 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 	case *pb.Control_RouterInfo:
 		r := v.RouterInfo
 		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses())
+	case *pb.Control_TableSizes:
+		sizes := make([]routestore.Size, len(v.TableSizes.GetSizes()))
+		for i, x := range v.TableSizes.GetSizes() {
+			sizes[i] = routestore.Size{PeerID: x.GetPeerId(), Family: x.GetFamily(), Routes: x.GetRoutes()}
+		}
+		return s.routes.SaveSizes(ctx, id, c.GetSeq(), sizes)
 	case *pb.Control_EndOfRib:
 		// The initial table of this family is complete, so anything left from
 		// an earlier session is gone. Other families wait for their own marker

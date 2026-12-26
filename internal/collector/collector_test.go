@@ -404,3 +404,29 @@ func TestClockGoesBack(t *testing.T) {
 	p.Flush()
 	assert.Greater(t, out.routes()[0].GetSeq(), pr.GetSessionId())
 }
+
+func TestSizesOfTablesAreReported(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	pr, empty := peer(), &pb.Peer{Id: "p2", SessionId: 1}
+	p.PeerUp(pr)
+	p.PeerUp(empty)
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.0.0/24")))
+	require.NoError(t, p.Update(pr, attrs(2), nlri("10.0.0.0/24")))
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.1.0/24")))
+	require.NoError(t, p.Update(pr, attrs(1), []*pb.Route{{Family: "vpnv4", Nlri: "10.0.0.0/24"}}))
+	require.NoError(t, p.Update(pr, nil, []*pb.Route{{Family: "vpnv4", Nlri: "10.0.0.0/24", Withdrawn: true}}))
+	require.NoError(t, p.Update(pr, nil, withdraw("10.0.1.0/24")))
+	report := func() map[string]uint64 {
+		p.ReportSizes()
+		out := map[string]uint64{}
+		cs := s.batches[len(s.batches)-1].GetControls()
+		for _, x := range cs[len(cs)-1].GetTableSizes().GetSizes() {
+			out[x.GetPeerId()+" "+x.GetFamily()] = x.GetRoutes()
+		}
+		return out
+	}
+	assert.Equal(t, map[string]uint64{"p1 ": 0, "p1 ipv4-unicast": 1, "p2 ": 0}, report())
+	p.PeerDown(pr, "gone")
+	assert.Equal(t, map[string]uint64{"p2 ": 0}, report())
+}

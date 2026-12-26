@@ -215,6 +215,7 @@ func TestRouterToDatabase(t *testing.T) {
 	p := s.peer()
 	assert.True(t, p.Up)
 	testbgp.Eventually(t, "End-of-RIB for all families", func() bool { return s.peer().Synced })
+	assert.Equal(t, uint64(len(cases)), s.counted(), "the collector says how large its tables are")
 	cs, err := s.meta.Collectors(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "Test lab", cs[0].Location)
@@ -254,9 +255,23 @@ func TestRouterToDatabase(t *testing.T) {
 	require.NoError(t, r2.StopBgp(t.Context(), &api.StopBgpRequest{}))
 	testbgp.Eventually(t, "routes withdrawn", func() bool { return len(s.live()) == 0 })
 	testbgp.Eventually(t, "peer down", func() bool { return !s.peer().Up })
+	assert.Zero(t, s.counted(), "a session that ended has no routes")
 	h, err := s.routes.History(t.Context(), &routestore.Filter{NLRI: "192.0.2.0/24"}, time.Now().Add(-time.Hour), time.Now().Add(time.Hour), 0, 0, 10)
 	require.NoError(t, err)
 	assert.Equal(t, "withdraw", h[0].Kind)
+}
+
+// counted adds up the sizes of all tables, without looking at the routes.
+func (s *stack) counted() (n uint64) {
+	s.t.Helper()
+	at := time.Now()
+	require.NoError(s.t, s.routes.SampleCounts(s.t.Context(), at, nil))
+	ps, err := s.routes.Sizes(s.t.Context(), routestore.SeriesFilter{From: at.Add(-time.Second), To: at.Add(time.Second), Step: time.Second})
+	require.NoError(s.t, err)
+	for _, p := range ps {
+		n += p.Routes
+	}
+	return n
 }
 
 func (s *stack) dial(cert string) pb.CollectorService_StreamClient {

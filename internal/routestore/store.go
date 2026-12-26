@@ -238,7 +238,7 @@ func (q *query) settings() clickhouse.Settings {
 }
 
 func (s *Store) selectInto(ctx context.Context, dest any, sql string, q *query) error {
-	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(q.settings()))
+	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(unhurried(ctx, q.settings())))
 	return classify(s.conn.Select(ctx, dest, sql))
 }
 

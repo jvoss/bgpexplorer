@@ -40,6 +40,9 @@ const (
 	DefaultFlapLimit = 30
 )
 
+// sizesEvery is how often a collector reports the size of its tables.
+const sizesEvery = 30 * time.Second
+
 // Sink stores a finished batch. It may block to apply backpressure.
 type Sink interface {
 	Put(b *pb.Batch) error
@@ -55,6 +58,10 @@ type ribState struct {
 	closed  bool
 	routes  map[uint64]uint64
 	total   *atomic.Int64 // Routes in all tables of the router.
+
+	// Apart from the rest, because a session that waits for a full spool keeps mu.
+	sizesMu sync.Mutex
+	sizes   map[string]uint64 // Routes by family.
 
 	// A route that changes all the time would fill history by itself. After
 	// flapLimit changes in a minute only its latest state is recorded, every
@@ -137,6 +144,7 @@ func (p *Pipeline) SetDamping(limit int, period time.Duration) {
 func (p *Pipeline) Run(stop <-chan struct{}) {
 	t := time.NewTicker(flushInterval)
 	defer t.Stop()
+	var reported time.Time
 	for {
 		select {
 		case <-stop:
@@ -144,9 +152,35 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 			return
 		case now := <-t.C:
 			p.release(now)
+			if now.Sub(reported) >= sizesEvery {
+				reported = now
+				p.ReportSizes()
+			}
 			p.Flush()
 		}
 	}
+}
+
+// ReportSizes tells the server how large every table is, so that it does not
+// have to count them.
+func (p *Pipeline) ReportSizes() {
+	all := &pb.TableSizes{}
+	p.ribsMu.RLock()
+	for id, rib := range p.ribs {
+		all.Sizes = append(all.Sizes, rib.tables(id)...)
+	}
+	p.ribsMu.RUnlock()
+	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: all}})
+}
+
+func (s *ribState) tables(id string) []*pb.TableSize {
+	s.sizesMu.Lock()
+	defer s.sizesMu.Unlock()
+	out := []*pb.TableSize{{PeerId: id}}
+	for family, n := range s.sizes {
+		out = append(out, &pb.TableSize{PeerId: id, Family: family, Routes: n})
+	}
+	return out
 }
 
 // Flush ships whatever is pending.
@@ -172,7 +206,7 @@ func (p *Pipeline) PeerUp(peer *pb.Peer) {
 		p.totals[router] = total
 	}
 	old := p.ribs[peer.GetId()]
-	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
+	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, sizes: map[string]uint64{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
 	p.ribsMu.Unlock()
 	p.metrics.peers.Inc()
 	if old != nil { // Its connection has not noticed yet that it is dead.
@@ -223,10 +257,13 @@ func (p *Pipeline) rib(peer *pb.Peer) *ribState {
 
 // EndOfRib marks the initial table of a family as complete.
 func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
-	if p.rib(peer) == nil {
+	rib := p.rib(peer)
+	if rib == nil {
 		return
 	}
 	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
+	// A new table shows its size at once.
+	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
 }
 
 // Update records route changes, dropping those that change nothing.
@@ -287,12 +324,16 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 			return false
 		}
 		delete(s.routes, key)
+		s.count(r.GetFamily(), false)
 	} else {
 		content := contentHash(r, attrs)
 		if known && old == content {
 			return false
 		}
 		s.routes[key] = content
+		if !known {
+			s.count(r.GetFamily(), true)
+		}
 	}
 	if known { // First announcements do not count, or every table transfer would.
 		if s.recent == nil {
@@ -301,6 +342,16 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 		s.recent[key]++
 	}
 	return true
+}
+
+func (s *ribState) count(family string, more bool) {
+	s.sizesMu.Lock()
+	defer s.sizesMu.Unlock()
+	if more {
+		s.sizes[family]++
+	} else if s.sizes[family]--; s.sizes[family] == 0 {
+		delete(s.sizes, family)
+	}
 }
 
 // release records the latest state of routes that change too often.

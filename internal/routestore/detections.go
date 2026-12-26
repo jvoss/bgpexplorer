@@ -300,7 +300,7 @@ type RDTargets struct {
 func (s *Store) RDTargets(ctx context.Context) ([]RDTargets, error) {
 	return fetch[RDTargets](ctx, s, `SELECT toString(rd) AS rd, arraySort(groupUniqArray(toString(rt))) AS rts,
 		arraySort(groupUniqArray(10)(toString(next_hop))) AS next_hops
-		FROM rib FINAL ARRAY JOIN route_targets AS rt WHERE rd != '' GROUP BY rd HAVING length(rts) > 1 LIMIT 500000`, newQuery())
+		FROM rib FINAL ARRAY JOIN route_targets AS rt WHERE family IN ('vpnv4', 'vpnv6', 'l2vpn-evpn', 'l2vpn-vpls') AND rd != '' GROUP BY rd HAVING length(rts) > 1 LIMIT 500000`, newQuery())
 }
 
 // LostDefault is a router that has no default route any more.
@@ -317,7 +317,8 @@ type LostDefault struct {
 // that, or else everything that it received.
 func (s *Store) LostDefaults(ctx context.Context, from, to time.Time) ([]LostDefault, error) {
 	q := newQuery()
-	const which = "prefix_len = 0 AND nlri IN ('0.0.0.0/0', '::/0', '[5]:[0]:[0]:[0.0.0.0]', '[5]:[0]:[0]:[::]') AND rib NOT LIKE 'adj-out%'"
+	// The address is part of the key, so the live table is not read as a whole.
+	const which = "prefix_addr IN (toIPv6('::'), toIPv6('::ffff:0.0.0.0')) AND prefix_len = 0 AND nlri IN ('0.0.0.0/0', '::/0', '[5]:[0]:[0]:[0.0.0.0]', '[5]:[0]:[0]:[::]') AND rib NOT LIKE 'adj-out%'"
 	return fetch[LostDefault](ctx, s, `SELECT toString(any(e.collector)) AS collector, toString(any(e.peer_id)) AS peer_id, toString(e.family) AS family, e.nlri AS nlri, toString(e.rd) AS rd
 		FROM (SELECT DISTINCT router_name, collector, peer_id, family, nlri, rd, peer_rd, rib = 'loc-rib' AS own FROM route_events WHERE `+q.stored(from, to)+` AND withdrawn = 1 AND `+which+`) AS e
 		LEFT JOIN (SELECT router_name, family, nlri, rd, peer_rd, count() AS n, countIf(rib = 'loc-rib') AS own FROM rib FINAL WHERE `+which+`

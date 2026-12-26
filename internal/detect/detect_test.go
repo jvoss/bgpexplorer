@@ -231,7 +231,7 @@ func TestVolumeAndSessions(t *testing.T) {
 	for i := range 4 {
 		l.Announce(now.Add(-9*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1), testdb.Path("3356 5", 3356, 5))
 	}
-	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-8*time.Minute), nil))
+	testdb.Sample(t, l.Store, now.Add(-8*time.Minute), nil)
 	for i := range 6 {
 		at := now.Add(-2*time.Minute + time.Duration(i)*time.Second)
 		if i%2 == 0 {
@@ -243,7 +243,7 @@ func TestVolumeAndSessions(t *testing.T) {
 	for i := range 4 {
 		l.Withdraw(now.Add(-2*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1))
 	}
-	require.NoError(t, l.Store.SampleCounts(ctx, now.Add(-30*time.Second), nil))
+	testdb.Sample(t, l.Store, now.Add(-30*time.Second), nil)
 
 	p := &metastore.Peer{Collector: "col-1", ID: "p2", RouterName: "pe9", Families: []string{}}
 	for i := range int64(3) {
@@ -299,10 +299,10 @@ func TestRevokedOnPurpose(t *testing.T) {
 		l.Announce(now.Add(-9*time.Minute), v4, "", fmt.Sprintf("20.%d.0.0/16", i+1), testdb.Path("3356 5", 3356, 5))
 	}
 	l.Announce(now.Add(-9*time.Minute), v4, "", "0.0.0.0/0", testdb.Path("3356 5", 3356, 5))
-	require.NoError(t, l.Store.SampleCounts(t.Context(), now.Add(-8*time.Minute), nil))
+	testdb.Sample(t, l.Store, now.Add(-8*time.Minute), nil)
 	require.NoError(t, l.meta.RevokeCollector(t.Context(), "col-1"))
 	require.NoError(t, l.Store.Purge(t.Context(), "col-1", nil, now.Add(-time.Minute)))
-	require.NoError(t, l.Store.SampleCounts(t.Context(), now.Add(-30*time.Second), nil))
+	testdb.Sample(t, l.Store, now.Add(-30*time.Second), nil)
 	assert.Empty(t, l.run())
 }
 

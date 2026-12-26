@@ -94,6 +94,29 @@ FROM route_events
 WHERE withdrawn = 0 AND origin_as != 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
 GROUP BY family, prefix_addr, prefix_len, origin_as;
 
+-- What collectors last said about the size of their tables, so that nobody has
+-- to count them. Only the newest report about a peer counts. It has a row
+-- without a family, for a peer without routes.
+CREATE TABLE IF NOT EXISTS table_sizes (
+    collector LowCardinality(String),
+    peer_id   String,
+    family    LowCardinality(String),
+    routes    UInt64,
+    seq       UInt64
+)
+ENGINE = ReplacingMergeTree(seq)
+ORDER BY (collector, peer_id, family);
+
+-- What takes a read of the whole live table, prepared for pages as JSON.
+CREATE TABLE IF NOT EXISTS summaries (
+    name String,
+    at   DateTime64(3, 'UTC'),
+    body String CODEC(ZSTD(3))
+)
+ENGINE = ReplacingMergeTree(at)
+ORDER BY name
+TTL toDateTime(at) + INTERVAL 7 DAY;
+
 -- Table sizes, sampled every minute.
 CREATE TABLE IF NOT EXISTS rib_counts (
     ts        DateTime('UTC') CODEC(Delta, ZSTD(1)),

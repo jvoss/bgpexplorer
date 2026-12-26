@@ -154,6 +154,25 @@ func (s *Store) Distribution(ctx context.Context, d Distribution, family, router
 	return fetch[Bucket](ctx, s, sql, q)
 }
 
+// Distributions counts destinations by an attribute for every family in one
+// read, and under an empty family for all together.
+func (s *Store) Distributions(ctx context.Context, d Distribution, limit int) (map[string][]Bucket, error) {
+	spec, ok := distributions[d]
+	if !ok {
+		return nil, fmt.Errorf("unknown distribution %q", d)
+	}
+	rows, err := fetch[struct {
+		Family string `ch:"f"`
+		Bucket
+	}](ctx, s, fmt.Sprintf(`SELECT f, k, sum(n) AS c FROM (SELECT toString(family) AS family, %s AS k, uniq(rd, nlri) AS n FROM %s WHERE %s GROUP BY family, k)
+		ARRAY JOIN ['', family] AS f GROUP BY f, k ORDER BY f, %s LIMIT %d BY f`, spec.expr, spec.from, spec.where, spec.order, limit), newQuery())
+	out := map[string][]Bucket{}
+	for i := range rows {
+		out[rows[i].Family] = append(out[rows[i].Family], rows[i].Bucket)
+	}
+	return out, err
+}
+
 // HopUse is how many destinations one router sends to one next hop.
 type HopUse struct {
 	Router       string `ch:"router"`
@@ -168,6 +187,20 @@ func (s *Store) HopUses(ctx context.Context, family string) ([]HopUse, error) {
 	q := newQuery()
 	return fetch[HopUse](ctx, s, `SELECT router, router_name, next_hop, uniq(rd, nlri) AS destinations FROM rib FINAL
 		WHERE family = `+q.str(family)+` AND (source = 'bgp' OR rib = 'loc-rib') GROUP BY router, router_name, next_hop`, q)
+}
+
+// AllHopUses is HopUses for every family, in one read.
+func (s *Store) AllHopUses(ctx context.Context) (map[string][]HopUse, error) {
+	rows, err := fetch[struct {
+		Family string `ch:"f"`
+		HopUse
+	}](ctx, s, `SELECT toString(family) AS f, router, router_name, next_hop, uniq(rd, nlri) AS destinations FROM rib FINAL
+		WHERE source = 'bgp' OR rib = 'loc-rib' GROUP BY family, router, router_name, next_hop`, newQuery())
+	out := map[string][]HopUse{}
+	for i := range rows {
+		out[rows[i].Family] = append(out[rows[i].Family], rows[i].HopUse)
+	}
+	return out, err
 }
 
 // Flapper is a destination that changes often.

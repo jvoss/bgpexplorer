@@ -677,7 +677,7 @@ func TestNetworkAndAnalytics(t *testing.T) {
 		e.feed.Withdraw(now.Add(-time.Duration(10-i)*time.Minute+time.Second), "ipv4-unicast", "", "20.0.0.0/8")
 	}
 	e.feed.Announce(now.Add(-time.Minute), "ipv4-unicast", "", "20.0.0.0/8")
-	require.NoError(t, e.routes.SampleCounts(ctx, now, nil))
+	testdb.Sample(t, e.routes, now, nil)
 	require.NoError(t, e.rpki.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"20.0.0.0/8","maxLength":8}]}`)))
 	_, err := e.meta.RecordAnomalies(ctx, []metastore.Anomaly{{Fingerprint: "x", Kind: "route-leak", Severity: "critical", Title: "Leak", LastSeen: now, Details: json.RawMessage(`{"leaker":1}`)}})
 	require.NoError(t, err)

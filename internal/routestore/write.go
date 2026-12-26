@@ -195,6 +195,12 @@ func (s *Store) Purge(ctx context.Context, collector string, covered []string, a
 			return fmt.Errorf("withdraw all routes of a collector: %w", err)
 		}
 	}
+	q := newQuery()
+	sql := "INSERT INTO table_sizes (collector, peer_id, family, routes, seq) SELECT DISTINCT collector, peer_id, '', 0, " +
+		q.u64(uint64(time.Now().UnixNano())) + " FROM table_sizes WHERE collector = " + q.str(collector) //nolint:gosec // after 1970
+	if err := s.conn.Exec(clickhouse.Context(ctx, clickhouse.WithParameters(q.params)), sql); err != nil {
+		return fmt.Errorf("close table sizes of a collector: %w", err)
+	}
 	return nil
 }
 
@@ -278,7 +284,33 @@ func (s *Store) LastKeyframe(ctx context.Context) (time.Time, error) {
 	return s.lastSnapshot(ctx, time.Now())
 }
 
-// SampleCounts records the current table sizes.
+// Size is how many routes a peer has in one family.
+type Size struct {
+	PeerID, Family string
+	Routes         uint64
+}
+
+// SaveSizes stores how large the tables of some peers were at a time. For these
+// peers nothing from before counts any more, whenever it arrives. One without a
+// family has no routes in those that are not listed.
+func (s *Store) SaveSizes(ctx context.Context, collector string, seq uint64, sizes []Size) error {
+	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO table_sizes (collector, peer_id, family, routes, seq)")
+	if err != nil {
+		return fmt.Errorf("prepare table sizes: %w", err)
+	}
+	defer func() { _ = batch.Abort() }()
+	for _, x := range sizes {
+		if err := batch.Append(collector, x.PeerID, x.Family, x.Routes, seq); err != nil {
+			return fmt.Errorf("store table sizes: %w", err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		return fmt.Errorf("store table sizes: %w", err)
+	}
+	return nil
+}
+
+// SampleCounts records the current table sizes, as collectors report them.
 func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) error {
 	q, idle := newQuery(), "0"
 	if len(standby) > 0 {
@@ -286,7 +318,7 @@ func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) 
 	}
 	ts := q.arg("DateTime('UTC')", at.UTC().Format(time.DateTime))
 	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params))
-	if err := s.conn.Exec(ctx, "INSERT INTO rib_counts SELECT "+ts+", collector, peer_id, family, count(), "+idle+" FROM rib FINAL GROUP BY collector, peer_id, family"); err != nil {
+	if err := s.conn.Exec(ctx, "INSERT INTO rib_counts SELECT "+ts+", collector, peer_id, family, routes, "+idle+" FROM table_sizes FINAL WHERE routes > 0 AND (collector, peer_id, seq) IN (SELECT collector, peer_id, max(seq) FROM table_sizes GROUP BY collector, peer_id)"); err != nil {
 		return fmt.Errorf("sample table sizes: %w", err)
 	}
 	return nil

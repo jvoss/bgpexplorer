@@ -302,7 +302,7 @@ func TestAnalytics(t *testing.T) {
 	fam, err := s.Families(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, fam, 3)
-	require.NoError(t, s.SampleCounts(ctx, time.Now().Add(-time.Second), nil))
+	testdb.Sample(t, s, time.Now().Add(-time.Second), nil)
 	pc, err := s.PeerCounts(ctx)
 	require.NoError(t, err)
 	assert.Len(t, pc, 3)
@@ -646,7 +646,7 @@ func TestSizeChangesIgnoreLaterMeasurements(t *testing.T) {
 		f.Announce(now.Add(-time.Hour), "ipv4-unicast", "", fmt.Sprintf("20.%d.0.0/16", i))
 	}
 	for _, at := range []time.Duration{-2 * time.Minute, -time.Minute, 5 * time.Second} {
-		require.NoError(t, s.SampleCounts(t.Context(), now.Add(at), nil))
+		testdb.Sample(t, s, now.Add(at), nil)
 	}
 	cs, err := s.SizeChanges(t.Context(), now, 10*time.Minute, 3)
 	require.NoError(t, err)
@@ -728,5 +728,5 @@ func TestTensOfThousandsOfViewsOnStandby(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"10.0.0.0/24"}, nlris(rs))
 	require.NoError(t, s.Keyframe(t.Context(), time.Now(), standby))
-	require.NoError(t, s.SampleCounts(t.Context(), time.Now(), standby))
+	testdb.Sample(t, s, time.Now(), standby)
 }

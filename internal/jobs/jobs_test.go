@@ -186,7 +186,7 @@ func TestRedundantCollectors(t *testing.T) {
 	assert.Equal(t, []string{"c2 10.1.0.0/16 65001", "c2 10.3.0.0/16 65003"}, state(time.Time{}))
 
 	// A table sample counts the router once, and a snapshot leaves out copies.
-	require.NoError(t, routes.SampleCounts(ctx, time.Now(), now))
+	testdb.Sample(t, routes, time.Now(), now)
 	sizes, err := routes.Sizes(ctx, routestore.SeriesFilter{From: start.Add(-time.Hour), To: time.Now().Add(time.Hour), Step: time.Minute})
 	require.NoError(t, err)
 	require.Len(t, sizes, 1)
