@@ -235,8 +235,8 @@ report one.
 ## Sessions that are gone for good
 
 A session or table that you took off a router stays in the list as down, because
-nobody but you knows that it was meant. Open the router under **Network** and
-choose **Remove**. If the router reports it again, it comes back by itself.
+nobody but you knows that it was meant. Click its state under **Routers**, for
+example "2 of 5 down", and choose **Remove**. If the router reports it again, it comes back by itself.
 
 ## Protecting sessions
 

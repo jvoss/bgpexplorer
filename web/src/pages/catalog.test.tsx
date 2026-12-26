@@ -506,6 +506,9 @@ describe("the network", () => {
     expect(sent.findLast((s) => s.path === "/peers")?.query.get("router")).toBe("part");
     await press(user, "Close");
     expect(screen.queryByRole("region", { name: "Sessions of part" })).toBeNull();
+    // The state is what people click who want to know what is wrong.
+    await press(user, "1 of 2 down");
+    expect(await screen.findByRole("region", { name: "Sessions of part" })).toBeInTheDocument();
   });
   test("forgets sessions that are gone for good", async () => {
     let peers = [

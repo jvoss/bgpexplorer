@@ -269,7 +269,24 @@ function Routers() {
                     cell: (r) => r.location !== undefined && <Find q={term("location", r.location)}>{r.location}</Find>,
                   },
                   { head: "Address", by: "address", cell: (r) => <Addr ip={r.address} /> },
-                  { head: "State", by: "down", cell: state },
+                  {
+                    head: "State",
+                    by: "down",
+                    cell: (r) =>
+                      r.down === 0 ? (
+                        state(r)
+                      ) : (
+                        <button
+                          type="button"
+                          className="link"
+                          title={`Show the sessions of ${r.name}`}
+                          aria-expanded={r.name === open}
+                          onClick={() => setOpen(r.name)}
+                        >
+                          {state(r)}
+                        </button>
+                      ),
+                  },
                   { head: "Sessions", num: true, by: "sessions", cell: (r) => count(r.sessions) },
                   { head: "Collectors", cell: (r) => some(r.collectors) },
                   { head: "Routes", num: true, by: "routes", cell: (r) => count(r.routes) },
