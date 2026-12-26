@@ -55,6 +55,7 @@ router bgp 65000
  neighbor GATEWAY remote-as 65000
  neighbor GATEWAY password interop-secret
  neighbor GATEWAY passive
+ neighbor GATEWAY capability extended-nexthop
  address-family ipv4 unicast
   network 203.0.113.0/24
   network 198.51.100.0/24 route-map MARK
@@ -77,7 +78,7 @@ router bgp 65000
  bmp targets explorer
   bmp monitor ipv4 unicast loc-rib
   bmp monitor ipv6 unicast loc-rib
-  bmp connect GATEWAY port BMPPORT min-retry 100 max-retry 500
+  bmp connect BMPHOST port BMPPORT min-retry 100 max-retry 500
  exit
 exit
 router bgp 65000 vrf RED
@@ -131,6 +132,8 @@ func TestFRR(t *testing.T) {
 	t.Cleanup(func() { _ = exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "rm", "-f", id).Run() })
 	addr := netip.MustParseAddr(docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", id))
 	gw := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}", id)
+	addr6 := netip.MustParseAddr(docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}", id))
+	gw6 := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPv6Gateway}}{{end}}", id)
 
 	rec := &testbgp.Recorder{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -140,7 +143,7 @@ func TestFRR(t *testing.T) {
 	go func() { defer close(stationDone); _ = station.Serve(ctx) }()
 
 	dir := t.TempDir()
-	conf := strings.NewReplacer("GATEWAY", gw, "BMPPORT", station.Addrs()[0].String()[strings.LastIndex(station.Addrs()[0].String(), ":")+1:]).Replace(config)
+	conf := strings.NewReplacer("GATEWAY", gw6, "BMPHOST", gw, "BMPPORT", station.Addrs()[0].String()[strings.LastIndex(station.Addrs()[0].String(), ":")+1:]).Replace(config)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "frr.conf"), []byte(conf), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "links.sh"), []byte(links), 0o644))
 	docker(t, "cp", dir+"/.", id+":/tmp/")
@@ -155,7 +158,7 @@ func TestFRR(t *testing.T) {
 		fams = append(fams, f)
 	}
 	s := speaker.New(speaker.Config{ASN: 65000, RouterID: netip.MustParseAddr("10.255.0.250"), Neighbors: []speaker.Neighbor{{
-		Name: "frr1", Prefix: netip.PrefixFrom(addr, 32), ASN: 65000, Password: "interop-secret", Families: fams, Connect: true, Port: 179}}}, rec, quiet)
+		Name: "frr1", Prefix: netip.PrefixFrom(addr6, 128), ASN: 65000, Password: "interop-secret", Families: fams, Connect: true, Port: 179}}}, rec, quiet)
 	require.NoError(t, s.Listen(ctx))
 	speakerDone := make(chan struct{})
 	go func() { defer close(speakerDone); _ = s.Serve(ctx) }()
@@ -190,6 +193,10 @@ func TestFRR(t *testing.T) {
 	for _, w := range want {
 		testbgp.Eventually(t, w.source+" "+w.family+" "+w.nlri, func() bool { return find(w.source, w.family, w.nlri) != nil })
 	}
+
+	// An IPv4 route over an IPv6 next hop. The router sends it only to who
+	// understands it (RFC 8950), and FRRouting only in sessions over IPv6.
+	assert.Equal(t, addr6.String(), find("bgp", "ipv4-unicast", "203.0.113.0/24").Attrs.GetNextHop())
 
 	marked := find("bgp", "ipv4-unicast", "198.51.100.0/24")
 	require.NotNil(t, marked)

@@ -191,11 +191,20 @@ func describe(m *bgp.BGPMessage) string {
 }
 
 func (s *session) openMessage() (*bgp.BGPMessage, error) {
-	caps := make([]bgp.ParameterCapabilityInterface, 0, len(s.neighbor.Families)+6)
+	caps := make([]bgp.ParameterCapabilityInterface, 0, len(s.neighbor.Families)+7)
 	addPath := make([]*bgp.CapAddPathTuple, 0, len(s.neighbor.Families))
+	var nextHops []*bgp.CapExtendedNexthopTuple
 	for _, f := range s.neighbor.Families {
 		caps = append(caps, bgp.NewCapMultiProtocol(f))
 		addPath = append(addPath, bgp.NewCapAddPathTuple(f, bgp.BGP_ADD_PATH_RECEIVE))
+		if f == bgp.RF_IPv4_UC || f == bgp.RF_IPv4_MPLS || f == bgp.RF_IPv4_VPN {
+			nextHops = append(nextHops, bgp.NewCapExtendedNexthopTuple(f, bgp.AFI_IP6))
+		}
+	}
+	if len(nextHops) > 0 {
+		// IPv4 over IPv6 (RFC 8950). A router that does not hear it may name
+		// itself as the next hop, or keep the route back.
+		caps = append(caps, bgp.NewCapExtendedNexthop(nextHops))
 	}
 	caps = append(caps,
 		bgp.NewCapFourOctetASNumber(s.localAS),

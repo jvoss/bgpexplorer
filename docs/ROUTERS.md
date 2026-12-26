@@ -222,6 +222,16 @@ changed only in the file.
 Collectors never connect to a router unless a peer says so (`connect`). TTL
 security, families, ADD-PATH and hold time can be set for each.
 
+## IPv4 routes over IPv6 next hops
+
+A collector tells every router that it understands them (RFC 8950). Turn the same on
+at the router, which FRRouting calls `neighbor … capability extended-nexthop`.
+FRRouting offers it only in a session over IPv6, so let it peer with an IPv6 address
+of the collector. Otherwise it names itself as the next hop.
+
+Over BMP, a router can leave out such a next hop. Then pages say that it does not
+report one.
+
 ## Protecting sessions
 
 A collector accepts only the addresses that its peers name, and a peer can also

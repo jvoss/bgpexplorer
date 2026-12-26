@@ -93,6 +93,31 @@ func TestEveryRouteTypeFromGoBGP(t *testing.T) {
 	}
 }
 
+// Routers name an IPv6 next hop for an IPv4 route only if the other side has
+// said that it understands (RFC 8950).
+func TestIPv4OverIPv6NextHops(t *testing.T) {
+	n := neighbor(t, "127.0.0.61/32")
+	six := neighbor(t, "127.0.0.62/32")
+	six.Families = []bgp.Family{bgp.RF_IPv6_UC}
+	s := start(t, &testbgp.Recorder{}, n, six)
+	told := func(src string) []bgp.Family {
+		var out []bgp.Family
+		for _, p := range dial(t, s, src).read().Body.(*bgp.BGPOpen).OptParams {
+			for _, c := range p.(*bgp.OptionParameterCapability).Capability {
+				if x, ok := c.(*bgp.CapExtendedNexthop); ok {
+					for _, u := range x.Tuples {
+						assert.EqualValues(t, bgp.AFI_IP6, u.NexthopAFI)
+						out = append(out, bgp.NewFamily(u.NLRIAFI, uint8(u.NLRISAFI)))
+					}
+				}
+			}
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []bgp.Family{bgp.RF_IPv4_UC, bgp.RF_IPv4_MPLS, bgp.RF_IPv4_VPN}, told("127.0.0.61"))
+	assert.Empty(t, told("127.0.0.62"))
+}
+
 func TestMD5(t *testing.T) {
 	rec := &testbgp.Recorder{}
 	n := neighbor(t, "127.0.0.12/32")
