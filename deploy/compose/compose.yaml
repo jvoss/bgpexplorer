@@ -19,7 +19,7 @@ services:
   # warn about, or an e-mail address to get one from Let's Encrypt. That works
   # for a public name that leads here on port 80.
   web:
-    image: caddy:2.10-alpine
+    image: caddy:2.11-alpine
     environment: { SITE: "${SITE:?}", SITE_TLS: "${SITE_TLS:-internal}" }
     depends_on: { server: { condition: service_healthy } }
     ports: ["${BIND:-0.0.0.0}:${HTTP_PORT:-80}:80", "${BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"]
@@ -62,7 +62,7 @@ services:
     logging: *logging
 
   clickhouse:
-    image: clickhouse/clickhouse-server:25.8-alpine
+    image: clickhouse/clickhouse-server:26.9-alpine
     environment: { CLICKHOUSE_USER: bgpx, CLICKHOUSE_DB: bgpx, CLICKHOUSE_PASSWORD_FILE: /run/secrets/clickhouse_password }
     secrets: [clickhouse_password]
     volumes: ["clickhouse:/var/lib/clickhouse"]
