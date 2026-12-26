@@ -18,6 +18,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/netbox"
 	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 const (
@@ -91,6 +92,8 @@ func (r *Runner) work(ctx context.Context) {
 		defer r.Stats.clear() // The next leader reports from here on.
 		every("measure", 30*time.Second, r.measure)
 	}
+	keeper := &summary.Keeper{Routes: r.Routes, Views: r.standbys, Own: func(ctx context.Context) ([]routestore.ASNs, error) { return detect.OwnNetworks(ctx, r.Meta) }}
+	every("prepare summaries", 5*time.Second, keeper.Run)
 	every("sample table sizes", time.Minute, r.sample)
 	every("choose speakers", 5*time.Second, r.Speakers)
 	every("sweep stale routes", time.Minute, r.SweepStale)

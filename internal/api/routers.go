@@ -7,12 +7,15 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 // RouterInfo is a router with the routes of its sessions.
@@ -155,15 +158,31 @@ func natural(a, b string) int {
 	return cmp.Compare(len(a), len(b))
 }
 
-func (s *Server) egress(ctx context.Context, family string) ([]perspective.EgressRow, error) {
-	return remember(ctx, &s.cache, "egress "+family, 4*statsTTL, func(ctx context.Context) ([]perspective.EgressRow, error) {
-		uses, err := s.routes.HopUses(ctx, family)
+func (s *Server) egress(ctx context.Context, family string) ([]perspective.EgressRow, time.Time, error) {
+	made, err := remember(ctx, &s.cache, "egress "+family, statsTTL, func(ctx context.Context) (m summary.Made[[]perspective.EgressRow], err error) {
+		uses, err := summary.Read(ctx, s.routes, summary.Hops(family), func(ctx context.Context) ([]routestore.HopUse, error) { return s.routes.HopUses(ctx, family) })
 		if err != nil {
-			return nil, err
+			return m, err
 		}
 		peers, err := s.meta.Peers(ctx)
-		return perspective.Egress(uses, peers), err
+		// A router may have got another name since then.
+		names := make(map[string]string, len(peers))
+		for i := range peers {
+			names[peers[i].Router] = peers[i].RouterName
+		}
+		for i := range uses.Value {
+			u := &uses.Value[i]
+			u.RouterName = cmp.Or(names[u.Router], u.RouterName)
+		}
+		m.Value, m.At = perspective.Egress(uses.Value, peers), uses.At
+		return m, err
 	})
+	return made.Value, made.At, err
+}
+
+type sharesOut struct {
+	perspective.Shares
+	At time.Time `json:"counted_at" doc:"When this was counted"`
 }
 
 type sharesIn struct {
@@ -177,8 +196,8 @@ type sharesIn struct {
 	Limit  int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
 }
 
-func (s *Server) egressShares(ctx context.Context, in *sharesIn) (*out[perspective.Shares], error) {
-	rows, err := s.egress(ctx, in.Family)
+func (s *Server) egressShares(ctx context.Context, in *sharesIn) (*out[sharesOut], error) {
+	rows, at, err := s.egress(ctx, in.Family)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -207,7 +226,7 @@ func (s *Server) egressShares(ctx context.Context, in *sharesIn) (*out[perspecti
 	})
 	res.Total = len(res.Items)
 	res.Items = slicePage(res.Items, in.Offset, in.Limit)
-	return &out[perspective.Shares]{res}, nil
+	return &out[sharesOut]{sharesOut{res, at}}, nil
 }
 
 type routerNamesIn struct {

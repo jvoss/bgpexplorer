@@ -1679,16 +1679,6 @@ components:
       required:
         - items
       type: object
-    ListBucket:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/Bucket"
-          type: array
-      required:
-        - items
-      type: object
     ListChange:
       additionalProperties: false
       properties:
@@ -1735,16 +1725,6 @@ components:
         items:
           items:
             $ref: "#/components/schemas/Destination"
-          type: array
-      required:
-        - items
-      type: object
-    ListEgressRow:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/EgressRow"
           type: array
       required:
         - items
@@ -1835,16 +1815,6 @@ components:
         items:
           items:
             $ref: "#/components/schemas/NeighborInfo"
-          type: array
-      required:
-        - items
-      type: object
-    ListNeighborUse:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/NeighborUse"
           type: array
       required:
         - items
@@ -3590,6 +3560,10 @@ components:
         collectors_online:
           format: int64
           type: integer
+        counted_at:
+          description: When the routes were counted
+          format: date-time
+          type: string
         degraded:
           description: Databases that do not answer. The rest of the answer leaves out what they hold
           items:
@@ -3745,6 +3719,10 @@ components:
     OwnPrefixes:
       additionalProperties: false
       properties:
+        counted_at:
+          description: When the prefixes were counted
+          format: date-time
+          type: string
         invalid:
           format: int64
           type: integer
@@ -3774,6 +3752,7 @@ components:
           type: integer
       required:
         - items
+        - counted_at
         - total
         - valid
         - invalid
@@ -4863,9 +4842,13 @@ components:
         - set
         - secret
       type: object
-    Shares:
+    SharesOut:
       additionalProperties: false
       properties:
+        counted_at:
+          description: When this was counted
+          format: date-time
+          type: string
         exits:
           description: Most used first
           items:
@@ -4887,6 +4870,7 @@ components:
           format: int64
           type: integer
       required:
+        - counted_at
         - exits
         - others
         - located
@@ -5072,6 +5056,51 @@ components:
       required:
         - enabled
       type: object
+    TallyBucket:
+      additionalProperties: false
+      properties:
+        counted_at:
+          description: When this was counted. Looking up routes is always live
+          format: date-time
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/Bucket"
+          type: array
+      required:
+        - items
+        - counted_at
+      type: object
+    TallyEgressRow:
+      additionalProperties: false
+      properties:
+        counted_at:
+          description: When this was counted. Looking up routes is always live
+          format: date-time
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/EgressRow"
+          type: array
+      required:
+        - items
+        - counted_at
+      type: object
+    TallyNeighborUse:
+      additionalProperties: false
+      properties:
+        counted_at:
+          description: When this was counted. Looking up routes is always live
+          format: date-time
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/NeighborUse"
+          type: array
+      required:
+        - items
+        - counted_at
+      type: object
     TargetInfo:
       additionalProperties: false
       properties:
@@ -5115,6 +5144,10 @@ components:
     TargetPage:
       additionalProperties: false
       properties:
+        counted_at:
+          description: When this was counted
+          format: date-time
+          type: string
         items:
           items:
             $ref: "#/components/schemas/TargetInfo"
@@ -5130,6 +5163,7 @@ components:
       required:
         - items
         - total
+        - counted_at
         - unknown
       type: object
     TestResult:
@@ -6528,7 +6562,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListBucket"
+                $ref: "#/components/schemas/TallyBucket"
           description: OK
         "401":
           content:
@@ -6591,7 +6625,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListEgressRow"
+                $ref: "#/components/schemas/TallyEgressRow"
           description: OK
         "401":
           content:
@@ -6713,7 +6747,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Shares"
+                $ref: "#/components/schemas/SharesOut"
           description: OK
         "401":
           content:
@@ -9298,7 +9332,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListNeighborUse"
+                $ref: "#/components/schemas/TallyNeighborUse"
           description: OK
         "401":
           content:

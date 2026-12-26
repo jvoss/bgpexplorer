@@ -10,6 +10,7 @@
 | `internal/join`, `pki` | How a new collector asks to join, keys and certificates |
 | `internal/ingest`, `routestore` | Receive and store routes. All ClickHouse queries are in `routestore` |
 | `internal/metastore` | All PostgreSQL queries |
+| `internal/summary` | Totals that pages show, prepared by a job |
 | `internal/perspective`, `bestpath` | How routers reach a destination |
 | `internal/detect`, `monitor`, `alert`, `jobs` | Anomalies, conditions, notifications |
 | `internal/api` | HTTP operations, and the MCP tools for agents, which call them |
@@ -53,7 +54,9 @@ lacks.
   `routestore`, and `$1` in `metastore`.
 - **Think of a provider's whole network:** hundreds of routers, thousands of VRFs
   and people, millions of routes. Page and search on the server, do not load a
-  whole table into Go, and use `remember` for costly summaries.
+  whole table into Go. What needs a look at every route is a job in
+  `internal/summary`, never a query that a page waits for. Looking up a route is
+  always live.
 - **No label with a route, prefix or person in metrics.**
 - **Nothing leaves the network by itself.** Outside sources are off by default
   and ask `Set` first, which keeps private addresses inside.

@@ -521,62 +521,65 @@
     ]
   },
   "GET /analytics/distribution/community": {
+    "counted_at": "2026-12-26T17:29:34.323Z",
     "items": [
       {
-        "count": 3959,
+        "count": 2978,
         "key": "64500:100"
       },
       {
-        "count": 3711,
+        "count": 2782,
         "key": "64500:1000"
       },
       {
-        "count": 3711,
+        "count": 2782,
         "key": "64500:1:1"
       },
       {
-        "count": 3615,
+        "count": 2684,
         "key": "64500:1001"
       },
       {
-        "count": 3615,
+        "count": 2684,
         "key": "64500:1:2"
       },
       {
-        "count": 1226,
+        "count": 955,
         "key": "64500:1002"
       }
     ]
   },
   "GET /analytics/distribution/next_hop": {
+    "counted_at": "2026-12-26T17:29:34.289Z",
     "items": [
       {
-        "count": 3255,
-        "key": "203.0.113.9"
-      },
-      {
-        "count": 3227,
+        "count": 2410,
         "key": "203.0.113.1"
       },
       {
-        "count": 2176,
+        "count": 2410,
+        "key": "203.0.113.9"
+      },
+      {
+        "count": 1604,
         "key": "10.255.0.1"
       },
       {
-        "count": 1106,
+        "count": 881,
         "key": "10.255.0.3"
       },
       {
-        "count": 1075,
+        "count": 831,
         "key": "203.0.113.5"
       },
       {
-        "count": 1049,
+        "count": 796,
         "key": "10.255.0.4"
       }
     ]
   },
   "GET /analytics/distribution/origin_as": {
+    "counted_at": "2026-12-26T17:29:34.214Z",
     "items": [
       {
         "count": 14,
@@ -587,52 +590,54 @@
         "key": "65020"
       },
       {
-        "count": 3,
+        "count": 2,
+        "key": "13335"
+      },
+      {
+        "count": 2,
+        "key": "15169"
+      },
+      {
+        "count": 2,
+        "key": "420627"
+      },
+      {
+        "count": 2,
         "key": "420995"
-      },
-      {
-        "count": 3,
-        "key": "422423"
-      },
-      {
-        "count": 3,
-        "key": "443376"
-      },
-      {
-        "count": 3,
-        "key": "444804"
       }
     ]
   },
   "GET /analytics/distribution/prefix_length": {
+    "counted_at": "2026-12-26T17:29:34.404Z",
     "items": [
       {
         "count": 4,
         "key": "0"
       },
       {
-        "count": 252,
+        "count": 192,
         "key": "16"
       },
       {
-        "count": 251,
+        "count": 186,
         "key": "17"
       },
       {
-        "count": 253,
+        "count": 189,
         "key": "18"
       },
       {
-        "count": 261,
+        "count": 195,
         "key": "19"
       },
       {
-        "count": 257,
+        "count": 194,
         "key": "20"
       }
     ]
   },
   "GET /analytics/distribution/route_target": {
+    "counted_at": "2026-12-26T17:29:34.368Z",
     "items": [
       {
         "count": 119,
@@ -661,77 +666,79 @@
     ]
   },
   "GET /analytics/distribution/transit_as": {
+    "counted_at": "2026-12-26T17:29:34.252Z",
     "items": [
       {
-        "count": 3615,
+        "count": 2683,
         "key": "3356"
       },
       {
-        "count": 3582,
+        "count": 2680,
         "key": "1299"
       },
       {
-        "count": 1225,
+        "count": 954,
         "key": "2914"
       },
       {
-        "count": 1188,
+        "count": 908,
         "key": "6939"
       },
       {
-        "count": 1151,
+        "count": 875,
         "key": "174"
       },
       {
-        "count": 204,
+        "count": 165,
         "key": "450118"
       }
     ]
   },
   "GET /analytics/egress/shares": {
+    "counted_at": "2026-12-26T17:29:34.061Z",
     "exits": ["ams-edge1", "lon-edge1", "fra-edge1", "nyc-edge1"],
     "items": [
       {
-        "destinations": 7006,
+        "destinations": 6987,
         "name": "Amsterdam",
         "others": 0,
         "routers": 2,
-        "uses": [4836, 756, 990, 424]
+        "uses": [4779, 754, 1020, 434]
       },
       {
         "destinations": 2697,
         "name": "Ashburn",
         "others": 0,
         "routers": 1,
-        "uses": [1145, 558, 223, 771]
+        "uses": [1137, 555, 215, 790]
       },
       {
         "destinations": 2697,
         "name": "Berlin",
         "others": 0,
         "routers": 1,
-        "uses": [1396, 378, 711, 212]
+        "uses": [1374, 377, 729, 217]
       },
       {
         "destinations": 2697,
         "name": "Brussels",
         "others": 0,
         "routers": 1,
-        "uses": [1612, 378, 495, 212]
+        "uses": [1593, 377, 510, 217]
       },
       {
         "destinations": 2697,
         "name": "Chicago",
         "others": 0,
         "routers": 1,
-        "uses": [1145, 558, 223, 771]
+        "uses": [1137, 555, 215, 790]
       },
       {
         "destinations": 2697,
         "name": "Copenhagen",
         "others": 0,
         "routers": 1,
-        "uses": [1396, 378, 711, 212]
+        "uses": [1374, 377, 729, 217]
       }
     ],
     "located": true,
@@ -2283,55 +2290,57 @@
     "total": 89
   },
   "GET /insights/neighbors": {
+    "counted_at": "2026-12-26T17:29:34.173Z",
     "items": [
       {
-        "asn": 3356,
-        "destinations": 3255,
-        "only": 44,
+        "asn": 1299,
+        "destinations": 2410,
+        "only": 32,
         "originated": 1,
-        "path_length": 2.3063821091258028,
-        "paths": 112549,
-        "routers": 156
+        "path_length": 2.3861526804318998,
+        "paths": 21116,
+        "routers": 30
       },
       {
-        "asn": 1299,
-        "destinations": 3228,
-        "only": 37,
+        "asn": 3356,
+        "destinations": 2410,
+        "only": 31,
         "originated": 1,
-        "path_length": 2.2928617439652834,
-        "paths": 117984,
-        "routers": 156
+        "path_length": 2.375448601347033,
+        "paths": 20341,
+        "routers": 30
       },
       {
         "asn": 2914,
-        "destinations": 1096,
-        "only": 14,
+        "destinations": 871,
+        "only": 10,
         "originated": 1,
-        "path_length": 2.2986229828483404,
-        "paths": 106462,
-        "routers": 156
+        "path_length": 2.314596511405022,
+        "paths": 20868,
+        "routers": 30
       },
       {
         "asn": 6939,
-        "destinations": 1067,
-        "only": 26,
+        "destinations": 824,
+        "only": 10,
         "originated": 0,
-        "path_length": 3.1574507966260543,
-        "paths": 176055,
-        "routers": 156
+        "path_length": 3.1104368932038833,
+        "paths": 32136,
+        "routers": 30
       },
       {
         "asn": 174,
-        "destinations": 1043,
-        "only": 16,
+        "destinations": 790,
+        "only": 9,
         "originated": 1,
-        "path_length": 2.3091040115301467,
-        "paths": 83260,
-        "routers": 156
+        "path_length": 2.275833768559278,
+        "paths": 13403,
+        "routers": 30
       }
     ]
   },
   "GET /insights/own-prefixes": {
+    "counted_at": "2026-12-26T17:29:34.116Z",
     "invalid": 1,
     "items": [
       {
@@ -2346,8 +2355,8 @@
             "trust_anchor": "simulated"
           }
         ],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937373Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.586377Z",
         "state": "valid"
       },
       {
@@ -2362,8 +2371,8 @@
             "trust_anchor": "simulated"
           }
         ],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937374Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.586378Z",
         "state": "valid"
       },
       {
@@ -2378,8 +2387,8 @@
             "trust_anchor": "simulated"
           }
         ],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937375Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.586379Z",
         "state": "valid"
       },
       {
@@ -2395,8 +2404,8 @@
             "trust_anchor": "simulated"
           }
         ],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937376Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.58638Z",
         "state": "valid"
       },
       {
@@ -2404,8 +2413,8 @@
         "origins": [64500],
         "prefix": "5.44.44.0/23",
         "roas": [],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937377Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.586381Z",
         "state": "not-found"
       },
       {
@@ -2420,8 +2429,8 @@
             "trust_anchor": "simulated"
           }
         ],
-        "routers": 156,
-        "since": "2026-12-25T18:52:41.937378Z",
+        "routers": 30,
+        "since": "2026-12-26T17:26:34.586382Z",
         "state": "invalid"
       }
     ],
@@ -2434,7 +2443,7 @@
         "last": 64500,
         "name": "Lab backbone",
         "ours": true,
-        "updated_at": "2026-12-25T18:52:41.637317Z"
+        "updated_at": "2026-12-26T17:26:34.625221Z"
       }
     ],
     "not_found": 2,
@@ -3228,30 +3237,31 @@
   "GET /overview": {
     "collectors_offline": 0,
     "collectors_online": 2,
+    "counted_at": "2026-12-26T17:29:34.037Z",
     "degraded": [],
     "families": [
       {
-        "destinations": 3597,
+        "destinations": 2697,
         "family": "ipv4-unicast",
-        "paths": 575861,
-        "peers": 161
+        "paths": 91948,
+        "peers": 35
       },
       {
-        "destinations": 402,
+        "destinations": 302,
         "family": "ipv6-unicast",
-        "paths": 64353,
-        "peers": 161
+        "paths": 10293,
+        "peers": 35
       },
       {
-        "destinations": 859,
+        "destinations": 150,
         "family": "vpnv4",
-        "paths": 6013,
+        "paths": 1050,
         "peers": 7
       },
       {
-        "destinations": 964,
+        "destinations": 247,
         "family": "l2vpn-evpn",
-        "paths": 964,
+        "paths": 247,
         "peers": 1
       },
       {
@@ -3262,29 +3272,25 @@
       }
     ],
     "history": {
-      "bytes": 28801362,
-      "events": 2900062,
-      "oldest": "2026-12-25T18:33:02Z"
+      "bytes": 1038484,
+      "events": 113492,
+      "oldest": "2026-12-26T17:26:34Z"
     },
     "open_anomalies": [
       {
-        "count": 35,
+        "count": 1,
         "severity": "critical"
       },
       {
         "count": 1,
         "severity": "info"
-      },
-      {
-        "count": 24,
-        "severity": "warning"
       }
     ],
     "peers_down": 0,
-    "peers_up": 169,
-    "roas": 2665,
-    "roas_loaded_at": "2026-12-25T19:27:34.328980822Z",
-    "vrfs": 308
+    "peers_up": 43,
+    "roas": 1996,
+    "roas_loaded_at": "2026-12-26T17:28:53.982335175Z",
+    "vrfs": 48
   },
   "GET /peers": {
     "items": [
@@ -3507,6 +3513,7 @@
     ]
   },
   "GET /route-targets": {
+    "counted_at": "2026-12-26T17:29:34.1Z",
     "items": [
       {
         "exported_by": [
@@ -3659,7 +3666,7 @@
         "routes": 12
       }
     ],
-    "total": 309,
+    "total": 49,
     "unknown": 1
   },
   "GET /routers": {

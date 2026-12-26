@@ -20,12 +20,11 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
 	"github.com/jvoss/bgpexplorer/internal/sources"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 const (
-	insightTTL     = time.Minute
-	maxOwnPrefixes = 200_000
-	maxCandidates  = 500
+	maxCandidates = 500
 )
 
 // OwnPrefix is a prefix that your networks announce, and how well protected it is.
@@ -42,6 +41,7 @@ type OwnPrefix struct {
 
 type ownPrefixes struct {
 	Items    []OwnPrefix         `json:"items"`
+	At       time.Time           `json:"counted_at" doc:"When the prefixes were counted"`
 	Total    int                 `json:"total"`
 	Valid    int                 `json:"valid"`
 	Invalid  int                 `json:"invalid"`
@@ -56,15 +56,15 @@ func (s *Server) registerInsights(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/insights/own-prefixes", "own-prefixes", "The prefixes that your networks announce, and whether RPKI protects them", tag, s.ownPrefixes)
 	add(api, auth.Viewer, http.MethodGet, "/insights/neighbors", "neighbor-networks", "What each neighboring network brings, and what only it can reach", tag, func(ctx context.Context, in *struct {
 		Family string `query:"family" default:"ipv4-unicast" enum:"ipv4-unicast,ipv6-unicast"`
-	}) (*out[list[routestore.NeighborUse]], error) {
-		us, err := remember(ctx, &s.cache, "neighbors "+in.Family, insightTTL, func(ctx context.Context) ([]routestore.NeighborUse, error) {
-			own, err := detect.OwnNetworks(ctx, s.meta)
-			if err != nil {
-				return nil, err
-			}
+	}) (*out[tally[routestore.NeighborUse]], error) {
+		own, err := detect.OwnNetworks(ctx, s.meta)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		us, err := prepared(ctx, s, summary.Neighbors(in.Family, own), func(ctx context.Context) ([]routestore.NeighborUse, error) {
 			return s.routes.NeighborUses(ctx, in.Family, own)
 		})
-		return items(us), s.failure(ctx, err)
+		return tallied(us.Value, us.At), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/insights/what-if", "what-if", "What would happen if a router or a network went away", tag, s.whatIf)
 	add(api, auth.Viewer, http.MethodGet, "/insights/peering-candidates", "peering-candidates", "Networks behind your transit that share an exchange with you, from PeeringDB", tag, s.candidates)
@@ -80,28 +80,32 @@ func (s *Server) ownPrefixes(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	all, err := remember(ctx, &s.cache, "own prefixes", insightTTL, func(ctx context.Context) ([]OwnPrefix, error) {
-		own, err := detect.OwnNetworks(ctx, s.meta)
-		if err != nil {
-			return nil, err
+	own, err := detect.OwnNetworks(ctx, s.meta)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	name := summary.Own(own)
+	// RPKI is asked now, whenever the prefixes were counted.
+	all, err := remember(ctx, &s.cache, "protection of "+name, statsTTL, func(ctx context.Context) (m summary.Made[[]OwnPrefix], err error) {
+		ps, err := summary.Read(ctx, s.routes, name, func(ctx context.Context) ([]routestore.OwnPrefix, error) {
+			return s.routes.OwnPrefixes(ctx, own, summary.MostPrefixes)
+		})
+		m.Value, m.At = make([]OwnPrefix, len(ps.Value)), ps.At
+		for i := range ps.Value {
+			m.Value[i] = s.protection(&ps.Value[i])
 		}
-		ps, err := s.routes.OwnPrefixes(ctx, own, maxOwnPrefixes)
-		out := make([]OwnPrefix, len(ps))
-		for i := range ps {
-			out[i] = s.protection(&ps[i])
-		}
-		return out, err
+		return m, err
 	})
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	o := ownPrefixes{Items: []OwnPrefix{}, Networks: nets}
+	o := ownPrefixes{Items: []OwnPrefix{}, Networks: nets, At: all.At}
 	match, err := ownFilter(in.Q)
 	if err != nil {
 		return nil, err
 	}
-	for i := range all {
-		p := &all[i]
+	for i := range all.Value {
+		p := &all.Value[i]
 		if !match(p) {
 			continue
 		}
@@ -251,12 +255,13 @@ func (s *Server) candidates(ctx context.Context, in *struct {
 	if o.ASN == 0 && len(own) > 0 {
 		o.ASN = own[0].First
 	}
-	far, err := remember(ctx, &s.cache, "beyond", 10*time.Minute, func(ctx context.Context) ([]routestore.Reached, error) {
-		return s.routes.Beyond(ctx, own, 20_000)
+	made, err := prepared(ctx, s, summary.Beyond(own), func(ctx context.Context) ([]routestore.Reached, error) {
+		return s.routes.Beyond(ctx, own, summary.MostReached)
 	})
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
+	far := made.Value
 	wanted := make([]uint32, len(far))
 	for i := range far {
 		wanted[i] = far[i].ASN

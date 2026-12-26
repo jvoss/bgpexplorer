@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { call, client } from "../lib/api";
 import { familyName, kindName } from "../lib/bgp";
 import { ago, bytes, clock, count, day, plural } from "../lib/format";
-import { Load, Status, Table } from "../ui/base";
+import { Counted, Load, Status, Table } from "../ui/base";
 import { overviewQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
@@ -144,6 +144,7 @@ function Overview() {
                     { head: "Views", num: true, cell: (f) => count(f.peers) },
                   ]}
                 />
+                {o.counted_at !== undefined && <Counted at={o.counted_at} />}
                 {o.history.events > 0 && (
                   <p className="hint">
                     {count(o.history.events)} recorded changes since {day(o.history.oldest)} {clock(o.history.oldest)}{" "}

@@ -5,7 +5,7 @@ import { familyName } from "../lib/bgp";
 import { count } from "../lib/format";
 import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
-import { Empty, Finder, Load, Status, Table } from "../ui/base";
+import { Counted, Empty, Finder, Load, Status, Table } from "../ui/base";
 import { Find } from "../ui/route";
 import { VRFForm } from "./VRFs";
 
@@ -34,7 +34,7 @@ export function Targets() {
       client.GET("/api/v1/route-targets", { params: { query: { ...query({ q: find }), unknown, offset, limit } } }),
     );
     const next = offset + limit < p.total ? String(offset + limit) : undefined;
-    return { items: p.items, total: p.total, next, unknown: p.unknown };
+    return { items: p.items, total: p.total, next, unknown: p.unknown, counted_at: p.counted_at };
   });
   const totals = targets.data;
   return (
@@ -57,13 +57,14 @@ export function Targets() {
         </label>
       </div>
       <Load of={targets} rows={12}>
-        {({ items: rows }) => {
+        {({ items: rows, counted_at }) => {
           return rows.length === 0 ? (
             <Empty title={find === "" && !unknown ? "No route target seen yet" : "No route target matches"}>
               <p>They appear once a router sends VPN or EVPN routes.</p>
             </Empty>
           ) : (
             <>
+              <Counted at={counted_at} />
               <Table
                 label="Route targets"
                 rows={rows}

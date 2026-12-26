@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Sends full tables from simulated routers through a collector and a server into
-# the databases of scripts/devdb, then times typical queries.
-# usage: scripts/loadtest [routes per router] [routers]
+# the databases of scripts/devdb, then times typical queries. With copies, the
+# live table is multiplied first: 1000000 2 50 makes 100 million routes, and
+# needs some 4 GB of disk and memory. It fails when a page that shows totals is
+# slow, because nobody may ever wait for a look at the whole table.
+# usage: scripts/loadtest [routes per router] [routers] [copies]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-routes=${1:-1000000} routers=${2:-4}
+routes=${1:-1000000} routers=${2:-4} copies=${3:-1}
 dir=$(mktemp -d)
 pids=()
 finish() {
@@ -58,8 +61,32 @@ ps -o rss=,args= -p "$(IFS=,; echo "${pids[*]}")" | awk '{printf "%d MB %s\n", $
 ch "SELECT table, formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE active AND database='loadtest' GROUP BY table ORDER BY sum(bytes_on_disk) DESC LIMIT 3"
 api=http://127.0.0.1:28080/api/v1
 curl -sf -c "$dir/jar" -H 'Content-Type: application/json' -d "{\"username\":\"load\",\"password\":\"$password\"}" $api/auth/login >/dev/null
+if [ "$copies" -gt 1 ]; then
+  start=$SECONDS
+  ch "CREATE TABLE loadtest.one ENGINE = MergeTree ORDER BY tuple() AS SELECT * FROM loadtest.rib"
+  for from in $(seq 1 10 $((copies - 1))); do
+    to=$((from + 10 < copies ? from + 10 : copies))
+    ch "INSERT INTO loadtest.rib SELECT * EXCEPT n REPLACE (concat(peer_id, '-', n) AS peer_id, concat(router_name, '-', n) AS router_name) FROM (SELECT *, toString(arrayJoin(range($from, $to))) AS n FROM loadtest.one)"
+  done
+  ch "DROP TABLE loadtest.one SYNC"
+  echo "multiplied to $(ch "SELECT count() FROM loadtest.rib") routes in $((SECONDS - start)) s"
+fi
+# Every kind of summary once more, now that the table is complete.
+start=$SECONDS since=$(ch "SELECT now64(3)")
+until [ "$(ch "SELECT uniq(name) >= 100 AND uniq(splitByChar(' ', name)[1]) = 7 FROM loadtest.summaries WHERE at > '$since'")" = 1 ]; do
+  [ $((SECONDS - start)) -lt 3600 ] || { tail "$dir"/*.log; exit 1; }
+  sleep 2
+done
+echo "prepared all summaries in $((SECONDS - start)) s"
 asn=$(ch "SELECT any(origin_as) FROM loadtest.rib")
-for p in "/overview" "/routes?q=20.1.2.3" "/routes/routers?address=20.1.2.3" "/routes?q=within:20.1.0.0/16" "/routes?q=as$asn" "/routes/count?q=as$asn" \
-  "/routes?q=path:%22${asn}$%22" "/routes?q=family:ipv4-unicast" "/events?q=20.1.2.0/24" "/analytics/distribution/origin_as?family=ipv4-unicast"; do
+for p in "/routes?q=20.1.2.3" "/routes/routers?address=20.1.2.3" "/routes?q=within:20.1.0.0/16" "/routes?q=as$asn" "/routes/count?q=as$asn" \
+  "/routes?q=path:%22${asn}$%22" "/routes?q=family:ipv4-unicast" "/events?q=20.1.2.0/24"; do
   curl -sf -b "$dir/jar" -o /dev/null -w "%{time_total} s  %{size_download} bytes  $p\n" "$api$p"
 done
+slow=0
+for p in "/overview" "/analytics/distribution/origin_as?family=ipv4-unicast" "/analytics/distribution/community" "/analytics/egress/shares" "/route-targets" "/insights/neighbors" "/insights/own-prefixes"; do
+  took=$(curl -sf -b "$dir/jar" -o /dev/null -w "%{time_total}" "$api$p")
+  echo "$took s  $p"
+  awk "BEGIN { exit !($took > 0.5) }" && slow=1
+done
+[ "$slow" = 0 ] || { echo "A page with totals took longer than half a second."; exit 1; }

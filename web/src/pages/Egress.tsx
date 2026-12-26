@@ -4,7 +4,7 @@ import { FAMILIES } from "../lib/bgp";
 import { count } from "../lib/format";
 import { type PageOf, useServerPages } from "../lib/rows";
 import { term } from "../lib/scope";
-import { Choice, Empty, Finder, Load, SelectField, Table } from "../ui/base";
+import { Choice, Counted, Empty, Finder, Load, SelectField, Table } from "../ui/base";
 import { Find } from "../ui/route";
 
 const COLUMNS = 10;
@@ -27,6 +27,7 @@ interface SharePage extends PageOf<EgressShare> {
   exits: string[];
   others: number;
   located: boolean;
+  counted_at: string;
 }
 
 export function Egress() {
@@ -95,6 +96,7 @@ export function Egress() {
             <Empty title={q === "" ? "No router has routes in this table" : "Nothing matches"} />
           ) : (
             <section>
+              <Counted at={e.counted_at} />
               <Table<EgressShare>
                 label="Egress routers"
                 rows={e.items}

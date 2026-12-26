@@ -19,6 +19,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rpki"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 // Severities.
@@ -530,11 +531,13 @@ func (d *Detector) targets(ctx context.Context, p *pass) error {
 			owner[t] = v
 		}
 	}
-	use, err := d.routes.RouteTargets(ctx, routestore.AllTargets)
+	made, err := summary.Read(ctx, d.routes, summary.Targets, func(ctx context.Context) ([]routestore.TargetUse, error) {
+		return d.routes.RouteTargets(ctx, routestore.AllTargets)
+	})
 	if err != nil {
 		return err
 	}
-	use = slices.DeleteFunc(use, func(u routestore.TargetUse) bool { return known[u.RouteTarget] })
+	use := slices.DeleteFunc(made.Value, func(u routestore.TargetUse) bool { return known[u.RouteTarget] })
 	if len(use) > manyTargets { // The catalog is incomplete. One finding says so better than thousands.
 		examples := make([]string, manyTargets)
 		for i := range examples {

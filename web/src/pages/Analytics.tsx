@@ -194,7 +194,7 @@ export function Analytics() {
       </section>
       <section>
         <h2>What the tables hold now</h2>
-        <p>Destinations by attribute, largest first.</p>
+        <p>Destinations by attribute, largest first. In a large network these numbers can be some minutes old.</p>
         <div className="multiples">
           {GROUPS.map((g) => (
             <Distribution key={g.by} {...g} family={family} />

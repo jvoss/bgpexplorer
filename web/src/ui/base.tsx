@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { count } from "../lib/format";
+import { ago, count } from "../lib/format";
 import type { Tone } from "../lib/bgp";
 import { type Pages, SIZES, useRowSize } from "../lib/rows";
 import { useHidden } from "../lib/hidden";
@@ -583,4 +583,9 @@ export function Choice<T extends string>({
       ))}
     </div>
   );
+}
+
+/** How old totals are that the server prepares, because they take a look at every route. */
+export function Counted({ at }: { at: string }) {
+  return <p className="hint">Counted {ago(at)}.</p>;
 }

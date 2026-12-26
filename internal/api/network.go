@@ -13,6 +13,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 func (s *Server) registerNetwork(api huma.API) {
@@ -83,6 +84,14 @@ func (s *Server) peerEvents(ctx context.Context, in *struct {
 
 const statsTTL = 15 * time.Second
 
+// prepared returns a summary. Nobody waits for a look at every route, unless
+// there has never been one.
+func prepared[T any](ctx context.Context, s *Server, name string, count func(context.Context) (T, error)) (summary.Made[T], error) {
+	return remember(ctx, &s.cache, name, statsTTL, func(ctx context.Context) (summary.Made[T], error) {
+		return summary.Read(ctx, s.routes, name, count)
+	})
+}
+
 func (s *Server) registerAnalytics(api huma.API) {
 	const tag = "Analytics"
 	add(api, auth.Viewer, http.MethodGet, "/overview", "overview", "Totals and health", tag, s.overview)
@@ -105,9 +114,9 @@ func (s *Server) registerAnalytics(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/analytics/distribution/{by}", "distribution", "Rank destinations by an attribute", tag, s.distribution)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/egress", "egress", "Which routers carry each router's traffic out", tag, func(ctx context.Context, in *struct {
 		Family string `query:"family" default:"ipv4-unicast" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-evpn,l2vpn-vpls"`
-	}) (*out[list[perspective.EgressRow]], error) {
-		rows, err := s.egress(ctx, in.Family)
-		return items(rows), s.failure(ctx, err)
+	}) (*out[tally[perspective.EgressRow]], error) {
+		rows, at, err := s.egress(ctx, in.Family)
+		return tallied(rows, at), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/analytics/egress/shares", "egress-shares", "Through which routers the traffic of each location or router leaves, a page at a time", tag, s.egressShares)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/flapping", "flapping", "Destinations that change most", tag, s.flapping)
@@ -121,6 +130,7 @@ func (s *Server) registerAnalytics(api huma.API) {
 
 type overviewOut struct {
 	Degraded   []string                 `json:"degraded" enum:"routes" doc:"Databases that do not answer. The rest of the answer leaves out what they hold"`
+	CountedAt  *time.Time               `json:"counted_at,omitempty" doc:"When the routes were counted"`
 	Families   []routestore.FamilyCount `json:"families"`
 	Anomalies  []metastore.AnomalyCount `json:"open_anomalies"`
 	PeersUp    int                      `json:"peers_up"`
@@ -138,14 +148,18 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 		o.Families, o.Degraded = []routestore.FamilyCount{}, []string{}
 		if s.health.routesDown() {
 			o.Degraded = append(o.Degraded, "routes")
-		} else if o.Families, err = remember(ctx, &s.cache, "families", statsTTL, func(ctx context.Context) ([]routestore.FamilyCount, error) {
-			vs, err := s.standbys(ctx, time.Time{})
+		} else {
+			fs, err := prepared(ctx, s, summary.Sizes, func(ctx context.Context) ([]routestore.FamilyCount, error) {
+				vs, err := s.standbys(ctx, time.Time{})
+				if err != nil {
+					return nil, err
+				}
+				return s.routes.Families(ctx, vs)
+			})
 			if err != nil {
-				return nil, err
+				return o, err
 			}
-			return s.routes.Families(ctx, vs)
-		}); err != nil {
-			return o, err
+			o.Families, o.CountedAt = append(o.Families, fs.Value...), &fs.At
 		}
 		if len(o.Degraded) == 0 {
 			if o.History, err = s.routes.Coverage(ctx); err != nil {
@@ -209,16 +223,15 @@ func (s *Server) distribution(ctx context.Context, in *struct {
 	Family string                  `query:"family" maxLength:"40" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-vpls,l2vpn-evpn"`
 	Router string                  `query:"router" maxLength:"100" doc:"Count only what this router reports"`
 	Limit  int                     `query:"limit" default:"20" minimum:"1" maximum:"200"`
-}) (*out[list[routestore.Bucket]], error) {
+}) (*out[tally[routestore.Bucket]], error) {
 	if in.Router != "" { // Not cached: names are free text.
 		bs, err := s.routes.Distribution(ctx, in.By, in.Family, in.Router, in.Limit)
-		return items(bs), s.failure(ctx, err)
+		return tallied(bs, time.Now()), s.failure(ctx, err)
 	}
-	key := "distribution:" + string(in.By) + ":" + in.Family
-	bs, err := remember(ctx, &s.cache, key, time.Minute, func(ctx context.Context) ([]routestore.Bucket, error) {
-		return s.routes.Distribution(ctx, in.By, in.Family, "", 200)
+	bs, err := prepared(ctx, s, summary.Distribution(in.By, in.Family), func(ctx context.Context) ([]routestore.Bucket, error) {
+		return s.routes.Distribution(ctx, in.By, in.Family, "", summary.MostBuckets)
 	})
-	return items(bs[:min(len(bs), in.Limit)]), s.failure(ctx, err)
+	return tallied(bs.Value[:min(len(bs.Value), in.Limit)], bs.At), s.failure(ctx, err)
 }
 
 func (s *Server) flapping(ctx context.Context, in *struct {

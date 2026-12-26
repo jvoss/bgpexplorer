@@ -20,6 +20,19 @@ type list[T any] struct {
 	Items []T `json:"items"`
 }
 
+// tally is a list that was prepared, because it takes a look at every route.
+type tally[T any] struct {
+	Items []T       `json:"items"`
+	At    time.Time `json:"counted_at" doc:"When this was counted. Looking up routes is always live"`
+}
+
+func tallied[T any](v []T, at time.Time) *out[tally[T]] {
+	if v == nil {
+		v = []T{}
+	}
+	return &out[tally[T]]{tally[T]{v, at}}
+}
+
 func items[T any](v []T) *out[list[T]] {
 	if v == nil {
 		v = []T{}

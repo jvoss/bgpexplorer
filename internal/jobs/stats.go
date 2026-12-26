@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/jvoss/bgpexplorer/internal/routestore"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 // Stats describes the whole network for Prometheus. Labels come from short
@@ -104,11 +107,13 @@ func (r *Runner) measure(ctx context.Context, _ time.Time) error {
 		s.roas.Set(float64(n))
 	}
 
-	vs, err := r.standbys(ctx)
-	if err != nil {
-		return err
-	}
-	fs, err := r.Routes.Families(ctx, vs)
+	fs, err := summary.Read(ctx, r.Routes, summary.Sizes, func(ctx context.Context) ([]routestore.FamilyCount, error) {
+		vs, err := r.standbys(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return r.Routes.Families(ctx, vs)
+	})
 	if err != nil {
 		return err
 	}
@@ -118,7 +123,7 @@ func (r *Runner) measure(ctx context.Context, _ time.Time) error {
 	}
 	s.routes.Reset()
 	s.destinations.Reset()
-	for _, f := range fs {
+	for _, f := range fs.Value {
 		s.routes.WithLabelValues(f.Family).Set(float64(f.Paths))
 		s.destinations.WithLabelValues(f.Family).Set(float64(f.Destinations))
 	}

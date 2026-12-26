@@ -15,6 +15,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
+	"github.com/jvoss/bgpexplorer/internal/summary"
 )
 
 func (s *Server) registerVRFs(api huma.API) {
@@ -279,11 +280,12 @@ type targetsIn struct {
 type targetPage struct {
 	Items   []TargetInfo `json:"items"`
 	Total   int          `json:"total" doc:"Matches in all"`
+	At      time.Time    `json:"counted_at" doc:"When this was counted"`
 	Unknown int          `json:"unknown" doc:"Targets in the network that the catalog lacks"`
 }
 
 func (s *Server) targets(ctx context.Context, in *targetsIn) (*out[targetPage], error) {
-	use, err := remember(ctx, &s.cache, "targets", statsTTL, func(ctx context.Context) ([]routestore.TargetUse, error) {
+	use, err := prepared(ctx, s, summary.Targets, func(ctx context.Context) ([]routestore.TargetUse, error) {
 		return s.routes.RouteTargets(ctx, routestore.AllTargets)
 	})
 	if err != nil {
@@ -293,9 +295,9 @@ func (s *Server) targets(ctx context.Context, in *targetsIn) (*out[targetPage], 
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	page := targetPage{Items: []TargetInfo{}}
+	page := targetPage{Items: []TargetInfo{}, At: use.At}
 	rts := []string{}
-	for _, u := range use {
+	for _, u := range use.Value {
 		if !known[u.RouteTarget] {
 			page.Unknown++
 		} else if in.Unknown {

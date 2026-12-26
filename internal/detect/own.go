@@ -48,7 +48,7 @@ func (d *Detector) ownPrefixes(ctx context.Context, p *pass) error {
 	if err != nil {
 		return err
 	}
-	ps, err := d.routes.OwnPrefixes(ctx, own, ownLimit)
+	ps, err := d.routes.OwnPrefixes(routestore.Background(ctx), own, ownLimit)
 	if err != nil {
 		return err
 	}

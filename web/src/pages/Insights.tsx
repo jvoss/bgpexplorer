@@ -7,7 +7,7 @@ import { ago, count, plural } from "../lib/format";
 import { useRowSize } from "../lib/rows";
 import { one, term } from "../lib/scope";
 import { useCan } from "../lib/session";
-import { Choice, Empty, Field, Finder, Load, Notice, Status, Table } from "../ui/base";
+import { Choice, Counted, Empty, Field, Finder, Load, Notice, Status, Table } from "../ui/base";
 import { Bars } from "../ui/Chart";
 import { AS, Find, RouteLink } from "../ui/route";
 import { useNames } from "../ui/Suggest";
@@ -51,6 +51,7 @@ function OwnPrefixes() {
           ];
           return (
             <>
+              <Counted at={o.counted_at} />
               {o.invalid > 0 && (
                 <Notice tone="critical">
                   {plural(o.invalid, "prefix is", "prefixes are")} RPKI invalid. Many networks drop such routes, so
@@ -175,39 +176,42 @@ function NeighborNetworks() {
           l.items.length === 0 ? (
             <Empty title="No route from another network in this table" />
           ) : (
-            <Table<Neighborhood>
-              label="Neighbor networks"
-              rows={l.items}
-              id={(n) => n.asn}
-              find={(n) => `AS${n.asn}`}
-              columns={[
-                { head: "Network", sort: (n) => n.asn, cell: (n) => <AS n={n.asn} q={`neighbor:${n.asn}`} /> },
-                { head: "Destinations", num: true, sort: (n) => n.destinations, cell: (n) => count(n.destinations) },
-                { head: "Only through it", num: true, sort: (n) => n.only, cell: (n) => count(n.only) },
-                {
-                  head: "Dependence",
-                  num: true,
-                  sort: (n) => n.only / n.destinations,
-                  cell: (n) => <Share of={n.only / n.destinations} />,
-                },
-                { head: "Its own", num: true, sort: (n) => n.originated, cell: (n) => count(n.originated) },
-                {
-                  head: "AS path length",
-                  num: true,
-                  sort: (n) => n.path_length,
-                  cell: (n) => n.path_length.toFixed(1),
-                },
-                { head: "Routers", num: true, sort: (n) => n.routers, cell: (n) => count(n.routers) },
-                {
-                  head: "Without it",
-                  cell: (n) => (
-                    <Link to="/insights/$part" params={{ part: "what-if" }} search={{ asn: String(n.asn) }}>
-                      What if
-                    </Link>
-                  ),
-                },
-              ]}
-            />
+            <>
+              <Counted at={l.counted_at} />
+              <Table<Neighborhood>
+                label="Neighbor networks"
+                rows={l.items}
+                id={(n) => n.asn}
+                find={(n) => `AS${n.asn}`}
+                columns={[
+                  { head: "Network", sort: (n) => n.asn, cell: (n) => <AS n={n.asn} q={`neighbor:${n.asn}`} /> },
+                  { head: "Destinations", num: true, sort: (n) => n.destinations, cell: (n) => count(n.destinations) },
+                  { head: "Only through it", num: true, sort: (n) => n.only, cell: (n) => count(n.only) },
+                  {
+                    head: "Dependence",
+                    num: true,
+                    sort: (n) => n.only / n.destinations,
+                    cell: (n) => <Share of={n.only / n.destinations} />,
+                  },
+                  { head: "Its own", num: true, sort: (n) => n.originated, cell: (n) => count(n.originated) },
+                  {
+                    head: "AS path length",
+                    num: true,
+                    sort: (n) => n.path_length,
+                    cell: (n) => n.path_length.toFixed(1),
+                  },
+                  { head: "Routers", num: true, sort: (n) => n.routers, cell: (n) => count(n.routers) },
+                  {
+                    head: "Without it",
+                    cell: (n) => (
+                      <Link to="/insights/$part" params={{ part: "what-if" }} search={{ asn: String(n.asn) }}>
+                        What if
+                      </Link>
+                    ),
+                  },
+                ]}
+              />
+            </>
           )
         }
       </Load>

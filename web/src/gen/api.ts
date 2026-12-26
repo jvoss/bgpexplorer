@@ -2995,9 +2995,6 @@ export interface components {
         ListAuditEntry: {
             items: components["schemas"]["AuditEntry"][];
         };
-        ListBucket: {
-            items: components["schemas"]["Bucket"][];
-        };
         ListChange: {
             items: components["schemas"]["Change"][];
         };
@@ -3012,9 +3009,6 @@ export interface components {
         };
         ListDestination: {
             items: components["schemas"]["Destination"][];
-        };
-        ListEgressRow: {
-            items: components["schemas"]["EgressRow"][];
         };
         ListFlapper: {
             items: components["schemas"]["Flapper"][];
@@ -3042,9 +3036,6 @@ export interface components {
         };
         ListNeighborInfo: {
             items: components["schemas"]["NeighborInfo"][];
-        };
-        ListNeighborUse: {
-            items: components["schemas"]["NeighborUse"][];
         };
         ListNetBoxAddress: {
             items: components["schemas"]["NetBoxAddress"][];
@@ -3864,6 +3855,11 @@ export interface components {
             collectors_offline: number;
             /** Format: int64 */
             collectors_online: number;
+            /**
+             * Format: date-time
+             * @description When the routes were counted
+             */
+            counted_at?: string;
             /** @description Databases that do not answer. The rest of the answer leaves out what they hold */
             degraded: "routes"[];
             families: components["schemas"]["FamilyCount"][];
@@ -3935,6 +3931,11 @@ export interface components {
             state: "valid" | "invalid" | "not-found" | "unknown";
         };
         OwnPrefixes: {
+            /**
+             * Format: date-time
+             * @description When the prefixes were counted
+             */
+            counted_at: string;
             /** Format: int64 */
             invalid: number;
             items: components["schemas"]["OwnPrefix"][];
@@ -4442,7 +4443,12 @@ export interface components {
             /** @description Empty if it is not set, or a secret */
             value?: string;
         };
-        Shares: {
+        SharesOut: {
+            /**
+             * Format: date-time
+             * @description When this was counted
+             */
+            counted_at: string;
             /** @description Most used first */
             exits: string[];
             items: components["schemas"]["EgressShare"][];
@@ -4542,6 +4548,30 @@ export interface components {
         "Switch-anomaly-kindRequest": {
             enabled: boolean;
         };
+        TallyBucket: {
+            /**
+             * Format: date-time
+             * @description When this was counted. Looking up routes is always live
+             */
+            counted_at: string;
+            items: components["schemas"]["Bucket"][];
+        };
+        TallyEgressRow: {
+            /**
+             * Format: date-time
+             * @description When this was counted. Looking up routes is always live
+             */
+            counted_at: string;
+            items: components["schemas"]["EgressRow"][];
+        };
+        TallyNeighborUse: {
+            /**
+             * Format: date-time
+             * @description When this was counted. Looking up routes is always live
+             */
+            counted_at: string;
+            items: components["schemas"]["NeighborUse"][];
+        };
         TargetInfo: {
             exported_by: components["schemas"]["VRFRef"][];
             families: string[];
@@ -4555,6 +4585,11 @@ export interface components {
             routes: number;
         };
         TargetPage: {
+            /**
+             * Format: date-time
+             * @description When this was counted
+             */
+            counted_at: string;
             items: components["schemas"]["TargetInfo"][];
             /**
              * Format: int64
@@ -5813,7 +5848,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListBucket"];
+                    "application/json": components["schemas"]["TallyBucket"];
                 };
             };
             /** @description Unauthorized */
@@ -5880,7 +5915,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListEgressRow"];
+                    "application/json": components["schemas"]["TallyEgressRow"];
                 };
             };
             /** @description Unauthorized */
@@ -5957,7 +5992,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Shares"];
+                    "application/json": components["schemas"]["SharesOut"];
                 };
             };
             /** @description Unauthorized */
@@ -8965,7 +9000,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListNeighborUse"];
+                    "application/json": components["schemas"]["TallyNeighborUse"];
                 };
             };
             /** @description Unauthorized */

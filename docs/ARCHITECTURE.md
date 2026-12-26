@@ -45,6 +45,8 @@ depends on how much changes, not on how often somebody looks.
 | `route_snapshots` | Daily snapshots, thinned to weekly ones with age |
 | `rib` | The live table |
 | `churn_1m`, `rib_counts`, `monitor_values` | Numbers for charts, small enough to keep for years |
+| `table_sizes` | How many routes each session has, as collectors report it |
+| `summaries` | Totals and rankings for pages, prepared by a job |
 | `prefix_origins` | Which AS has announced a prefix, since when |
 | `outside_updates` | What the internet said about monitored prefixes, and no others |
 
@@ -81,8 +83,14 @@ in again has to start anew, so that it sends whole tables and not only changes.
 
 ## Scale
 
-- Work that covers a whole table happens in ClickHouse, and the result is cached
-  for all callers.
+- **No page waits for a read of the whole live table.** With 100 million routes one
+  takes many seconds. A job prepares totals and rankings one after the other
+  (`internal/summary`): every 15 seconds while that is quick, and less often the
+  longer it takes. Pages say when they were counted.
+- **Looking up routes never uses a summary.** Search, a prefix, a router and
+  history read the routes themselves, by key where they can.
+- Collectors report the sizes of their tables, so nobody counts them. Detection
+  that runs twice a minute reads by key too.
 - Lists are paged, searched and sorted on the server where they can grow without
   limit: routes, changes, routers, people, groups, anomalies and logs. Pages
   never load the sessions of the whole network. `/routers` adds them up,
@@ -94,7 +102,9 @@ in again has to start anew, so that it sends whole tables and not only changes.
 - Browsers are told what kind of thing has changed, never the data, and ask again
   only for what is on the screen, at a limited rate.
 - `scripts/loadtest 1000000 4` sends four full tables of a million routes through
-  a collector and a server, and times typical queries.
+  a collector and a server, and times typical queries. `scripts/loadtest 1000000 2 50`
+  multiplies them to 100 million, and fails when a page with totals takes more
+  than half a second.
 
 ## When something breaks
 

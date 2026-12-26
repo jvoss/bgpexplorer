@@ -535,6 +535,7 @@ describe("charts", () => {
       others: 7,
       located: true,
       total: 60,
+      counted_at: new Date(Date.now() - 3 * 60_000).toISOString(),
       items: Array.from({ length: 25 }, (_, i) => ({
         name: i === 24 ? "" : `Site ${i}`,
         routers: 50,
@@ -546,6 +547,7 @@ describe("charts", () => {
     on("GET /analytics/egress/shares", shares);
     const { user } = await open("/egress");
     expect(screen.getByRole("row", { name: /^Site 0 / })).toHaveTextContent(/75%.*25%/);
+    expect(screen.getByText("Counted 3 min ago.")).toBeInTheDocument();
     expect(screen.getByText("No location")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "7 others" })).toBeInTheDocument();
     const query = () => sent.findLast((s) => s.path === "/analytics/egress/shares")?.query;

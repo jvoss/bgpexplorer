@@ -8,6 +8,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
 const (
@@ -52,7 +53,7 @@ func (d *Detector) egresses(ctx context.Context, p *pass) error {
 	}
 	now := map[string]map[string]float64{}
 	for _, family := range []string{"ipv4-unicast", "ipv6-unicast"} {
-		uses, err := d.routes.HopUses(ctx, family)
+		uses, err := d.routes.HopUses(routestore.Background(ctx), family)
 		if err != nil {
 			return err
 		}
