@@ -4,6 +4,8 @@
 # Needs docker, curl and jq. KEEP=1 leaves it running.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# make hands down the settings of the lab, which would win over the .env below.
+unset BIND HTTP_PORT HTTPS_PORT INGEST_PORT METRICS_PORT PUBLIC_URL
 tmp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=bgpx-compose-test
 box=bgpx-compose-test-collector
