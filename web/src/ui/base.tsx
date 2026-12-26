@@ -1,9 +1,20 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { count } from "../lib/format";
 import type { Tone } from "../lib/bgp";
 import { type Pages, SIZES, useRowSize } from "../lib/rows";
+import { useHidden } from "../lib/hidden";
 import { Icon } from "./Icon";
+import { Menu } from "./Menu";
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
 
@@ -136,6 +147,33 @@ interface TableProps<T> {
   find?: (row: T) => string;
   /** For tables that the server hands out page by page. Others are paged here. */
   pages?: Pages;
+  /** Chooses a row with a click beside its links, or with the arrow keys. Enter then opens its first link. */
+  onPick?: ((row: T) => void) | undefined;
+  /** Adds a box to each row, to choose some of them. */
+  tick?: Ticks<T> | undefined;
+}
+
+export interface Ticks<T> {
+  chosen: Set<string | number>;
+  toggle: (row: T) => void;
+  max: number;
+  /** What the box of a row is called. */
+  name: (row: T) => string;
+}
+
+/** Which columns a table shows. The first says what a row is, so it stays. */
+export function ColumnMenu({ label, heads }: { label: string; heads: string[] }) {
+  const [hidden, toggle] = useHidden(label);
+  return (
+    <Menu
+      label="Columns"
+      className="square"
+      face={<Icon name="columns" />}
+      items={heads
+        .slice(1)
+        .map((name) => ({ name, many: true, checked: !hidden.includes(name), act: () => toggle(name) }))}
+    />
+  );
 }
 
 const natural = new Intl.Collator("en", { numeric: true });
@@ -169,7 +207,9 @@ function Pager({ label, of }: { label: string; of: Pages }) {
   );
 }
 
-export function Table<T>({ label, columns, rows, id, selected, group, find, pages }: TableProps<T>) {
+export function Table<T>({ label, columns: all, rows, id, selected, group, find, pages, onPick, tick }: TableProps<T>) {
+  const [hidden] = useHidden(label);
+  const columns = all.filter((c, i) => i === 0 || !hidden.includes(c.head));
   const [size] = useRowSize();
   const [text, setText] = useState("");
   const [page, setPage] = useState(0);
@@ -196,6 +236,27 @@ export function Table<T>({ label, columns, rows, id, selected, group, find, page
     next: (at + 1) * size < list.length ? turn(at + 1) : undefined,
   };
   const small = pages === undefined ? list.length <= SIZES[0] : pages.shown < SIZES[0] && !pages.back;
+  const key = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget || onPick === undefined) return;
+    const now = visible.findIndex((r) => selected?.(r));
+    const tr = (i: number) => box.current?.querySelectorAll<HTMLElement>("tbody > tr")[i];
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step !== undefined) {
+      const to = now < 0 ? 0 : Math.min(visible.length - 1, Math.max(0, now + step));
+      const row = visible[to];
+      if (row === undefined) return;
+      if (to !== now) onPick(row);
+      tr(to)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && now >= 0) tr(now)?.querySelector("a")?.click();
+    else return;
+    e.preventDefault();
+  };
+  const click = (r: T) => (e: MouseEvent) => {
+    if (!(e.target instanceof Element) || e.target.closest("a, button, input, label") !== null) return;
+    // Somebody who marks text to copy it does not choose a row.
+    if (window.getSelection()?.isCollapsed === false) return;
+    onPick?.(r);
+  };
   const ordered = (c: Column<T>) => (order?.by !== c.head ? undefined : order.down ? "descending" : "ascending");
   return (
     <div className={visible.length > SIZES[0] ? "listing long" : "listing"}>
@@ -213,10 +274,16 @@ export function Table<T>({ label, columns, rows, id, selected, group, find, page
           }}
         />
       )}
-      <div className="table" role="region" aria-label={label} tabIndex={0} ref={box}>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- it takes the focus to scroll, and so the arrow keys */}
+      <div className="table" role="region" aria-label={label} tabIndex={0} ref={box} onKeyDown={key}>
         <table>
           <thead>
             <tr>
+              {tick !== undefined && (
+                <td className="tick">
+                  <span className="sr">Compare</span>
+                </td>
+              )}
               {columns.map((c) => (
                 <th key={c.head} scope="col" className={c.num === true ? "num" : undefined} aria-sort={ordered(c)}>
                   {c.sort === undefined ? (
@@ -246,7 +313,25 @@ export function Table<T>({ label, columns, rows, id, selected, group, find, page
                 Boolean,
               );
               return (
-                <tr key={id(r)} className={look.join(" ") || undefined}>
+                <tr
+                  key={id(r)}
+                  className={look.join(" ") || undefined}
+                  aria-current={onPick !== undefined && selected?.(r) === true ? true : undefined}
+                  onClick={onPick === undefined ? undefined : click(r)}
+                >
+                  {tick !== undefined && (
+                    <td className="tick">
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={tick.name(r)}
+                          checked={tick.chosen.has(id(r))}
+                          disabled={!tick.chosen.has(id(r)) && tick.chosen.size >= tick.max}
+                          onChange={() => tick.toggle(r)}
+                        />
+                      </label>
+                    </td>
+                  )}
                   {columns.map((c) => (
                     <td key={c.head} className={c.num === true ? "num" : c.wide === true ? "wide" : undefined}>
                       {c.cell(r, first)}
@@ -257,7 +342,7 @@ export function Table<T>({ label, columns, rows, id, selected, group, find, page
             })}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={columns.length} className="quiet">
+                <td colSpan={columns.length + (tick === undefined ? 0 : 1)} className="quiet">
                   Nothing matches
                 </td>
               </tr>

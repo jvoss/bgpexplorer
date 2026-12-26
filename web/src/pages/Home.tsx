@@ -8,6 +8,7 @@ import { overviewQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
 import { Lines } from "../ui/Chart";
+import { LookupButton } from "../ui/LookupForm";
 import { SearchBox } from "../ui/SearchBox";
 import { tone } from "./Anomalies";
 import { WaitingCollectors } from "./CollectorList";
@@ -27,6 +28,13 @@ export function Home() {
   return full ? <Overview /> : <Lookup />;
 }
 
+const Ask = () => (
+  <div className="ask-row">
+    <SearchBox large />
+    <LookupButton words />
+  </div>
+);
+
 /** The start page for people who see only a part. */
 function Lookup() {
   const { global, vrfs, search } = useAccess();
@@ -34,7 +42,7 @@ function Lookup() {
     <section className="ask">
       <h1>Where does it go?</h1>
       <p>Enter an IP address or a prefix to see how the routers reach it and where the traffic leaves.</p>
-      <SearchBox large />
+      <Ask />
       <ul className="examples">
         {global && (
           <li>
@@ -79,7 +87,7 @@ function Overview() {
       <section className="ask">
         <h1>Where does it go?</h1>
         <p>Enter a destination to see how every router reaches it and where the traffic leaves.</p>
-        <SearchBox large />
+        <Ask />
         <ul className="examples">
           {EXAMPLES.map(([q, what]) => (
             <li key={q}>

@@ -9,15 +9,18 @@ import { ago, count, plural, stamp } from "../lib/format";
 import { timed } from "../lib/live";
 import { useTellMoments } from "../lib/moments";
 import { useAccess } from "../lib/session";
+import { ticket } from "../lib/ticket";
 import { Choice, Copy, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
-import { AS, Community, Find, RouteLink, ASPath } from "../ui/route";
+import { AS, Community, Find, RouteLink } from "../ui/route";
+import { PathCell } from "../ui/PathCell";
 import { Compare } from "../ui/Compare";
 import { InNetBox } from "../ui/NetBox";
 import { Outside } from "../ui/Outside";
 import { Trace } from "../ui/Trace";
+import { TableTag } from "../ui/TableTag";
 import { Strands } from "../ui/Strands";
 import { type Span, Timeline } from "../ui/Timeline";
 
@@ -178,18 +181,6 @@ function InWords({
   stale: boolean;
 }) {
   const { headline, points } = of.answer;
-  const text = () => {
-    // The link shows this moment, also when somebody opens it next week.
-    const then = at ?? new Date().toISOString();
-    const link = new URL(`/reach?${new URLSearchParams(query({ ...target, router, at: then }))}`, location.href);
-    const where = target.vrf === undefined ? "" : ` in VRF ${target.vrf}`;
-    return [
-      `${target.address ?? target.nlri ?? ""}${where}, ${stamp(then)}`,
-      headline,
-      ...points.map((p) => `- ${p.text}`),
-      link.href,
-    ].join("\n");
-  };
   return (
     <section className="answer" aria-label="In words">
       <p className="verdict">{headline}</p>
@@ -202,7 +193,7 @@ function InWords({
           ))}
         </ul>
       )}
-      {!stale && <Copy text={text}>Copy for a ticket</Copy>}
+      {!stale && <Copy text={() => ticket(of.answer, { ...target, router }, at)}>Copy for a ticket</Copy>}
     </section>
   );
 }
@@ -393,7 +384,7 @@ function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at:
               }),
           },
           { head: "Destination", cell: (p) => routeName(p.route.nlri) },
-          { head: "AS path", wide: true, cell: (p) => <ASPath route={p.route} /> },
+          { head: "AS path", cell: (p) => <PathCell path={p.route.as_path} /> },
           {
             head: "Reflected by",
             cell: (p) =>
@@ -488,7 +479,7 @@ function Changes({ of, go }: { of: Moment[]; go: (t: string) => void }) {
             m.kind === "withdraw" ? <Status tone="serious">Withdrawn</Status> : <Status tone="info">Announced</Status>,
         },
         { head: "Routers", cell: (m) => named(m) },
-        { head: "AS path", wide: true, cell: (m) => m.as_path },
+        { head: "AS path", cell: (m) => (m.kind === "withdraw" ? "" : <PathCell path={m.as_path} />) },
         { head: "Next hop", wide: true, cell: (m) => m.next_hops.join(", ") },
       ]}
     />
@@ -527,7 +518,7 @@ function InVPNs({ address, at }: { address: string; at: string | undefined }) {
         id={(d) => `${d.family}${d.rd ?? ""}${d.nlri}`}
         columns={[
           { head: "Destination", cell: (d) => <RouteLink route={d} at={at} /> },
-          { head: "Distinguisher", cell: (d) => d.rd },
+          { head: "Routing table", cell: (d) => <TableTag of={d} /> },
           {
             head: "Route targets",
             wide: true,

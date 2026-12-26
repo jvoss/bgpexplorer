@@ -1,3 +1,4 @@
+import { PathCell } from "./PathCell";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { call, client, type SourceAnswer } from "../lib/api";
@@ -87,7 +88,7 @@ function One({ of: a, origins }: { of: SourceAnswer; origins: number[] }) {
             id={(x) => `${x.collector} ${x.peer} ${x.as_path}`}
             find={(x) => `${x.collector} ${x.location ?? ""} ${x.as_path}`}
             columns={[
-              { head: "AS path", wide: true, cell: (x) => <span className="addr">{x.as_path}</span> },
+              { head: "AS path", cell: (x) => <PathCell path={x.as_path} /> },
               { head: "Collector", sort: (x) => x.collector, cell: (x) => x.collector },
               { head: "Location", sort: (x) => x.location ?? "", cell: (x) => x.location },
               { head: "Seen by", cell: (x) => <span className="addr">{x.peer}</span> },

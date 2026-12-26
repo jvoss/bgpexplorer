@@ -7,7 +7,7 @@ import { exitName } from "../lib/bgp";
 import { timed } from "../lib/live";
 import { Field, Load, Table } from "./base";
 import type { Destination } from "./Inspector";
-import { ASPath } from "./route";
+import { PathCell } from "./PathCell";
 
 interface Props {
   target: Destination;
@@ -107,8 +107,7 @@ function Both({ of }: { of: View[] }) {
         { head: "Matching route", cell: (v) => v.prefix },
         {
           head: "AS path",
-          wide: true,
-          cell: (v) => (v.selected[0] === undefined ? "No route" : <ASPath route={v.selected[0]} />),
+          cell: (v) => (v.selected[0] === undefined ? "No route" : <PathCell path={v.selected[0].as_path} />),
         },
         { head: "Next hop", cell: (v) => <span className="addr">{v.selected[0]?.next_hop}</span> },
         { head: "Local pref", num: true, cell: (v) => v.selected[0]?.local_pref ?? "" },

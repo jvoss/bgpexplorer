@@ -2,10 +2,12 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { call, client, query, without } from "../lib/api";
-import { familyName, viewName } from "../lib/bgp";
+import { viewName } from "../lib/bgp";
 import { clock, fromInput, plural, stamp, toInput } from "../lib/format";
 import { Choice, Empty, Load, Status, Table } from "../ui/base";
-import { ASPath, RouteLink } from "../ui/route";
+import { RouteLink } from "../ui/route";
+import { PathCell } from "../ui/PathCell";
+import { TableTag } from "../ui/TableTag";
 
 export function Changes() {
   const { q = "", from, to } = useSearch({ from: "/changes" });
@@ -95,11 +97,11 @@ function Live({ q }: { q: string }) {
                     ),
                 },
                 { head: "Destination", cell: (r) => <RouteLink route={r} /> },
-                { head: "Family", cell: (r) => familyName(r.family) },
+                { head: "Routing table", cell: (r) => <TableTag of={r} /> },
                 { head: "Router", cell: (r) => r.router_name },
                 { head: "Seen in", cell: (r) => viewName(r) },
                 { head: "Next hop", cell: (r) => <span className="addr">{r.next_hop}</span> },
-                { head: "AS path", wide: true, cell: (r) => (r.kind === "withdraw" ? "" : <ASPath route={r} />) },
+                { head: "AS path", cell: (r) => (r.kind === "withdraw" ? "" : <PathCell path={r.as_path} />) },
               ]}
             />
           )
@@ -173,11 +175,18 @@ function Compare({ q, from, to }: { q: string; from: string; to: string | undefi
                     cell: (c) => <Status tone={CHANGE[c.change].tone}>{CHANGE[c.change].name}</Status>,
                   },
                   { head: "Destination", cell: (c) => <RouteLink route={c} at={c.change === "removed" ? from : to} /> },
+                  { head: "Routing table", cell: (c) => <TableTag of={c} /> },
                   { head: "Router", cell: (c) => c.router_name },
                   { head: "Next hop before", cell: (c) => <span className="addr">{c.old_next_hop}</span> },
                   { head: "Next hop after", cell: (c) => <span className="addr">{c.new_next_hop}</span> },
-                  { head: "AS path before", wide: true, cell: (c) => c.old_as_path },
-                  { head: "AS path after", wide: true, cell: (c) => c.new_as_path },
+                  {
+                    head: "AS path before",
+                    cell: (c) => (c.change === "added" ? "" : <PathCell path={c.old_as_path} />),
+                  },
+                  {
+                    head: "AS path after",
+                    cell: (c) => (c.change === "removed" ? "" : <PathCell path={c.new_as_path} />),
+                  },
                 ]}
               />
             </>

@@ -42,6 +42,9 @@ export function useASName(asn: number): ASName | undefined {
   return useQuery(nameQuery(asn)).data;
 }
 
+export const useASNames = (asns: number[]): (ASName | undefined)[] =>
+  useQueries({ queries: asns.map(nameQuery) }).map((q) => q.data);
+
 export type Label = (asn: number) => string;
 export const plainLabel: Label = (asn) => `AS${asn}`;
 

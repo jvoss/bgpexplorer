@@ -10,6 +10,7 @@ import { NARROW, useMedia } from "../lib/media";
 import { AppearanceMenu } from "./Appearance";
 import { Empty, Notice } from "./base";
 import { Icon } from "./Icon";
+import { LookupButton } from "./LookupForm";
 import { opensTo, Rail } from "./Rail";
 import { SearchBox } from "./SearchBox";
 import { PastStrip, TimeControl } from "./TimeControl";
@@ -52,7 +53,12 @@ export function Shell() {
               >
                 <Icon name="menu" />
               </button>
-              {path !== "/" && <SearchBox key={text} initial={text} />}
+              {path !== "/" && (
+                <>
+                  <SearchBox key={text} initial={text} />
+                  <LookupButton />
+                </>
+              )}
               {timed && <TimeControl at={s.at} />}
               {!narrow && <AppearanceMenu />}
             </header>

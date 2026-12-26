@@ -39,6 +39,10 @@ export function ago(t: string | number | Date, now = Date.now()): string {
   return plural(Math.floor(s / 86_400), "day") + " ago";
 }
 
+/** Whether something changed so lately that it deserves a second look: less than ten minutes ago. */
+export const isRecent = (t: string | number | Date, now = Date.now()): boolean =>
+  now - new Date(t).getTime() < 10 * 60_000;
+
 /** Value for a datetime-local input, read as UTC. */
 export const toInput = (t: string | number | Date): string => new Date(t).toISOString().slice(0, 19);
 

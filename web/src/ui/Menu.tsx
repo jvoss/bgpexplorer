@@ -6,6 +6,8 @@ export interface MenuItem {
   icon?: IconName;
   /** Set for one choice out of several. */
   checked?: boolean;
+  /** Set when several can be chosen. The menu then stays open. */
+  many?: boolean;
   act: () => void;
 }
 
@@ -89,11 +91,11 @@ export function Menu({ label, title = label, face, className, items, children, p
               <button
                 key={i.name}
                 type="button"
-                role={i.checked === undefined ? "menuitem" : "menuitemradio"}
+                role={i.checked === undefined ? "menuitem" : i.many === true ? "menuitemcheckbox" : "menuitemradio"}
                 aria-checked={i.checked}
                 tabIndex={-1}
                 onClick={() => {
-                  close();
+                  if (i.many !== true) close();
                   i.act();
                 }}
               >

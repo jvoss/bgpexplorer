@@ -67,7 +67,7 @@ const search = createRoute({
   ...at,
   path: "/search",
   component: Search,
-  validateSearch: (r: Raw) => texts(r, "q", "by", "at"),
+  validateSearch: (r: Raw) => texts(r, "q", "by", "at", "pick"),
 });
 const changes = createRoute({
   ...at,

@@ -5,11 +5,12 @@ import { type ASName, call, client, type Peer, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
 import { evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { useCommunity } from "../lib/communities";
-import { stamp } from "../lib/format";
+import { ago, isRecent, stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
 import { Table } from "./base";
+import { Icon } from "./Icon";
 import { Addr, Owner } from "./NetBox";
 
 /** Links to the view of how every router reaches a route. */
@@ -67,7 +68,7 @@ function asTitle(n: ASName | undefined): string | undefined {
 }
 
 /** One number of a path. The name appears on hover, because paths are long. */
-function Step({ n }: { n: number }) {
+export function Step({ n }: { n: number }) {
   const title = asTitle(useASName(n));
   return (
     <span title={title}>
@@ -89,6 +90,22 @@ export function ASPath({ route }: { route: Pick<Route, "as_path" | "as_path_asns
   return (
     <span className="path">
       {route.as_path.split(/(\d+)/).map((part, i) => (/^\d+$/.test(part) ? <Step key={i} n={Number(part)} /> : part))}
+    </span>
+  );
+}
+
+/** When a route changed. What moved in the last minutes stands out, with a sign and not only in color. */
+export function Changed({ at }: { at: string }) {
+  if (!isRecent(at))
+    return (
+      <span className="when" title={stamp(at)}>
+        {ago(at)}
+      </span>
+    );
+  return (
+    <span className="recent when" title={stamp(at)}>
+      <Icon name="changes" />
+      <span>{ago(at)}</span>
     </span>
   );
 }

@@ -1,29 +1,9 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { type KeyboardEvent, type SubmitEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { call, client, query, type Suggestion } from "../lib/api";
+import type { Suggestion } from "../lib/api";
 import { answer, wordAt } from "../lib/scope";
-import { useAccess } from "../lib/session";
 import { Icon } from "./Icon";
-
-const KINDS: Record<Suggestion["kind"], string> = {
-  key: "Search by",
-  table: "Tables",
-  family: "Address families",
-  vrf: "VRFs",
-  location: "Locations",
-  router: "Routers",
-  as: "Networks",
-};
-
-function useSettled(value: string, delay: number): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(id);
-  }, [value, delay]);
-  return settled;
-}
+import { stepTo, Suggestions, useSuggestions } from "./Suggest";
 
 /** Whether a key belongs to what somebody is doing: typing, choosing, or answering a dialog. */
 const busy = (at: EventTarget | null): boolean =>
@@ -47,21 +27,12 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
   const [active, setActive] = useState(-1);
   const navigate = useNavigate();
   const { at } = useSearch({ strict: false });
-  const { full } = useAccess();
   const form = useRef<HTMLFormElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
 
   const word = wordAt(text, cursor);
-  const asked = useSettled(word, 120);
-  const found = useQuery({
-    queryKey: ["suggest", asked],
-    queryFn: () => call(client.GET("/api/v1/search/suggestions", { params: { query: query({ q: asked }) } })),
-    placeholderData: keepPreviousData,
-    enabled: open && full,
-    staleTime: 60_000,
-  });
-  const options = (found.data?.items ?? []).filter((o) => o.term !== word);
+  const options = useSuggestions(word, open);
   const listed = open && options.length > 0;
 
   const leave = useEffectEvent((e: Event) => {
@@ -108,7 +79,7 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
     const chosen = listed ? options[active] : undefined;
     if (step !== undefined) {
       if (!listed) setOpen(true);
-      else setActive(((active + 1 + step + options.length + 1) % (options.length + 1)) - 1);
+      else setActive(stepTo(active, step, options.length));
     } else if (e.key === "Escape" && listed) setOpen(false);
     else if ((e.key === "Enter" || e.key === "Tab") && chosen !== undefined) pick(chosen);
     else return;
@@ -141,25 +112,7 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
         <Icon name="search" />
         <span>Search</span>
       </button>
-      <div id={id} className="suggestions" role="listbox" aria-label="Suggestions" hidden={!listed}>
-        {options.map((o, i) => (
-          <div key={o.term} role="presentation">
-            {o.kind !== options[i - 1]?.kind && <p role="presentation">{KINDS[o.kind]}</p>}
-            <button
-              id={`${id}-${i}`}
-              type="button"
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === active}
-              onPointerEnter={() => setActive(i)}
-              onClick={() => pick(o)}
-            >
-              <span>{o.name}</span>
-              <span className="hint">{o.hint}</span>
-            </button>
-          </div>
-        ))}
-      </div>
+      <Suggestions id={id} options={options} active={active} hidden={!listed} onActive={setActive} onPick={pick} />
     </form>
   );
 }
