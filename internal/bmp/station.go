@@ -21,8 +21,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
@@ -437,7 +435,7 @@ func (m *monitor) peerMessage(typ uint8, ph *gobmp.BMPPeerHeader, body []byte) e
 	case gobmp.BMP_MSG_PEER_DOWN_NOTIFICATION:
 		reason := "peer went down"
 		if len(body) > 0 {
-			reason = downReason(body[0])
+			reason = downReason(body[0], body[1:])
 		}
 		// Peer Down covers every view of the peer, whichever one carried it.
 		for k := range m.up {
@@ -534,16 +532,8 @@ func (m *monitor) learnVRF(key ribKey, info []gobmp.BMPInfoTLVInterface) {
 		if !ok || v.Type != gobmp.BMP_INIT_TLV_TYPE_VRF_TABLE_NAME {
 			continue
 		}
-		name := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r == '"' || r == utf8.RuneError || !unicode.IsPrint(r) {
-				return -1 // Quotation marks hold a search together.
-			}
-			return r
-		}, v.Value))
-		for len(name) > maxVRFName {
-			_, n := utf8.DecodeLastRuneInString(name)
-			name = name[:len(name)-n]
-		}
+		// Quotation marks hold a search together.
+		name := bgpdecode.Printable(strings.ReplaceAll(v.Value, `"`, ""), maxVRFName)
 		if _, known := m.vrfs[key.dist]; known || len(m.vrfs) < maxViews {
 			m.vrfs[key.dist] = name
 		}
@@ -662,14 +652,14 @@ func ribName(ph *gobmp.BMPPeerHeader) string {
 	}
 }
 
-func downReason(code uint8) string {
+func downReason(code uint8, about []byte) string {
 	switch code {
 	case gobmp.BMP_PEER_DOWN_REASON_LOCAL_BGP_NOTIFICATION:
-		return "router sent a notification"
+		return "router sent a notification" + notification(about)
 	case gobmp.BMP_PEER_DOWN_REASON_LOCAL_NO_NOTIFICATION:
-		return "router closed the session"
+		return "router closed the session" + event(about)
 	case gobmp.BMP_PEER_DOWN_REASON_REMOTE_BGP_NOTIFICATION:
-		return "peer sent a notification"
+		return "peer sent a notification" + notification(about)
 	case gobmp.BMP_PEER_DOWN_REASON_REMOTE_NO_NOTIFICATION:
 		return "peer closed the session"
 	case gobmp.BMP_PEER_DOWN_REASON_PEER_DE_CONFIGURED:
@@ -678,6 +668,35 @@ func downReason(code uint8) string {
 		return "router closed this table"
 	default:
 		return fmt.Sprintf("peer went down (reason %d)", code)
+	}
+}
+
+// notification explains the NOTIFICATION message in a Peer Down.
+func notification(pdu []byte) string {
+	if len(pdu) < bgpHeader+2 || pdu[bgpHeader-1] != bgp.BGP_MSG_NOTIFICATION {
+		return ""
+	}
+	return ": " + bgpdecode.Notification(pdu[bgpHeader], pdu[bgpHeader+1], pdu[bgpHeader+2:])
+}
+
+// event explains what made the router end a session (RFC 4271, section 8.1).
+func event(about []byte) string {
+	if len(about) < 2 {
+		return ""
+	}
+	switch n := binary.BigEndian.Uint16(about); n {
+	case 0:
+		return "" // Nothing that the standard knows.
+	case 2:
+		return ": somebody stopped it"
+	case 8:
+		return ": it was stopped automatically"
+	case 10:
+		return ": hold timer expired"
+	case 18:
+		return ": the TCP connection failed"
+	default:
+		return fmt.Sprintf(" (event %d)", n)
 	}
 }
 
