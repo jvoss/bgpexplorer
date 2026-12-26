@@ -67,7 +67,9 @@ export function describe({ kind, config: c }: Pick<Monitor, "kind" | "config">):
       return `${c.query ?? ""} must match ${c.must ?? ""}`;
     case "public":
       return [
-        (c.prefixes ?? []).join(", "),
+        c.networks?.length
+          ? `${c.prefixes?.length ? c.prefixes.join(", ") : "every prefix"} of ${c.networks.map((n) => `AS${n}`).join(", ")}`
+          : (c.prefixes ?? []).join(", "),
         c.origins?.length ? `only from ${c.origins.map((n) => `AS${n}`).join(", ")}` : "",
         c.upstreams?.length ? `only through ${c.upstreams.map((n) => `AS${n}`).join(", ")}` : "",
         c.min_visibility ? `seen by ${c.min_visibility}% or more` : "",
@@ -79,6 +81,16 @@ export function describe({ kind, config: c }: Pick<Monitor, "kind" | "config">):
 
 /** Starting points for what people ask for most. */
 const TEMPLATES: { title: string; help: string; input: Omit<MonitorInput, "enabled"> }[] = [
+  {
+    title: "My prefixes appear or disappear",
+    help: "The internet starts or stops seeing what your AS announces, all of it or the prefixes you name",
+    input: {
+      name: "My prefixes on the internet",
+      kind: "public",
+      severity: "critical",
+      config: { min_visibility: 50, min_vantage_points: 3 },
+    },
+  },
   {
     title: "A peer loses routes",
     help: "The number of routes of any peer falls by a fifth within ten minutes",
@@ -151,6 +163,7 @@ function useFields(c: MonitorConfig) {
     minRouters: text(c.min_routers),
     must: c.must ?? "",
     prefixes: (c.prefixes ?? []).join(" "),
+    networks: (c.networks ?? []).join(" "),
     origins: (c.origins ?? []).join(" "),
     upstreams: (c.upstreams ?? []).join(" "),
     points: text(c.min_vantage_points),
@@ -190,6 +203,7 @@ function toConfig(kind: Kind, f: Fields): MonitorConfig {
     case "public":
       return {
         prefixes: words(f.prefixes),
+        networks: numbers(f.networks),
         origins: numbers(f.origins),
         upstreams: numbers(f.upstreams),
         ...some("min_vantage_points", f.points),
@@ -232,6 +246,11 @@ function MonitorForm({ of, onClose }: { of: Monitor | Omit<MonitorInput, "enable
   const [severity, setSeverity] = useState(of.severity);
   const [f, set] = useFields(of.config);
   const sources = useQuery(sourcesQuery);
+  const on = sources.data?.policy.enabled;
+  const off = [
+    ["ris-live", "RIS Live"],
+    ["ripestat", "RIPEstat"],
+  ].flatMap(([id, title]) => (on === undefined || on.includes(id ?? "") ? [] : [title]));
   const queries = useQueryClient();
   const save = useMutation({
     mutationFn: () => {
@@ -340,24 +359,41 @@ function MonitorForm({ of, onClose }: { of: Monitor | Omit<MonitorInput, "enable
         )}
         {kind === "public" && (
           <>
-            {sources.data?.policy.enabled.length === 0 && (
+            {off.length > 0 && (
               <Notice tone="warning">
-                All outside sources are off. An administrator can turn on RIS Live and RIPEstat under Outside sources.
+                {off.join(" and ")} {off.length > 1 ? "are" : "is"} off. RIPEstat says what is there, and RIS Live tells
+                of changes at once. An administrator can turn them on under Outside sources.
               </Notice>
             )}
+            <TextField
+              label="My AS numbers"
+              value={f.networks}
+              onChange={set("networks")}
+              required={f.prefixes.trim() === ""}
+              placeholder="65000"
+              hint="Tells you when the internet sees a new prefix from them"
+            />
             <TextField
               label="My prefixes"
               value={f.prefixes}
               onChange={set("prefixes")}
-              required
+              required={f.networks.trim() === ""}
               placeholder="198.51.100.0/22 2001:db8::/32"
-              hint="Prefixes or whole ranges. Everything announced inside them counts too"
+              hint="Empty means all that these AS numbers announce. Name prefixes or whole ranges to watch only those"
+            />
+            <TextField
+              label="Visible to at least %"
+              type="number"
+              value={f.visibility}
+              onChange={set("visibility")}
+              hint="Tells you when fewer vantage points see a prefix, so also when it disappears. Empty means never"
             />
             <TextField
               label="AS numbers that may announce them"
               value={f.origins}
               onChange={set("origins")}
               placeholder="65000 65001"
+              hint="Tells you when anybody else does. Empty means that this is not checked"
             />
             <TextField
               label="Upstreams that may carry them"
@@ -366,21 +402,14 @@ function MonitorForm({ of, onClose }: { of: Monitor | Omit<MonitorInput, "enable
               placeholder="174 3356"
               hint="Empty means any"
             />
-            <div className="pair">
-              <TextField
-                label="Vantage points that agree"
-                type="number"
-                value={f.points}
-                onChange={set("points")}
-                placeholder="1"
-              />
-              <TextField
-                label="Visible to at least %"
-                type="number"
-                value={f.visibility}
-                onChange={set("visibility")}
-              />
-            </div>
+            <TextField
+              label="Vantage points that agree"
+              type="number"
+              value={f.points}
+              onChange={set("points")}
+              placeholder="1"
+              hint="Before a new prefix or a wrong path counts. One alone can be mistaken"
+            />
           </>
         )}
         <SelectField

@@ -43,10 +43,23 @@ A monitor is a condition of your own on any search:
 | Your prefixes on the internet | Somebody else announces them, they disappear, or go through the wrong upstream |
 
 The last kind follows [RIPE RIS Live](https://ris-live.ripe.net) and keeps only
-updates for the prefixes that you name. To hear when the internet stops seeing a
-prefix, fill in **Visible to at least %**. Without it only wrong origins and
-upstreams count. When enough of the internet sees the prefix again, the anomaly
-resolves, which a rule can send too.
+updates for the prefixes that you name or that your AS announces.
+
+**When your prefixes appear or disappear.** Start from the preset of that name
+under **Monitors** and enter your AS number. Without prefixes it follows all that
+the AS announces, up to 1,000. With prefixes it watches those, and what the AS
+announces inside them.
+
+- A prefix that the internet has not seen from your AS before is a finding for an
+  hour. What is there when the monitor starts is not.
+- A prefix that fewer vantage points see than you allow is a finding until enough
+  see it again. After a week without it, one that you did not name yourself counts
+  as given up.
+
+It needs RIS Live, which tells within seconds, and RIPEstat, which says what is
+there at the start. RIPEstat is asked about 20 prefixes every five minutes, so a
+larger network has its turn over several rounds. To be told, add an alert rule for
+the monitor with the events `open` and `resolved`.
 
 ## Alerts
 

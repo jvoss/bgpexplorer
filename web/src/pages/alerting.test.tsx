@@ -4,6 +4,7 @@ import type { AlertDestination, AlertLogEntry, Maintenance, Monitor, Rule } from
 import { as, choose, closed, fill, open, press, pressIn, tick } from "../test/page";
 import { last, on, recording, refuse, type Sent, sent } from "../test/server";
 import { describeRule } from "./Alerts";
+import { describe as describeMonitor } from "./Monitors";
 
 const target: AlertDestination = {
   id: 7,
@@ -98,6 +99,12 @@ describe("alert rules", () => {
     await closed();
     expect(last("DELETE").path).toBe("/alerts/rules/3");
     expect(last("DELETE").query.get("clear")).toBe("false");
+  });
+  test("say where monitors come from when there is none", async () => {
+    on("GET /monitors", { items: [] });
+    const { user } = await open("/alerts");
+    await press(user, "Add rule");
+    expect(await screen.findByText(/There is no monitor yet/)).toBeInTheDocument();
   });
   test("say so when pausing fails", async () => {
     on("PUT /alerts/rules/{id}", refuse(409, "Somebody else changed it."));
@@ -363,7 +370,7 @@ describe("monitors", () => {
     await closed();
     expect(last("POST").body).toMatchObject({ kind: "expect", config: { query: "AS1", must: "community:1:2" } });
     await start("Hijack or leak");
-    expect(screen.getByText(/All outside sources are off/)).toBeInTheDocument();
+    expect(screen.getByText(/RIS Live and RIPEstat are off/)).toBeInTheDocument();
     await fill(user, "My prefixes", "198.51.100.0/22, 2001:db8::/32");
     await fill(user, "AS numbers that may announce them", "AS65000 65001");
     await fill(user, "Upstreams that may carry them", "174");
@@ -380,6 +387,29 @@ describe("monitors", () => {
         min_visibility: 80,
       },
     });
+  });
+  test("follow what a network announces", async () => {
+    on("POST /monitors", all()[0]);
+    on("GET /sources", { sources: [], policy: { enabled: ["ris-live"], ranges: [], allow_private: false } });
+    const { user } = await open("/monitors");
+    await user.click(screen.getByRole("button", { name: /My prefixes appear or disappear/ }));
+    expect(screen.getByText(/^RIPEstat is off/)).toBeInTheDocument();
+    expect(screen.getByLabelText("My prefixes")).toBeRequired();
+    await fill(user, "My AS numbers", "AS65000");
+    expect(screen.getByLabelText("My prefixes")).not.toBeRequired();
+    await press(user, "Save monitor");
+    await closed();
+    expect(last("POST").body).toMatchObject({
+      kind: "public",
+      config: { networks: [65000], prefixes: [], min_visibility: 50, min_vantage_points: 3 },
+    });
+  });
+  test("say which networks they follow", () => {
+    const of = (config: Monitor["config"]) => describeMonitor({ kind: "public", config });
+    expect(of({ networks: [65000, 65001], min_visibility: 50 })).toBe(
+      "every prefix of AS65000, AS65001, seen by 50% or more",
+    );
+    expect(of({ networks: [65000], prefixes: ["2001:db8::/32"] })).toBe("2001:db8::/32 of AS65000");
   });
   test("are edited, paused and deleted", async () => {
     const [a, b, c, d] = all() as [Monitor, Monitor, Monitor, Monitor];

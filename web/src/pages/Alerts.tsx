@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { type AlertDestination, type AlertLogEntry, call, client, type Rule, type RuleInput } from "../lib/api";
 import { KINDS } from "../lib/bgp";
@@ -126,10 +127,15 @@ function RuleForm({
               ]}
               onChange={setSeverity}
             />
-            {(known.data?.items.length ?? 0) > 0 && (
+            {known.data !== undefined && (
               <fieldset className="kinds">
                 <legend>Only from these monitors (none means everything)</legend>
-                {known.data?.items.map((m) => (
+                {known.data.items.length === 0 && (
+                  <p className="hint">
+                    There is no monitor yet. Add one under <Link to="/monitors">Monitors</Link>, then choose it here.
+                  </p>
+                )}
+                {known.data.items.map((m) => (
                   <label key={m.id} className="check">
                     <input
                       type="checkbox"

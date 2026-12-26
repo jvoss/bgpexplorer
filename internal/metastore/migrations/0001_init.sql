@@ -351,6 +351,16 @@ CREATE TABLE monitor_runs (
     last_error text NOT NULL DEFAULT ''
 );
 
+-- The prefixes that monitors know of the networks they follow. A row without any
+-- says that a network announced nothing when its monitor started.
+CREATE TABLE monitor_networks (
+    id       bigint NOT NULL REFERENCES monitors ON DELETE CASCADE,
+    asn      bigint NOT NULL,
+    -- Since when, by prefix. The year 1 for what was there at the start.
+    prefixes jsonb NOT NULL,
+    PRIMARY KEY (id, asn)
+);
+
 -- What may be asked of sources outside. Without a row, nothing.
 CREATE TABLE lookup_policy (
     one           boolean PRIMARY KEY DEFAULT true CHECK (one),

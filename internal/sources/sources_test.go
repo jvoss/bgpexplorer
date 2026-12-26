@@ -213,17 +213,19 @@ func TestBuiltinSources(t *testing.T) {
 }
 
 func TestRISLive(t *testing.T) {
-	asked := make(chan string, 1)
+	asked := make(chan string, 2)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
-		_, b, err := c.Read(r.Context())
-		if err != nil {
-			return
+		for range 2 {
+			_, b, err := c.Read(r.Context())
+			if err != nil {
+				return
+			}
+			asked <- string(b)
 		}
-		asked <- string(b)
 		for _, m := range []string{
 			`{"type":"ris_message","data":{"timestamp":1700000000.5,"peer":"5.5.5.5","peer_asn":"64","host":"rrc21.ripe.net","path":[64,[1,2],13335],"announcements":[{"next_hop":"5.5.5.5","prefixes":["1.1.1.0/24","1.1.1.128/25"]}],"withdrawals":["1.1.1.64/26"]}}`,
 			`{"type":"ris_message","data":{"timestamp":"what"}}`,
@@ -235,11 +237,36 @@ func TestRISLive(t *testing.T) {
 	defer s.Close()
 	var got []string
 	live := &sources.RISLive{URL: "ws" + strings.TrimPrefix(s.URL, "http")}
-	err := live.Follow(t.Context(), []netip.Prefix{pfx("1.1.1.0/24")}, func(u sources.PublicUpdate) {
+	err := live.Follow(t.Context(), sources.Followed{Prefixes: []netip.Prefix{pfx("1.1.1.0/24")}, Networks: []uint32{13335}}, func(u sources.PublicUpdate) {
 		got = append(got, fmt.Sprintf("%s %t %v %d %d", u.Prefix, u.Withdrawn, u.Path, u.PeerAS, u.Time.Unix()))
 	})
 	require.ErrorContains(t, err, "enough")
 	assert.Contains(t, <-asked, `"moreSpecific":true`)
+	assert.Contains(t, <-asked, `"path":"13335$"`)
 	assert.Equal(t, []string{"1.1.1.64/26 true [] 64 1700000000", "1.1.1.0/24 false [64 13335] 64 1700000000", "1.1.1.128/25 false [64 13335] 64 1700000000"}, got)
-	require.Error(t, (&sources.RISLive{URL: "ws://127.0.0.1:1"}).Follow(t.Context(), nil, nil))
+	require.Error(t, (&sources.RISLive{URL: "ws://127.0.0.1:1"}).Follow(t.Context(), sources.Followed{}, nil))
+}
+
+func TestWhatNetworksAnnounce(t *testing.T) {
+	s := serve(t, map[string]string{"/data/announced-prefixes/data.json": `{"status":"ok","data":{"prefixes":[
+		{"prefix":"1.1.1.0/24","timelines":[{"starttime":"2026-01-01T00:00:00","endtime":"2026-01-02T00:00:00"},{"starttime":"2026-01-05T00:00:00","endtime":"2026-01-06T08:00:00"}]}]}}`})
+	x := &sources.RIPEstat{Client: &sources.Client{HTTP: s.Client()}, Base: s.URL}
+	got, err := x.LookupNetwork(t.Context(), 13335)
+	require.NoError(t, err)
+	assert.Equal(t, []sources.Announced{{Prefix: pfx("1.1.1.0/24"), Last: time.Date(2026, 1, 6, 8, 0, 0, 0, time.UTC)}}, got)
+
+	set := sources.NewSet([]sources.Source{x, &sources.RISLive{}}, &policy{set: metastore.LookupPolicy{Enabled: []string{"ripestat", "ris-live"}}}, prometheus.NewRegistry())
+	as, err := set.Network(t.Context(), 13335)
+	require.NoError(t, err)
+	require.Len(t, as, 1)
+	assert.Len(t, as[0].Network, 1)
+	as, err = set.Network(t.Context(), 64512)
+	require.NoError(t, err)
+	assert.Equal(t, sources.Refused, as[0].State, "a private number stays inside")
+	_, may, err := set.Feed(t.Context(), sources.Followed{Prefixes: []netip.Prefix{pfx("10.0.0.0/8"), pfx("1.1.1.0/24")}, Networks: []uint32{64512, 13335}})
+	require.NoError(t, err)
+	assert.Equal(t, sources.Followed{Prefixes: []netip.Prefix{pfx("1.1.1.0/24")}, Networks: []uint32{13335}}, may)
+
+	assert.Equal(t, []netip.Prefix{pfx("1.0.0.0/8"), pfx("2.0.0.0/16"), pfx("2600::/32")},
+		sources.Outermost([]netip.Prefix{pfx("2600:0:1::/48"), pfx("2.0.0.0/16"), pfx("1.2.0.0/16"), pfx("2600::/32"), pfx("1.0.0.0/8"), pfx("1.2.3.0/24"), pfx("2.0.0.0/16")}))
 }

@@ -95,10 +95,13 @@ func Check(m *metastore.Monitor, names search.Lookup) error {
 			return err
 		}
 	case Public:
-		if len(c.Prefixes) == 0 {
-			return bad("Add at least one prefix.")
+		if len(c.Prefixes) == 0 && len(c.Networks) == 0 {
+			return bad("Add at least one prefix, or the AS number of a network to follow.")
 		}
-		if len(c.Origins) == 0 && len(c.Upstreams) == 0 && c.MinVisibility == 0 {
+		if slices.Contains(c.Networks, 0) {
+			return bad("AS0 is not a network.")
+		}
+		if len(c.Networks) == 0 && len(c.Origins) == 0 && len(c.Upstreams) == 0 && c.MinVisibility == 0 {
 			return bad("Name the AS numbers that may announce the prefixes, or a visibility they need.")
 		}
 	default:
@@ -123,6 +126,7 @@ type memory struct {
 	version time.Time
 	at      time.Time            // End of the last run.
 	since   map[string]time.Time // Since when a limit is broken.
+	looked  map[netip.Prefix]looked
 }
 
 // New returns a runner. Without sources, public monitors report that.
@@ -213,6 +217,7 @@ type run struct {
 	now   time.Time
 	names search.Lookup
 	found []metastore.Anomaly
+	known map[uint32]metastore.NetworkPrefixes // Of the networks that the monitor follows.
 }
 
 func (r *run) add(title, family, rd, nlri string, details map[string]any, id ...string) {
@@ -464,25 +469,31 @@ func (r *run) public() error {
 	if r.out == nil {
 		return bad("This server has no outside sources.")
 	}
-	r.heard()
-	following := r.out.Following(r.ctx, c.Prefixes)
-	var trouble error
-	for _, p := range c.Prefixes {
-		answers, err := r.out.Prefix(r.ctx, p)
-		if err != nil {
-			return err
-		}
+	if err := r.recall(); err != nil {
+		return err
+	}
+	trouble := r.networks()
+	if err := r.heard(); err != nil {
+		return err
+	}
+	fresh, err := r.look()
+	if err != nil {
+		return err
+	}
+	following := r.out.Following(r.ctx, r.prefixes())
+	for _, p := range r.mem.ordered() {
+		answers := r.mem.looked[p].answers
 		asked := false
 		for i := range answers {
 			a := &answers[i]
-			if a.State == sources.Refused {
+			if a.State == sources.Refused && slices.Contains(c.Prefixes, p) {
 				trouble = bad("%s may not be looked up outside: %s", p, a.Problem)
 			}
 			if a.State != sources.Answered || !a.Prefix.Routing {
 				continue
 			}
 			asked = true
-			r.outside(p, a)
+			r.outside(p, a, fresh[p])
 		}
 		if !asked && !following && trouble == nil {
 			trouble = bad("No outside source answered. Turn one on that knows public routes, or check its state.")
@@ -501,16 +512,16 @@ func numbers(path string) (out []uint32) {
 	return out
 }
 
-// outside compares what one source sees with what should be.
-func (r *run) outside(p netip.Prefix, a *sources.SourceAnswer) {
+// outside compares what one source sees with what should be. An answer counts
+// until the next one, but is measured only once.
+func (r *run) outside(p netip.Prefix, a *sources.SourceAnswer, fresh bool) {
 	c, x := &r.m.Config, a.Prefix
-	if x.Total > 0 {
+	if x.Total > 0 && fresh {
 		r.live.mu.Lock()
 		r.live.peers = x.Total
 		r.live.mu.Unlock()
 		// The course of this is the timeline of the prefix as the world sees it.
-		share := routestore.Measured{Subject: p.String(), Value: float64(x.Seeing) / float64(x.Total) * 100}
-		if err := r.routes.SaveMeasured(r.ctx, r.m.ID, r.now, []routestore.Measured{share}); err != nil {
+		if err := r.routes.SaveMeasured(r.ctx, r.m.ID, r.now, []routestore.Measured{{Subject: p.String(), Value: share(x)}}); err != nil {
 			r.log.Warn("could not store the visibility", "prefix", p, "error", err)
 		}
 	}
@@ -541,8 +552,8 @@ func (r *run) outside(p netip.Prefix, a *sources.SourceAnswer) {
 		}
 	}
 	if x.Total > 0 && c.MinVisibility > 0 {
-		if share := float64(x.Seeing) / float64(x.Total) * 100; share < c.MinVisibility {
-			r.add(fmt.Sprintf("only %s%% of %s vantage points see %s", number(share), a.Title, p), "", "", p.String(),
+		if v := share(x); v < c.MinVisibility {
+			r.add(fmt.Sprintf("only %s%% of %s vantage points see %s", number(v), a.Title, p), "", "", p.String(),
 				map[string]any{"source": a.Source, "seeing": x.Seeing, "total": x.Total, "limit": c.MinVisibility}, a.Source, "visibility", p.String())
 		}
 	}

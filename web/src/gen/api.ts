@@ -3467,6 +3467,8 @@ export interface components {
             min_visibility?: number;
             /** @description expect: search terms that every route has to match */
             must?: string;
+            /** @description public: AS numbers to follow: every prefix that they announce, or with prefixes only those inside them. A new one is a finding */
+            networks?: number[];
             /** @description public: AS numbers that may announce them */
             origins?: number[];
             /**

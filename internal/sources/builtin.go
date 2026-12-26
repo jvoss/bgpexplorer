@@ -140,6 +140,34 @@ func (r *RIPEstat) LookupAS(ctx context.Context, asn uint32) (*PublicAS, error) 
 	return &PublicAS{Name: o.Holder, Facts: []PublicFact{{"Announces prefixes", state}}}, nil
 }
 
+// LookupNetwork asks what a network announced in the last two weeks.
+func (r *RIPEstat) LookupNetwork(ctx context.Context, asn uint32) ([]Announced, error) {
+	var a struct {
+		Prefixes []struct {
+			Prefix netip.Prefix `json:"prefix"`
+			Times  []struct {
+				End string `json:"endtime"`
+			} `json:"timelines"`
+		} `json:"prefixes"`
+	}
+	if err := r.ask(ctx, "announced-prefixes", url.Values{"resource": {"AS" + strconv.FormatUint(uint64(asn), 10)}}, &a); err != nil {
+		return nil, err
+	}
+	out := make([]Announced, 0, len(a.Prefixes))
+	for _, p := range a.Prefixes {
+		x := Announced{Prefix: p.Prefix}
+		for _, t := range p.Times {
+			if end, err := time.Parse("2006-01-02T15:04:05", t.End); err == nil && end.After(x.Last) {
+				x.Last = end
+			}
+		}
+		if x.Prefix.IsValid() {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
 // RouteViews is the University of Oregon's collection of vantage points.
 type RouteViews struct {
 	*Client

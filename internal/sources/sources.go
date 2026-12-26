@@ -7,6 +7,7 @@
 package sources
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,12 @@ type PrefixSource interface {
 type ASSource interface {
 	Source
 	LookupAS(ctx context.Context, asn uint32) (*PublicAS, error)
+}
+
+// NetworkSource knows what networks announce.
+type NetworkSource interface {
+	Source
+	LookupNetwork(ctx context.Context, asn uint32) ([]Announced, error)
 }
 
 // PublicOrigin is an AS that announces a prefix.
@@ -105,6 +112,13 @@ type SourceAnswer struct {
 	Problem string        `json:"problem,omitempty"`
 	Prefix  *PublicPrefix `json:"prefix,omitempty"`
 	AS      *PublicAS     `json:"as,omitempty"`
+	Network []Announced   `json:"-"`
+}
+
+// Announced is a prefix that a network announced lately.
+type Announced struct {
+	Prefix netip.Prefix
+	Last   time.Time // When it was last seen.
 }
 
 // ErrUnknown says that a source answered but has nothing.
@@ -318,45 +332,89 @@ func (s *Set) AS(ctx context.Context, asn uint32) ([]SourceAnswer, error) {
 		if !ok {
 			return "", "", nil
 		}
-		why := ""
-		if !l.AllowPrivate && asnames.Reserved(asn) != "" {
-			why = "It is a private or reserved AS number."
-		}
-		return fmt.Sprintf("AS%d", asn), why, func(ctx context.Context, a *SourceAnswer) (err error) {
+		return fmt.Sprintf("AS%d", asn), refuseAS(l, asn), func(ctx context.Context, a *SourceAnswer) (err error) {
 			a.AS, err = from.LookupAS(ctx, asn)
 			return err
 		}
 	})
 }
 
-// Feed returns the live source if one is on, and which of the prefixes it may
-// be asked about. Without one, there are none.
-func (s *Set) Feed(ctx context.Context, prefixes []netip.Prefix) (Feed, []netip.Prefix, error) {
+// Network asks what a network announces, of every source that knows.
+func (s *Set) Network(ctx context.Context, asn uint32) ([]SourceAnswer, error) {
+	return s.each(ctx, func(l *metastore.LookupPolicy, x Source) (string, string, func(context.Context, *SourceAnswer) error) {
+		from, ok := x.(NetworkSource)
+		if !ok {
+			return "", "", nil
+		}
+		return fmt.Sprintf("prefixes of AS%d", asn), refuseAS(l, asn), func(ctx context.Context, a *SourceAnswer) (err error) {
+			a.Network, err = from.LookupNetwork(ctx, asn)
+			return err
+		}
+	})
+}
+
+func refuseAS(l *metastore.LookupPolicy, asn uint32) string {
+	if !l.AllowPrivate && asnames.Reserved(asn) != "" {
+		return "It is a private or reserved AS number."
+	}
+	return ""
+}
+
+// Followed is what a live feed is asked for.
+type Followed struct {
+	Prefixes []netip.Prefix // With everything inside them.
+	Networks []uint32       // Whatever they announce. Nobody can tell their withdrawals.
+}
+
+// Outermost leaves out prefixes that lie inside another one of the list, and
+// sorts the rest.
+func Outermost(ps []netip.Prefix) []netip.Prefix {
+	ps = slices.Clone(ps)
+	slices.SortFunc(ps, func(a, b netip.Prefix) int {
+		return cmp.Or(a.Addr().Compare(b.Addr()), cmp.Compare(a.Bits(), b.Bits()))
+	})
+	out := ps[:0]
+	for _, p := range ps { // What contains p sorts before it, with nothing foreign between.
+		if len(out) == 0 || !within(p, out[len(out)-1:]) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Feed returns the live source if one is on, and what of it it may be asked
+// about. Without one, that is nothing.
+func (s *Set) Feed(ctx context.Context, want Followed) (Feed, Followed, error) {
 	l, err := s.policy.LookupPolicy(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, Followed{}, err
 	}
 	for _, x := range s.all {
 		f, ok := x.(Feed)
 		if !ok || !slices.Contains(l.Enabled, x.Info().Name) {
 			continue
 		}
-		out := []netip.Prefix{}
-		for _, p := range prefixes {
+		out := Followed{}
+		for _, p := range want.Prefixes {
 			p = plain(p)
 			if refuse(&l, p) == "" {
-				out = append(out, p)
+				out.Prefixes = append(out.Prefixes, p)
+			}
+		}
+		for _, n := range want.Networks {
+			if refuseAS(&l, n) == "" {
+				out.Networks = append(out.Networks, n)
 			}
 		}
 		return f, out, nil
 	}
-	return nil, nil, nil
+	return nil, Followed{}, nil
 }
 
 // Following reports whether a live feed covers all of the prefixes.
 func (s *Set) Following(ctx context.Context, prefixes []netip.Prefix) bool {
-	_, ok, err := s.Feed(ctx, prefixes)
-	return err == nil && len(ok) == len(prefixes)
+	_, ok, err := s.Feed(ctx, Followed{Prefixes: prefixes})
+	return err == nil && len(ok.Prefixes) == len(prefixes)
 }
 
 type question func(l *metastore.LookupPolicy, x Source) (key, refused string, ask func(context.Context, *SourceAnswer) error)

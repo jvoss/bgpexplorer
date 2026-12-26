@@ -2763,6 +2763,14 @@ components:
           description: "expect: search terms that every route has to match"
           maxLength: 1000
           type: string
+        networks:
+          description: "public: AS numbers to follow: every prefix that they announce, or with prefixes only those inside them. A new one is a finding"
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          maxItems: 5
+          type: array
         origins:
           description: "public: AS numbers that may announce them"
           items:

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -27,9 +28,9 @@ type PublicUpdate struct {
 // Feed is a source that tells about changes as they happen.
 type Feed interface {
 	Source
-	// Follow reports the changes of the prefixes and everything inside them
-	// until the context ends or the connection fails.
-	Follow(ctx context.Context, prefixes []netip.Prefix, tell func(PublicUpdate)) error
+	// Follow reports changes until the context ends or the connection fails. It
+	// may report others too, which came in the same message.
+	Follow(ctx context.Context, what Followed, tell func(PublicUpdate)) error
 }
 
 // RISLive streams what the RIPE NCC's collectors hear, seconds after the fact.
@@ -61,8 +62,8 @@ const (
 	pingEvery  = 30 * time.Second
 )
 
-// Follow subscribes to the prefixes.
-func (r *RISLive) Follow(ctx context.Context, prefixes []netip.Prefix, tell func(PublicUpdate)) error {
+// Follow subscribes to the prefixes and networks.
+func (r *RISLive) Follow(ctx context.Context, what Followed, tell func(PublicUpdate)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	dctx, stop := context.WithTimeout(ctx, 20*time.Second)
@@ -73,10 +74,15 @@ func (r *RISLive) Follow(ctx context.Context, prefixes []netip.Prefix, tell func
 	}
 	defer func() { _ = c.CloseNow() }()
 	c.SetReadLimit(maxMessage)
-	for _, p := range prefixes {
-		if err := wsjson.Write(ctx, c, map[string]any{"type": "ris_subscribe", "data": map[string]any{
-			"type": "UPDATE", "prefix": p.String(), "moreSpecific": true, "lessSpecific": false,
-		}}); err != nil {
+	var asks []map[string]any
+	for _, p := range what.Prefixes {
+		asks = append(asks, map[string]any{"type": "UPDATE", "prefix": p.String(), "moreSpecific": true, "lessSpecific": false})
+	}
+	for _, n := range what.Networks {
+		asks = append(asks, map[string]any{"type": "UPDATE", "path": strconv.FormatUint(uint64(n), 10) + "$"})
+	}
+	for _, a := range asks {
+		if err := wsjson.Write(ctx, c, map[string]any{"type": "ris_subscribe", "data": a}); err != nil {
 			return fmt.Errorf("subscribe: %w", err)
 		}
 	}

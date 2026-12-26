@@ -29,6 +29,7 @@ type MonitorConfig struct {
 	Must string `json:"must,omitempty" maxLength:"1000" doc:"expect: search terms that every route has to match"`
 
 	Prefixes         []netip.Prefix `json:"prefixes,omitempty" maxItems:"20" doc:"public: prefixes to look up in outside sources"`
+	Networks         []uint32       `json:"networks,omitempty" maxItems:"5" doc:"public: AS numbers to follow: every prefix that they announce, or with prefixes only those inside them. A new one is a finding"`
 	Origins          []uint32       `json:"origins,omitempty" maxItems:"20" doc:"public: AS numbers that may announce them"`
 	Upstreams        []uint32       `json:"upstreams,omitempty" maxItems:"100" doc:"public: neighbors that may carry them to the internet. Empty means any"`
 	MinVantagePoints int            `json:"min_vantage_points,omitempty" minimum:"0" maximum:"1000" doc:"public: stay quiet while fewer vantage points see something wrong"`
@@ -82,6 +83,11 @@ func (s *Store) SaveMonitor(ctx context.Context, m *Monitor) (Monitor, error) {
 			return wrap("add monitor", tx.QueryRow(ctx, `INSERT INTO monitors (name, enabled, kind, severity, config, updated_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 				m.Name, m.Enabled, m.Kind, m.Severity, m.Config, m.UpdatedBy).Scan(&id))
 		}
+		// What it looks at now is no news, so it starts afresh.
+		if _, err := tx.Exec(ctx, `DELETE FROM monitor_networks n USING monitors m WHERE n.id = $1 AND m.id = $1
+			AND (NOT n.asn = ANY($2::bigint[]) OR m.config->'prefixes' IS DISTINCT FROM $3::jsonb->'prefixes')`, id, nonNil(m.Config.Networks), m.Config); err != nil {
+			return wrap("forget networks", err)
+		}
 		tag, err := tx.Exec(ctx, `UPDATE monitors SET name = $2, enabled = $3, kind = $4, severity = $5, config = $6, updated_by = $7, updated_at = now() WHERE id = $1`,
 			id, m.Name, m.Enabled, m.Kind, m.Severity, m.Config, m.UpdatedBy)
 		if err != nil {
@@ -96,6 +102,47 @@ func (s *Store) SaveMonitor(ctx context.Context, m *Monitor) (Monitor, error) {
 		return Monitor{}, err
 	}
 	return s.Monitor(ctx, id)
+}
+
+// NetworkPrefixes are the prefixes known of a network, and since when. The time
+// is zero for those that were there when the monitor started.
+type NetworkPrefixes map[netip.Prefix]time.Time
+
+// MonitorNetworks returns what a monitor knows of the networks it follows. A
+// network that it has not looked at yet is missing.
+func (s *Store) MonitorNetworks(ctx context.Context, id int64) (map[uint32]NetworkPrefixes, error) {
+	type row struct {
+		ASN      int64           `db:"asn"`
+		Prefixes NetworkPrefixes `db:"prefixes"`
+	}
+	rows, err := collect[row](ctx, s, "SELECT asn, prefixes FROM monitor_networks WHERE id = $1", id)
+	out := make(map[uint32]NetworkPrefixes, len(rows))
+	for _, r := range rows {
+		out[uint32(r.ASN)] = r.Prefixes //nolint:gosec // written from the same type
+	}
+	return out, err
+}
+
+// LearnPrefixes adds prefixes to what a monitor knows of a network. What it knew
+// before keeps its time.
+func (s *Store) LearnPrefixes(ctx context.Context, id int64, asn uint32, ps NetworkPrefixes) error {
+	if ps == nil {
+		ps = NetworkPrefixes{}
+	}
+	// The monitor may have been deleted just now.
+	_, err := s.pool.Exec(ctx, `INSERT INTO monitor_networks (id, asn, prefixes) SELECT id, $2, $3 FROM monitors WHERE id = $1
+		ON CONFLICT (id, asn) DO UPDATE SET prefixes = excluded.prefixes || monitor_networks.prefixes`, id, asn, ps)
+	return wrap("learn prefixes", err)
+}
+
+// ForgetPrefixes removes prefixes that a network has given up.
+func (s *Store) ForgetPrefixes(ctx context.Context, id int64, asn uint32, ps []netip.Prefix) error {
+	text := make([]string, len(ps))
+	for i, p := range ps {
+		text[i] = p.String()
+	}
+	_, err := s.pool.Exec(ctx, "UPDATE monitor_networks SET prefixes = prefixes - $3::text[] WHERE id = $1 AND asn = $2", id, asn, text)
+	return wrap("forget prefixes", err)
 }
 
 func closeMonitor(ctx context.Context, tx pgx.Tx, id int64, by string) error {

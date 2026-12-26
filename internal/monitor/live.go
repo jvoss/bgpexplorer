@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -41,6 +42,41 @@ type watch struct {
 	minute int64
 	kept   int // In this minute.
 	peers  int // Vantage points in total, from the last lookup.
+	scope  scope
+}
+
+// scope tells quickly what belongs to what is followed.
+type scope struct {
+	prefixes map[netip.Prefix]bool
+	lengths  []int // That occur among them.
+	networks []uint32
+}
+
+func newScope(f sources.Followed) scope {
+	s := scope{prefixes: map[netip.Prefix]bool{}, networks: f.Networks}
+	for _, p := range f.Prefixes {
+		p = p.Masked()
+		s.prefixes[p] = true
+		if !slices.Contains(s.lengths, p.Bits()) {
+			s.lengths = append(s.lengths, p.Bits())
+		}
+	}
+	return s
+}
+
+// covers reports whether a prefix is one of them or inside one.
+func (s *scope) covers(p netip.Prefix) bool {
+	return slices.ContainsFunc(s.lengths, func(bits int) bool {
+		if bits > p.Bits() {
+			return false
+		}
+		around, err := p.Addr().Prefix(bits)
+		return err == nil && s.prefixes[around]
+	})
+}
+
+func (s *scope) holds(u *sources.PublicUpdate) bool {
+	return s.covers(u.Prefix) || (!u.Withdrawn && len(u.Path) > 0 && slices.Contains(s.networks, u.Path[len(u.Path)-1]))
 }
 
 func (w *watch) hear(u sources.PublicUpdate) {
@@ -48,6 +84,9 @@ func (w *watch) hear(u sources.PublicUpdate) {
 	defer w.mu.Unlock()
 	k := route{u.Prefix, u.Collector + " " + u.Peer}
 	last, had := w.routes[k]
+	if !had && !w.scope.holds(&u) {
+		return // It came along with something else.
+	}
 	if had || len(w.routes) < maxTracked {
 		w.routes[k] = u
 	}
@@ -71,17 +110,17 @@ func (w *watch) take() []sources.PublicUpdate {
 	return q
 }
 
-func (w *watch) forget(before time.Time, prefixes []netip.Prefix) {
+// follow turns to something else, and drops what is old or not part of it.
+func (w *watch) follow(f sources.Followed, before time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.scope = newScope(f)
 	for k, u := range w.routes {
-		if u.Time.Before(before) || !slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return inside(k.prefix, p) }) {
+		if u.Time.Before(before) || !w.scope.holds(&u) {
 			delete(w.routes, k)
 		}
 	}
 }
-
-func inside(p, of netip.Prefix) bool { return of.Bits() <= p.Bits() && of.Contains(p.Addr()) }
 
 // Follow listens to the live feed for as long as it is on and there is
 // something to follow.
@@ -93,7 +132,7 @@ func (r *Runner) Follow(ctx context.Context) {
 	defer wg.Wait()
 	stop := func() {}
 	defer func() { stop() }()
-	var following []netip.Prefix
+	var following sources.Followed
 	wait := time.NewTicker(lookEvery)
 	defer wait.Stop()
 	for {
@@ -101,13 +140,13 @@ func (r *Runner) Follow(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			r.log.Warn("could not read what to follow", "error", err)
 		}
-		if err == nil && !slices.Equal(want, following) {
+		if err == nil && (!slices.Equal(want.Prefixes, following.Prefixes) || !slices.Equal(want.Networks, following.Networks)) {
 			stop()
 			wg.Wait()
 			following = want
-			r.live.forget(time.Now().Add(-staleAfter), want)
+			r.live.follow(want, time.Now().Add(-staleAfter))
 			stop = func() {}
-			if len(want) > 0 {
+			if len(want.Prefixes)+len(want.Networks) > 0 {
 				fctx, cancel := context.WithCancel(ctx)
 				stop = cancel
 				wg.Go(func() { r.keep(fctx, feed, want) })
@@ -122,30 +161,37 @@ func (r *Runner) Follow(ctx context.Context) {
 	}
 }
 
-// wanted lists the prefixes of public monitors that may be looked up.
-func (r *Runner) wanted(ctx context.Context) (sources.Feed, []netip.Prefix, error) {
+// wanted lists what public monitors follow and may be looked up.
+func (r *Runner) wanted(ctx context.Context) (sources.Feed, sources.Followed, error) {
 	ms, err := r.meta.Monitors(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, sources.Followed{}, err
 	}
-	var all []netip.Prefix
+	var all sources.Followed
 	for i := range ms {
 		if ms[i].Enabled && ms[i].Kind == Public {
-			all = append(all, ms[i].Config.Prefixes...)
+			x := &run{Runner: r, m: &ms[i], ctx: ctx}
+			if err := x.recall(); err != nil {
+				return nil, sources.Followed{}, err
+			}
+			all.Prefixes = append(all.Prefixes, x.prefixes()...)
+			all.Networks = append(all.Networks, ms[i].Config.Networks...)
 		}
 	}
-	feed, allowed, err := r.out.Feed(ctx, all)
-	slices.SortFunc(allowed, netip.Prefix.Compare)
-	allowed = slices.Compact(allowed)
-	return feed, allowed[:min(len(allowed), maxFollowed)], err
+	feed, may, err := r.out.Feed(ctx, all)
+	may.Prefixes = sources.Outermost(may.Prefixes)
+	may.Prefixes = may.Prefixes[:min(len(may.Prefixes), maxFollowed)]
+	slices.Sort(may.Networks)
+	may.Networks = slices.Compact(may.Networks)
+	return feed, may, err
 }
 
-func (r *Runner) keep(ctx context.Context, feed sources.Feed, prefixes []netip.Prefix) {
+func (r *Runner) keep(ctx context.Context, feed sources.Feed, what sources.Followed) {
 	wait := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		r.log.Info("following public route changes", "source", feed.Info().Name, "prefixes", len(prefixes))
-		err := feed.Follow(ctx, prefixes, r.live.hear)
+		r.log.Info("following public route changes", "source", feed.Info().Name, "prefixes", len(what.Prefixes), "networks", len(what.Networks))
+		err := feed.Follow(ctx, what, r.live.hear)
 		if ctx.Err() != nil {
 			return
 		}
@@ -202,7 +248,12 @@ func (r *Runner) Heard(ctx context.Context, us []sources.PublicUpdate) error {
 			continue
 		}
 		x := &run{Runner: r, m: m, now: time.Now(), ctx: ctx}
-		x.heard()
+		if err := x.recall(); err != nil {
+			return err
+		}
+		if err := x.heard(); err != nil {
+			return err
+		}
 		found = append(found, x.found...)
 	}
 	_, err = r.meta.RecordAnomalies(ctx, found)
@@ -211,8 +262,10 @@ func (r *Runner) Heard(ctx context.Context, us []sources.PublicUpdate) error {
 
 // heard judges what the live feed said last. It is part of the regular check
 // too, so that a finding stays open while vantage points still have the route.
-func (r *run) heard() {
+func (r *run) heard() error {
 	c := &r.m.Config
+	mine := newScope(sources.Followed{Prefixes: r.prefixes(), Networks: c.Networks})
+	fresh := map[uint32]map[netip.Prefix]int{} // Vantage points that see what nobody knew.
 	type offence struct {
 		what   string
 		prefix netip.Prefix
@@ -222,12 +275,25 @@ func (r *run) heard() {
 	r.live.mu.Lock()
 	peers := r.live.peers
 	for k, u := range r.live.routes {
-		i := slices.IndexFunc(c.Prefixes, func(p netip.Prefix) bool { return inside(k.prefix, p) })
-		if i < 0 || r.now.Sub(u.Time) > staleAfter {
+		if r.now.Sub(u.Time) > staleAfter || !mine.holds(&u) {
+			continue
+		}
+		if !u.Withdrawn && len(u.Path) > 0 {
+			origin := u.Path[len(u.Path)-1]
+			if known, ok := r.known[origin]; ok {
+				if _, ok := known[k.prefix]; !ok && r.wants(k.prefix) {
+					if fresh[origin] == nil {
+						fresh[origin] = map[netip.Prefix]int{}
+					}
+					fresh[origin][k.prefix]++
+				}
+			}
+		}
+		if !mine.covers(k.prefix) {
 			continue
 		}
 		if u.Withdrawn {
-			if k.prefix == c.Prefixes[i] {
+			if mine.prefixes[k.prefix] {
 				o := offence{"visibility", k.prefix, 0}
 				seen[o] = append(seen[o], u)
 			}
@@ -267,6 +333,14 @@ func (r *run) heard() {
 		}
 		r.add(title, "", "", o.prefix.String(), details, "live", o.what, o.prefix.String(), strconv.FormatUint(uint64(o.asn), 10))
 	}
+	for asn, ps := range fresh {
+		maps.DeleteFunc(ps, func(_ netip.Prefix, n int) bool { return n < c.MinVantagePoints })
+		if err := r.learn(asn, slices.Collect(maps.Keys(ps)), r.now); err != nil {
+			return err
+		}
+	}
+	r.appeared()
+	return nil
 }
 
 // judge says what is wrong with a public path, and which AS is behind it.

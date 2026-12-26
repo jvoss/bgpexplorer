@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -56,13 +57,23 @@ func (s *Server) registerMonitors(api huma.API) {
 		if err != nil {
 			return nil, s.failure(ctx, err)
 		}
+		known, err := s.meta.MonitorNetworks(ctx, in.ID)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		of := m.Config.Prefixes
+		for _, ps := range known {
+			of = slices.AppendSeq(of, maps.Keys(ps))
+		}
+		of = sources.Outermost(of)
+		of = of[:min(len(of), maxUpdatesOf)]
 		now := time.Now()
 		from := now.Add(-time.Duration(in.Hours) * time.Hour)
 		o := updatesOut{}
-		if o.Items, err = s.routes.OutsideUpdates(ctx, m.Config.Prefixes, from, now.Add(time.Minute), in.Limit); err != nil {
+		if o.Items, err = s.routes.OutsideUpdates(ctx, of, from, now.Add(time.Minute), in.Limit); err != nil {
 			return nil, s.failure(ctx, err)
 		}
-		o.Marks, err = s.routes.OutsideMarks(ctx, m.Config.Prefixes, from, now.Add(time.Minute), 120)
+		o.Marks, err = s.routes.OutsideMarks(ctx, of, from, now.Add(time.Minute), 120)
 		return &out[updatesOut]{o}, s.failure(ctx, err)
 	})
 
@@ -145,6 +156,9 @@ func (s *Server) monitorValues(ctx context.Context, in *struct {
 	vs, err := s.routes.MonitorValues(ctx, in.ID, in.Subject, now.Add(-time.Duration(in.Hours)*time.Hour), now, 120)
 	return items(vs), s.failure(ctx, err)
 }
+
+// maxUpdatesOf bounds the question for a network with very many prefixes.
+const maxUpdatesOf = 200
 
 type updatesOut struct {
 	Items []sources.PublicUpdate   `json:"items"`

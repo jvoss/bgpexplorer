@@ -2,10 +2,12 @@ package monitor_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,15 +151,45 @@ func TestExpectations(t *testing.T) {
 type outside struct {
 	x    sources.PublicPrefix
 	feed chan sources.PublicUpdate
+
+	mu     sync.Mutex
+	list   []sources.Announced
+	seeing map[string]int // Of 100. All others are seen by everybody.
+	asked  map[string]int
+}
+
+func (o *outside) set(f func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	f()
+}
+
+func (o *outside) LookupNetwork(context.Context, uint32) ([]sources.Announced, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.list == nil {
+		return nil, errors.New("away")
+	}
+	return slices.Clone(o.list), nil
 }
 
 func (*outside) Info() sources.SourceInfo { return sources.SourceInfo{Name: "fake", Title: "Fake"} }
 
-func (o *outside) LookupPrefix(context.Context, netip.Prefix) (*sources.PublicPrefix, error) {
-	return &o.x, nil
+func (o *outside) LookupPrefix(_ context.Context, p netip.Prefix) (*sources.PublicPrefix, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.asked == nil {
+		return &o.x, nil
+	}
+	o.asked[p.String()]++
+	x := &sources.PublicPrefix{Prefix: p, Routing: true, Seeing: 100, Total: 100}
+	if n, ok := o.seeing[p.String()]; ok {
+		x.Seeing = n
+	}
+	return x, nil
 }
 
-func (o *outside) Follow(ctx context.Context, _ []netip.Prefix, tell func(sources.PublicUpdate)) error {
+func (o *outside) Follow(ctx context.Context, _ sources.Followed, tell func(sources.PublicUpdate)) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -210,6 +242,149 @@ func TestPublicPrefixes(t *testing.T) {
 	<-done
 }
 
+// The range around a prefix must not hide that the prefix itself is gone.
+func TestNestedPrefixes(t *testing.T) {
+	outer, inner := netip.MustParsePrefix("11.0.0.0/16"), netip.MustParsePrefix("11.0.5.0/24")
+	o := &outside{feed: make(chan sources.PublicUpdate), x: sources.PublicPrefix{Routing: true, Seeing: 10, Total: 10}}
+	l := newLab(t, o)
+	require.NoError(t, l.meta.SetLookupPolicy(t.Context(), &metastore.LookupPolicy{Enabled: []string{"fake"}}, "t"))
+	l.add("public", monitor.Public, config{Prefixes: []netip.Prefix{outer, inner}, MinVisibility: 50})
+	require.Empty(t, l.run(time.Now()))
+	l.follow()
+	for i := range 6 {
+		o.feed <- sources.PublicUpdate{Time: time.Now(), Prefix: inner, Withdrawn: true, Collector: "rrc00", Peer: string(rune('a' + i))}
+	}
+	assert.Eventually(t, func() bool { return slices.Contains(l.open(), "public: 6 vantage points lost 11.0.5.0/24") }, 10*time.Second, 50*time.Millisecond)
+}
+
+// follow listens to the live feed until the test ends.
+func (l *lab) follow() {
+	ctx, cancel := context.WithCancel(l.t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); l.r.Follow(ctx) }()
+	l.t.Cleanup(func() { cancel(); <-done })
+}
+
+// Whoever follows a network hears of prefixes that nobody listed.
+func TestNetworks(t *testing.T) {
+	pfx := netip.MustParsePrefix
+	start := time.Now()
+	listed := func(p string, ago time.Duration) sources.Announced {
+		return sources.Announced{Prefix: pfx(p), Last: start.Add(-ago)}
+	}
+	o := &outside{feed: make(chan sources.PublicUpdate), asked: map[string]int{}, seeing: map[string]int{}}
+	l := newLab(t, o)
+	m := l.add("mine", monitor.Public, config{Networks: []uint32{200}, MinVisibility: 50, MinVantagePoints: 2})
+	require.NoError(t, l.meta.SetLookupPolicy(t.Context(), &metastore.LookupPolicy{Enabled: []string{"fake"}}, "t"))
+	assert.Empty(t, l.run(start))
+	ms, err := l.meta.Monitors(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, ms[0].LastError, "Nobody could say what AS200 announces")
+
+	// What is there at the start is not news. What was gone before is unknown.
+	l.r = monitor.New(l.Store, l.meta, sources.NewSet([]sources.Source{o}, l.meta, prometheus.NewRegistry()), quiet)
+	o.set(func() {
+		o.list = []sources.Announced{listed("11.0.0.0/16", time.Hour), listed("11.0.5.0/24", time.Hour), listed("12.0.0.0/16", 5*24*time.Hour)}
+		o.seeing["11.0.5.0/24"] = 3
+	})
+	assert.Equal(t, []string{"mine: only 3% of Fake vantage points see 11.0.5.0/24"}, l.run(start), "only one of them is hard to see")
+	known := func() []string {
+		t.Helper()
+		ns, err := l.meta.MonitorNetworks(t.Context(), m.ID)
+		require.NoError(t, err)
+		var out []string
+		for p := range ns[200] {
+			out = append(out, p.String())
+		}
+		return out
+	}
+	assert.ElementsMatch(t, []string{"11.0.0.0/16", "11.0.5.0/24"}, known())
+
+	// The live feed tells within seconds. One vantage point can be wrong.
+	l.follow()
+	see := func(p, peer string, path ...uint32) {
+		o.feed <- sources.PublicUpdate{Time: time.Now(), Prefix: pfx(p), Collector: "rrc00", Peer: peer, Path: path}
+	}
+	see("13.0.0.0/24", "a", 5, 200)
+	see("14.0.0.0/24", "a", 5, 200)
+	see("14.0.0.0/24", "b", 6, 200)
+	see("15.0.0.0/24", "a", 5, 201)
+	see("15.0.0.0/24", "b", 6, 201)
+	const news = "mine: the internet now sees 14.0.0.0/24 from AS200"
+	require.Eventually(t, func() bool { return slices.Contains(l.open(), news) }, 10*time.Second, 50*time.Millisecond)
+	assert.ElementsMatch(t, []string{"11.0.0.0/16", "11.0.5.0/24", "14.0.0.0/24"}, known())
+	assert.Contains(t, l.run(start.Add(10*time.Minute)), news)
+	assert.NotContains(t, l.run(start.Add(3*time.Hour)), news, "not news for ever")
+
+	// Lists are remembered for minutes, so a server that starts now reads anew.
+	restart := func() {
+		l.r = monitor.New(l.Store, l.meta, sources.NewSet([]sources.Source{o}, l.meta, prometheus.NewRegistry()), quiet)
+	}
+	restart()
+	o.set(func() {
+		o.list = append(o.list, listed("16.0.0.0/24", time.Hour))
+		o.seeing = map[string]int{"14.0.0.0/24": 0}
+	})
+	assert.ElementsMatch(t, []string{"mine: the internet now sees 16.0.0.0/24 from AS200", "mine: only 0% of Fake vantage points see 14.0.0.0/24"},
+		l.run(start.Add(4*time.Hour)), "also what only the list knows, and what is gone")
+
+	// After a week without it, the network has given a prefix up.
+	restart()
+	o.set(func() { o.list = []sources.Announced{} })
+	l.run(start.Add(8 * 24 * time.Hour))
+	assert.Len(t, known(), 4, "an empty list says nothing")
+	restart()
+	o.set(func() { o.list = []sources.Announced{listed("11.0.0.0/16", -8*24*time.Hour), listed("11.0.5.0/24", 0)} })
+	l.run(start.Add(8*24*time.Hour + time.Minute))
+	assert.ElementsMatch(t, []string{"11.0.0.0/16", "14.0.0.0/24", "16.0.0.0/24"}, known())
+	restart()
+	l.run(start.Add(15 * 24 * time.Hour))
+	assert.NotContains(t, known(), "14.0.0.0/24", "nor is it on the list of two weeks")
+
+	// With prefixes, only what is inside them counts. The change itself is no news.
+	m.Config.Prefixes = []netip.Prefix{pfx("16.0.0.0/8")}
+	_, err = l.meta.SaveMonitor(t.Context(), &m)
+	require.NoError(t, err)
+	restart()
+	later := start.Add(16 * 24 * time.Hour)
+	o.set(func() {
+		o.seeing = map[string]int{"16.0.0.0/8": 0}
+		o.list = []sources.Announced{{Prefix: pfx("16.0.1.0/24"), Last: later}, {Prefix: pfx("17.0.0.0/24"), Last: later}}
+	})
+	assert.Equal(t, []string{"mine: only 0% of Fake vantage points see 16.0.0.0/8"}, l.run(later), "expected, and not there")
+	assert.Equal(t, []string{"16.0.1.0/24"}, known())
+
+	m.Config.Networks = []uint32{201}
+	_, err = l.meta.SaveMonitor(t.Context(), &m)
+	require.NoError(t, err)
+	assert.Empty(t, known())
+}
+
+// The sources are not asked about hundreds of prefixes at once.
+func TestLargeNetworks(t *testing.T) {
+	o := &outside{asked: map[string]int{}, seeing: map[string]int{}}
+	for i := range 1001 {
+		o.list = append(o.list, sources.Announced{Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{11, byte(i / 256), byte(i % 256), 0}), 24), Last: time.Now()})
+	}
+	l := newLab(t, o)
+	require.NoError(t, l.meta.SetLookupPolicy(t.Context(), &metastore.LookupPolicy{Enabled: []string{"fake"}}, "t"))
+	l.add("mine", monitor.Public, config{Networks: []uint32{200}, MinVisibility: 50})
+	l.run(time.Now())
+	ms, err := l.meta.Monitors(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, ms[0].LastError, "more than 1000 prefixes")
+
+	o.list = o.list[:50]
+	o.seeing["11.0.7.0/24"] = 0
+	l.r = monitor.New(l.Store, l.meta, sources.NewSet([]sources.Source{o}, l.meta, prometheus.NewRegistry()), quiet)
+	for i := range 3 {
+		l.run(time.Now().Add(time.Duration(i) * 10 * time.Minute))
+		assert.LessOrEqual(t, len(o.asked), 20*(i+1))
+	}
+	assert.Len(t, o.asked, 50, "each has its turn")
+	assert.Equal(t, []string{"mine: only 0% of Fake vantage points see 11.0.7.0/24"}, l.open(), "the last answer counts until the next")
+}
+
 func TestCheck(t *testing.T) {
 	p := []netip.Prefix{netip.MustParsePrefix("11.0.0.0/16")}
 	for name, m := range map[string]metastore.Monitor{
@@ -225,6 +400,7 @@ func TestCheck(t *testing.T) {
 		"no expectation":    {Kind: monitor.Expect, Config: config{Query: "AS1"}},
 		"bad expectation":   {Kind: monitor.Expect, Config: config{Query: "AS1", Must: "within:x"}},
 		"no prefix":         {Kind: monitor.Public},
+		"no network":        {Kind: monitor.Public, Config: config{Networks: []uint32{0}}},
 		"nothing to check":  {Kind: monitor.Public, Config: config{Prefixes: p}},
 	} {
 		require.Error(t, monitor.Check(&m, search.Lookup{}), name)
