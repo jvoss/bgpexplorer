@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 export KUBECONFIG=$tmp/kubeconfig
 kind() { go run sigs.k8s.io/kind@v0.33.0 "$@"; }
 k() { kubectl -n bgpx "$@"; }
-# shellcheck disable=SC2329 # The trap calls it.
+# shellcheck disable=SC2317,SC2329 # The trap calls it.
 finish() {
   code=$?
   kill ${forward:+"$forward"} 2>/dev/null || true
