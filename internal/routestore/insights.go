@@ -43,7 +43,8 @@ func (o *OwnPrefix) Prefix() netip.Prefix { return netip.PrefixFrom(o.Addr.Unmap
 
 // OwnPrefixes lists what the operator's networks announce, in order. A route
 // without an AS path was made inside the AS of the router that sent it. Private
-// space and what is too specific for the internet are left out.
+// space and what is too specific for the internet are left out. Some keep the
+// internet in a VRF. In one, only an AS path tells ours from what customers have.
 func (s *Store) OwnPrefixes(ctx context.Context, own []ASNs, limit int) ([]OwnPrefix, error) {
 	q := newQuery()
 	hidden := make([]string, 0, len(bogons))
@@ -56,7 +57,7 @@ func (s *Store) OwnPrefixes(ctx context.Context, own []ASNs, limit int) ([]OwnPr
 		FROM rib FINAL WHERE family IN ('ipv4-unicast', 'ipv6-unicast') AND %[2]s AND %[3]s AND prefix_len > 0
 		  AND prefix_len <= if(family = 'ipv4-unicast', 24, 48) AND NOT (%[4]s)
 		GROUP BY family, prefix_addr, prefix_len ORDER BY family, prefix_addr, prefix_len LIMIT %[5]d`,
-		origin, inNet, oneOf(origin, own), strings.Join(hidden, " OR "), limit), q)
+		origin, "rd = '' AND (peer_rd = '' OR notEmpty(as_path_asns))", oneOf(origin, own), strings.Join(hidden, " OR "), limit), q)
 }
 
 // Exported tells which of the prefixes a router passes on to another network.
@@ -69,11 +70,11 @@ func (s *Store) Exported(ctx context.Context, prefixes []netip.Prefix, own []ASN
 		for i, p := range part {
 			in[i] = fmt.Sprintf("(toIPv6(%s), %d)", q.str(mapped(p.Addr()).String()), p.Bits())
 		}
-		rows, err := fetch[struct {
+		rows, err := fetch[struct { // In any VRF, as the internet can be in one.
 			Addr netip.Addr `ch:"prefix_addr"`
 			Len  uint8      `ch:"prefix_len"`
 		}](ctx, s, fmt.Sprintf(`SELECT DISTINCT prefix_addr, prefix_len FROM rib FINAL WHERE family IN ('ipv4-unicast', 'ipv6-unicast') AND %s
-			AND rib LIKE 'adj-out%%' AND NOT %s AND (prefix_addr, prefix_len) IN (%s)`, inNet, oneOf("peer_as", own), strings.Join(in, ", ")), q)
+			AND rib LIKE 'adj-out%%' AND NOT %s AND (prefix_addr, prefix_len) IN (%s)`, "rd = ''", oneOf("peer_as", own), strings.Join(in, ", ")), q)
 		if err != nil {
 			return nil, err
 		}
@@ -194,10 +195,10 @@ type PathUse struct {
 
 // NewPaths lists the different AS paths announced in a window. Paths with sets
 // cannot be checked and are left out.
-func (s *Store) NewPaths(ctx context.Context, from, to time.Time, limit int) ([]PathUse, error) {
+func (s *Store) NewPaths(ctx context.Context, from, to time.Time, only *Mine, limit int) ([]PathUse, error) {
 	q := newQuery()
 	return fetch[PathUse](ctx, s, fmt.Sprintf(`SELECT arrayCompact(as_path_asns) AS asns, any(toString(collector)) AS collector, any(toString(peer_id)) AS peer_id,
 		  uniq(nlri) AS c, arraySort(groupUniqArray(10)(nlri)) AS examples
-		FROM route_events WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 2 AND family IN ('ipv4-unicast', 'ipv6-unicast') AND match(as_path, '^[0-9 ]+$')
-		GROUP BY asns LIMIT %d`, q.stored(from, to), limit), q)
+		FROM route_events WHERE %s AND (%s OR %s) AND withdrawn = 0 AND length(as_path_asns) > 2 AND family IN ('ipv4-unicast', 'ipv6-unicast') AND match(as_path, '^[0-9 ]+$')
+		GROUP BY asns LIMIT %d`, q.stored(from, to), q.mine(only), only.passed(), limit), q)
 }

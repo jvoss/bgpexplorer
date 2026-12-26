@@ -626,6 +626,31 @@ func TestAnomalyKinds(t *testing.T) {
 	assert.Empty(t, as, "what was open is closed")
 	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": true}).Code, 300)
 	assert.True(t, kinds()["rpki-invalid"].Enabled)
+
+	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": true, "scope": "mine"}).Code, 300)
+	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/kinds/rpki-invalid", map[string]any{"enabled": true}).Code, 300)
+	assert.Equal(t, "mine", kinds()["rpki-invalid"].Scope, "it stays when nobody mentions it")
+	assert.True(t, kinds()["rpki-invalid"].Scoped)
+	assert.False(t, kinds()["session-down"].Scoped)
+	assert.Equal(t, 422, e.as(auth.Operator, "PUT", "/anomalies/kinds/session-down", map[string]any{"enabled": true, "scope": "mine"}).Code)
+}
+
+func TestAnomalyScope(t *testing.T) {
+	e := setup(t)
+	a := get[api.ScopeInfo](e, "/anomalies/scope")
+	assert.Equal(t, "all", a.Scope, "nothing is hidden until somebody asks for it")
+	assert.NotNil(t, a.Networks)
+	assert.Less(t, e.as(auth.Operator, "POST", "/as-names/own", map[string]any{"first": 64500, "name": "Us", "ours": true}).Code, 300)
+	body := func(ps ...string) map[string]any { return map[string]any{"scope": "mine", "prefixes": ps} }
+	assert.Equal(t, 403, e.as(auth.Viewer, "PUT", "/anomalies/scope", body("20.0.0.0/8")).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "PUT", "/anomalies/scope", body("::/0")).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "PUT", "/anomalies/scope", body("nonsense")).Code)
+	assert.Less(t, e.as(auth.Operator, "PUT", "/anomalies/scope", body("20.0.0.1/8", "2600::/32")).Code, 300)
+	a = get[api.ScopeInfo](e, "/anomalies/scope")
+	assert.Equal(t, "mine", a.Scope)
+	assert.Equal(t, "[20.0.0.0/8 2600::/32]", fmt.Sprint(a.Prefixes))
+	require.Len(t, a.Networks, 1)
+	assert.EqualValues(t, 64500, a.Networks[0].First)
 }
 
 func TestSuggestionsAndLocations(t *testing.T) {

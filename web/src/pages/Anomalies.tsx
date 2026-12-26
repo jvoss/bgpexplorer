@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useState } from "react";
-import { type Anomaly, call, client, query } from "../lib/api";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { type SubmitEvent, useState } from "react";
+import { type Anomaly, type AnomalyScope, call, client, type KindInfo, query } from "../lib/api";
 import { KIND_GROUPS, KINDS, kindName, NEEDS, type Tone } from "../lib/bgp";
 import { ago, plural, stamp } from "../lib/format";
-import { kindsQuery } from "../lib/queries";
+import { kindsQuery, scopeQuery } from "../lib/queries";
 import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
-import { Choice, Empty, errorText, Finder, Load, Notice, Pager, SelectField, Status } from "../ui/base";
+import { Choice, Empty, errorText, Field, Finder, Load, Notice, Pager, SelectField, Status } from "../ui/base";
 import { RouteLink } from "../ui/route";
 
 export const tone = (severity: string): Tone =>
@@ -92,18 +92,98 @@ function Item({ of: a }: { of: Anomaly }) {
   );
 }
 
+const WHOSE = [
+  ["all", "Everything"],
+  ["mine", "Only my networks"],
+] as const;
+
+/** Whose routes the detectors look at, and which prefixes are ours. */
+function Whose({ of }: { of: AnomalyScope }) {
+  const operator = useCan("operator");
+  const queries = useQueryClient();
+  const [text, setText] = useState(of.prefixes.join("\n"));
+  const prefixes = text.split(/[\s,]+/).filter(Boolean);
+  const save = useMutation({
+    mutationFn: (scope: AnomalyScope["scope"]) =>
+      call(client.PUT("/api/v1/anomalies/scope", { body: { scope, prefixes } })),
+    onSuccess: () => queries.invalidateQueries(),
+  });
+  const submit = (e: SubmitEvent) => {
+    e.preventDefault();
+    save.mutate(of.scope);
+  };
+  const nothing = of.networks.length === 0 && of.prefixes.length === 0;
+  return (
+    <form className="whose" onSubmit={submit}>
+      <h2>Whose routes to watch</h2>
+      {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
+      {operator ? (
+        <Choice label="Whose routes to watch" value={of.scope} options={WHOSE} onChange={(v) => save.mutate(v)} />
+      ) : (
+        <p>{WHOSE.find(([v]) => v === of.scope)?.[1]}</p>
+      )}
+      <p className="hint">
+        With only your networks, routes of others raise nothing. If somebody else announces a prefix of yours, or a part
+        of it, you still hear of that. Checks of your own routers and sessions always run.
+      </p>
+      {of.scope === "mine" && nothing && (
+        <Notice tone="warning">Nothing is marked as yours yet, so these checks find nothing.</Notice>
+      )}
+      <h3>My AS numbers</h3>
+      <p>
+        {of.networks.length === 0
+          ? "None yet"
+          : of.networks
+              .map(
+                (n) => (n.first === n.last ? `AS${n.first}` : `AS${n.first} to AS${n.last}`) + (n.name && ` ${n.name}`),
+              )
+              .join(", ")}
+        . <Link to="/as-names">Mark them under AS names</Link>
+      </p>
+      <p className="hint">Whatever they announce counts as yours.</p>
+      <Field
+        label="My other prefixes"
+        hint="One prefix per line. Add what is yours but announced by another AS, such as space of customers. Smaller prefixes inside them count too"
+      >
+        {(id, describedBy) => (
+          <textarea
+            id={id}
+            aria-describedby={describedBy}
+            rows={4}
+            className="addr"
+            value={text}
+            disabled={!operator}
+            placeholder={"198.51.100.0/22\n2001:db8::/32"}
+            onChange={(e) => setText(e.target.value)}
+          />
+        )}
+      </Field>
+      {operator && (
+        <div className="actions start">
+          <button type="submit" className="primary" disabled={save.isPending || prefixes.join() === of.prefixes.join()}>
+            Save prefixes
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 /** Chooses what the detectors look for. */
 function Watched() {
+  const scope = useQuery(scopeQuery);
   const operator = useCan("operator");
   const queries = useQueryClient();
   const kinds = useQuery(kindsQuery);
   const turn = useMutation({
-    mutationFn: ({ kind, enabled }: { kind: string; enabled: boolean }) =>
-      call(client.PUT("/api/v1/anomalies/kinds/{kind}", { params: { path: { kind } }, body: { enabled } })),
+    mutationFn: ({ kind, ...body }: Pick<KindInfo, "kind" | "enabled"> & Partial<Pick<KindInfo, "scope">>) =>
+      call(client.PUT("/api/v1/anomalies/kinds/{kind}", { params: { path: { kind } }, body })),
     onSuccess: () => queries.invalidateQueries(),
   });
   return (
     <section>
+      <Load of={scope}>{(s) => <Whose key={s.prefixes.join()} of={s} />}</Load>
+      <h2>What to watch</h2>
       <p>Turning a kind off resolves its open anomalies and stops its alerts. Changes apply within half a minute.</p>
       {turn.error !== null && <Notice tone="critical">{errorText(turn.error)}</Notice>}
       <Load of={kinds}>
@@ -116,19 +196,38 @@ function Watched() {
                   const info = l.items.find((x) => x.kind === k);
                   if (info === undefined) return null;
                   return (
-                    <label key={k}>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        checked={info.enabled}
-                        disabled={!operator || turn.isPending}
-                        onChange={(e) => turn.mutate({ kind: k, enabled: e.target.checked })}
-                      />
-                      <span>
-                        {kindName(k)}
-                        <span className="hint">{NEEDS[info.needs ?? ""] ?? KINDS[k]?.help}</span>
-                      </span>
-                    </label>
+                    <div key={k}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={info.enabled}
+                          disabled={!operator || turn.isPending}
+                          onChange={(e) => turn.mutate({ kind: k, enabled: e.target.checked })}
+                        />
+                        <span>
+                          {kindName(k)}
+                          <span className="hint">{NEEDS[info.needs ?? ""] ?? KINDS[k]?.help}</span>
+                        </span>
+                      </label>
+                      {info.scoped && info.enabled && (
+                        <select
+                          aria-label={`Whose routes for ${kindName(k)}`}
+                          value={info.scope}
+                          disabled={!operator || turn.isPending}
+                          onChange={(e) =>
+                            turn.mutate({ kind: k, enabled: true, scope: e.target.value as KindInfo["scope"] })
+                          }
+                        >
+                          <option value="">As set above</option>
+                          {WHOSE.map(([v, name]) => (
+                            <option key={v} value={v}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
                   );
                 })}
               </fieldset>

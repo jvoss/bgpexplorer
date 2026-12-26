@@ -338,7 +338,7 @@ func TestAnalytics(t *testing.T) {
 	_, err = s.Distribution(ctx, "nope", "", "", 5)
 	require.Error(t, err)
 
-	fl, err := s.Flappers(ctx, now.Add(-time.Second), 3, 10)
+	fl, err := s.Flappers(ctx, now.Add(-time.Second), 3, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, fl, 1)
 	assert.Equal(t, uint64(6), fl[0].Changes)
@@ -572,7 +572,7 @@ func TestSessionResetsAreNotFlapping(t *testing.T) {
 		f.Announce(when, "ipv4-unicast", "", "10.0.0.0/24")
 		require.NoError(t, s.Sweep(ctx, []routestore.Sweep{{Collector: "col-1", PeerID: "p", Before: i + 2, Seq: uint64(when.Add(time.Second / 2).UnixNano())}}, false))
 	}
-	fl, err := s.Flappers(ctx, at.Add(-time.Minute), 3, 10)
+	fl, err := s.Flappers(ctx, at.Add(-time.Minute), 3, nil, 10)
 	require.NoError(t, err)
 	assert.Empty(t, fl, "the session flaps, not the route")
 }
@@ -604,7 +604,7 @@ func TestWhatKeepsChanging(t *testing.T) {
 			f.Withdraw(when, "ipv4-unicast", "", "10.3.0.0/24")
 		}
 	}
-	fl, err := s.Flappers(t.Context(), at.Add(-time.Minute), 3, 10)
+	fl, err := s.Flappers(t.Context(), at.Add(-time.Minute), 3, nil, 10)
 	require.NoError(t, err)
 	require.Len(t, fl, 4)
 	got := map[string]routestore.Flapper{}

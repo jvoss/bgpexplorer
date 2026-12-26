@@ -126,7 +126,7 @@ func (d *Detector) paths(ctx context.Context, p *pass) error {
 	if d.rpki.ASPAs() == 0 {
 		return nil
 	}
-	ps, err := d.routes.NewPaths(ctx, p.from, p.to, pathCap)
+	ps, err := d.routes.NewPaths(ctx, p.from, p.to, p.only(KindPathInvalid), pathCap)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (d *Detector) unassigned(ctx context.Context, p *pass) error {
 	if d.bogons.Len() == 0 {
 		return nil
 	}
-	pairs, err := d.routes.OriginPairs(ctx, p.from, p.to, 500000)
+	pairs, err := d.routes.OriginPairs(ctx, p.from, p.to, p.only(KindUnassigned), 500000)
 	if err != nil {
 		return err
 	}

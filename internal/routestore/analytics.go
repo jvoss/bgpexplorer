@@ -229,7 +229,7 @@ var carried = []struct{ name, columns string }{
 // Flappers ranks destinations by number of changes since a time.
 // A session reset withdraws and announces every route once. That says nothing
 // about the route, so it does not count.
-func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, limit int) ([]Flapper, error) {
+func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, only *Mine, limit int) ([]Flapper, error) {
 	q := newQuery()
 	t := q.u64(nanos(since))
 	const view = "family, nlri, rd, collector, peer_id, path_id"
@@ -237,10 +237,10 @@ func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64
 		  uniqExact(view) AS peers, max(m) AS last
 		FROM (SELECT family, nlri, rd, uniqExact(session_id) - 1 AS resets, toInt64(count()) - 2 * resets AS n,
 		        toInt64(countIf(withdrawn = 1)) - resets AS w, max(ts) AS m,
-		        any((router_name, rib, peer_addr, peer_rd)) AS view
+		        any((router_name, rib, peer_addr, peer_rd)) AS view, max(%s) AS wanted
 		      FROM route_events WHERE seq >= %s
 		      GROUP BY %s HAVING n >= %s)
-		GROUP BY family, nlri, rd ORDER BY changes DESC, nlri LIMIT %d`, t, view, q.u64(minChanges), limit)
+		GROUP BY family, nlri, rd HAVING max(wanted) ORDER BY changes DESC, nlri LIMIT %d`, q.mine(only), t, view, q.u64(minChanges), limit)
 	hashes, names := "", ""
 	for i, a := range carried {
 		if i > 0 {

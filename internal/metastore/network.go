@@ -612,13 +612,14 @@ func (s *Store) RecordAnomalies(ctx context.Context, as []Anomaly) (int, error) 
 type AnomalyKind struct {
 	Kind      string     `db:"kind" json:"kind"`
 	Enabled   bool       `db:"enabled" json:"enabled"`
+	Scope     string     `db:"scope" json:"scope" enum:",all,mine" doc:"Whose routes it looks at. Empty means what the scope for all kinds says"`
 	UpdatedBy string     `db:"updated_by" json:"updated_by,omitempty"`
 	UpdatedAt *time.Time `db:"updated_at" json:"updated_at,omitempty"`
 }
 
 // AnomalyKinds lists the switches that somebody touched. All others are on.
 func (s *Store) AnomalyKinds(ctx context.Context) ([]AnomalyKind, error) {
-	return collect[AnomalyKind](ctx, s, "SELECT kind, enabled, updated_by, updated_at FROM anomaly_kinds ORDER BY kind")
+	return collect[AnomalyKind](ctx, s, "SELECT kind, enabled, scope, updated_by, updated_at FROM anomaly_kinds ORDER BY kind")
 }
 
 // SetAnomalyKind turns a kind on or off. Turning it off closes what is open.

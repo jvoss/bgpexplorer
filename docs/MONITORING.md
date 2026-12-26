@@ -23,6 +23,16 @@ that lack data, such as RPKI, say so and stay quiet.
 - **VPN and EVPN:** route targets of different customers on one distinguisher,
   unknown route targets, duplicate addresses, moving MAC addresses.
 
+**Only your own networks.** Whoever carries the whole internet table also sees
+every leak and flap of others. Under **Anomalies**, **Choose what to watch** has a
+switch to look only at your networks. Yours is what your AS numbers announce, which
+you mark under **AS names**, and the prefixes that you list there. It does not
+matter who announces them, so a hijack of yours still shows. Each kind can also
+have a scope of its own. Sessions, routers, table sizes, filters, VRFs and EVPN are
+always watched, because they are about your own equipment. Narrowing the scope
+resolves what is open about others. Where an anomaly has more routes than it
+lists, it stays open for up to a day, because one of yours may be among them.
+
 An anomaly that lasts, such as a lost session, resolves by itself when it is
 over. One that marks an event, such as a changed origin, stays open for a day.
 While a check cannot run, for example because the database is away, what it

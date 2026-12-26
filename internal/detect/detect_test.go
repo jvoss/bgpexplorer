@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -414,4 +415,115 @@ func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {
 	roas(`{"asn":1,"prefix":"20.2.0.0/16"}`)
 	got = titles(now.Add(12 * time.Minute))
 	assert.Equal(t, "Your prefix 20.1.0.0/16 has lost its ROA", got[detect.KindOwnUncovered])
+}
+
+// Whoever looks only at their own networks hears nothing of others.
+func TestScope(t *testing.T) {
+	l := newLab(t)
+	l.cfg.FlapChanges = 5
+	require.NoError(t, l.meta.SaveASRanges(t.Context(), []metastore.ASRange{{First: 100, Last: 100, Name: "Us", Ours: true}}, false))
+	require.NoError(t, l.rpki.Load(strings.NewReader(`{"roas":[{"asn":1,"prefix":"40.0.0.0/8","maxLength":8}],"aspas":[{"customer":10,"providers":[1]},{"customer":30,"providers":[1,2]},{"customer":1,"providers":[0]},{"customer":2,"providers":[0]}]}`)))
+	require.NoError(t, l.space.Load(strings.NewReader("5.5.0.0/16")))
+	old, now := time.Now().Add(-5*time.Hour), time.Now().Add(-time.Minute)
+	path := func(as ...uint32) func(*pb.Route, *pb.Attributes) {
+		return testdb.Path(strings.Trim(fmt.Sprint(as), "[]"), as...)
+	}
+	// Ours by its origin, ours by the list, and of others.
+	l.Announce(old, v4, "", "11.0.0.0/16", path(100, 3356, 100)) // Our number is also in front of every path.
+	l.Announce(old, v4, "", "12.0.0.0/16", path(100, 3356, 700))
+	l.Announce(old, v4, "", "13.0.0.0/16", path(100, 3356, 800))
+	for _, p := range []string{"11.0", "12.0", "13.0"} {
+		l.Announce(now, v4, "", p+".0.0/16", path(100, 3356, 666))
+		l.Announce(now, v4, "", p+".7.0/24", path(100, 3356, 667))
+	}
+	for i, p := range []string{"11", "12", "13"} {
+		l.Announce(now, v4, "", p+".1.0.0/16", path(3356, 9000+uint32(i), 1299, 5))
+		l.Announce(now, v4, "", p+".2.0.0/16", path(100, 2, 30, 1, 10))
+	}
+	l.Announce(now, v4, "", "11.0.8.0/24", path(100, 701))           // Our customer has a part of ours.
+	l.Announce(now, v4, "", "14.0.0.0/16", path(3356, 100, 1299, 5)) // We leak.
+	l.Announce(now, v4, "", "40.1.0.0/16", path(3356, 100))
+	l.Announce(now, v4, "", "40.2.0.0/16", path(3356, 101))
+	l.Announce(now, v4, "", "5.5.1.0/24", path(3356, 101))
+	l.Announce(now, v4, "", "10.1.0.0/16", path(3356, 101)) // About our filters.
+	for i := range uint32(12) {
+		at := time.Now().Add(-2*time.Minute + time.Duration(i)*time.Second)
+		for n, p := range []string{"12.3.0.0/16", "13.3.0.0/16"} {
+			l.Announce(at, v4, "", p, path(3356, 50+i, 5))
+			l.Announce(at, v4, "", fmt.Sprintf("%d.4.0.0/16", 12+n), path(3356, 5), func(_ *pb.Route, a *pb.Attributes) { a.Med = &i })
+		}
+		if i%2 == 0 { // A withdrawal has no path, which does not make it ours.
+			l.Announce(at, v4, "", "13.5.0.0/16", path(3356, 5))
+		} else {
+			l.Withdraw(at, v4, "", "13.5.0.0/16")
+		}
+		l.Announce(at, "vpnv4", "65000:1", "10.9.0.0/16", path(50+i, 5))
+	}
+	d := detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	open := func(at time.Time) []string {
+		t.Helper()
+		require.NoError(t, d.Run(t.Context(), at))
+		as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 100})
+		require.NoError(t, err)
+		var out []string
+		for _, a := range as {
+			out = append(out, a.Kind+" "+strings.Fields(a.NLRI + " " + a.Title)[0]+" "+a.Title)
+		}
+		return out
+	}
+	has := func(all []string, kind, what string) bool {
+		return slices.ContainsFunc(all, func(s string) bool { return strings.HasPrefix(s, kind+" ") && strings.Contains(s, what) })
+	}
+	mine := []netip.Prefix{netip.MustParsePrefix("11.0.0.0/8"), netip.MustParsePrefix("12.0.0.0/8")}
+	type want struct{ kind, what string }
+	ours := []want{
+		{detect.KindOriginChange, "11.0.0.0/16"}, {detect.KindOriginChange, "12.0.0.0/16"}, {detect.KindSubPrefix, "11.0.7.0/24"}, {detect.KindSubPrefix, "12.0.7.0/24"},
+		{detect.KindRouteLeak, "AS9000,"}, {detect.KindRouteLeak, "AS9001,"}, {detect.KindRouteLeak, "AS100,"}, {detect.KindRPKIInvalid, "AS100 "},
+		{detect.KindFlapping, "12.3.0.0/16"}, {detect.KindNoise, "12.4.0.0/16"}, {detect.KindFlapping, "10.9.0.0/16"},
+		{detect.KindHygiene, "rr1"}, {detect.KindPathInvalid, "AS30"},
+	}
+	others := []want{
+		{detect.KindOriginChange, "13.0.0.0/16"}, {detect.KindSubPrefix, "13.0.7.0/24"}, {detect.KindRouteLeak, "AS9002,"}, {detect.KindRPKIInvalid, "AS101 "},
+		{detect.KindFlapping, "13.3.0.0/16"}, {detect.KindNoise, "13.4.0.0/16"}, {detect.KindFlapping, "13.5.0.0/16"}, {detect.KindUnassigned, "AS101 "},
+	}
+	expect := func(all []string, ws []want, yes bool) {
+		t.Helper()
+		for _, w := range ws {
+			assert.Equal(t, yes, has(all, w.kind, w.what), "%s %s in\n%s", w.kind, w.what, strings.Join(all, "\n"))
+		}
+	}
+	all := open(soon())
+	expect(all, ours, true)
+	assert.False(t, has(all, detect.KindSubPrefix, "11.0.8.0/24"))
+	expect(all, others, true)
+
+	// Narrowing it closes what is about others, and finds no more of that.
+	require.NoError(t, l.meta.SetAnomalyScope(t.Context(), metastore.ScopeMine, mine, "me"))
+	all = open(soon())
+	expect(all, ours, true)
+	expect(all, others, false)
+
+	// The same without anything found before.
+	as, err := l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Limit: 100})
+	require.NoError(t, err)
+	for _, a := range as {
+		_, err := l.meta.UpdateAnomaly(t.Context(), a.ID, "resolved", "", "me")
+		require.NoError(t, err)
+	}
+	d = detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	all = open(soon())
+	expect(all, ours, true)
+	expect(all, others, false)
+
+	as, err = l.meta.Anomalies(t.Context(), metastore.AnomalyFilter{Status: "open", Kind: detect.KindPathInvalid, Limit: 9})
+	require.NoError(t, err)
+	require.Len(t, as, 1)
+	assert.Contains(t, string(as[0].Details), `["11.2.0.0/16", "12.2.0.0/16"]`, "it counts only our routes")
+
+	// One kind can look further than the others.
+	require.NoError(t, l.meta.LimitAnomalyKind(t.Context(), detect.KindFlapping, metastore.ScopeAll, "me"))
+	d = detect.New(l.Store, l.meta, l.rpki, &l.space, l.cfg, quiet)
+	all = open(soon())
+	expect(all, []want{{detect.KindFlapping, "13.3.0.0/16"}}, true)
+	expect(all, []want{{detect.KindNoise, "13.4.0.0/16"}, {detect.KindRouteLeak, "AS9002,"}}, false)
 }

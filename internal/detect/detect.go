@@ -118,11 +118,12 @@ type Detector struct {
 	last   map[string]time.Time // When each check looked last.
 	egress egressMemory
 	own    ownMemory
+	tidied time.Time // Up to which change of the scope.
 }
 
 // New returns a detector.
 func New(r *routestore.Store, m *metastore.Store, v *rpki.Validator, b *bogons.Set, cfg Config, log *slog.Logger) *Detector {
-	return &Detector{routes: r, meta: m, rpki: v, bogons: b, cfg: cfg, log: log, last: map[string]time.Time{}}
+	return &Detector{routes: r, meta: m, rpki: v, bogons: b, cfg: cfg, log: log, last: map[string]time.Time{}, tidied: time.Now().Add(-5 * time.Minute)}
 }
 
 type check struct {
@@ -138,6 +139,8 @@ type pass struct {
 	peers    map[string]metastore.Peer
 	found    []metastore.Anomaly
 	off      map[string]bool
+	narrowed []string         // Kinds that look only at...
+	mine     *routestore.Mine // ...these routes.
 }
 
 func (p *pass) add(a metastore.Anomaly, details map[string]any, id ...string) {
@@ -198,6 +201,10 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 		p.off[k.Kind] = !k.Enabled
 	}
 	var errs []error
+	changed, unclear := d.narrow(ctx, p, kinds)
+	if unclear != nil {
+		errs = append(errs, fmt.Errorf("whose routes to look at: %w", unclear))
+	}
 	var looked []string // Kinds that somebody looked for.
 	var done []string
 	for _, c := range []check{
@@ -220,6 +227,9 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 	} {
 		if !slices.ContainsFunc(c.kinds, func(k string) bool { return !p.off[k] }) {
 			continue
+		}
+		if unclear != nil && slices.ContainsFunc(c.kinds, func(k string) bool { return slices.Contains(Scoped, k) }) {
+			continue // Rather later than about everybody.
 		}
 		p.from = p.to.Add(-catchUp)
 		if t, ok := d.last[c.name]; ok {
@@ -245,6 +255,13 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 	for _, name := range done {
 		d.last[name] = p.to
 	}
+	if unclear == nil && changed.After(d.tidied) {
+		if err := d.tidy(ctx, p); err != nil {
+			errs = append(errs, err)
+		} else {
+			d.tidied = changed
+		}
+	}
 	// Of what nobody could look for, nobody knows whether it is over.
 	over := slices.DeleteFunc(slices.Clone(ongoing), func(k string) bool { return !slices.Contains(looked, k) })
 	return errors.Join(append(errs, d.meta.ResolveQuiet(ctx, over, ongoingQuiet), d.meta.ResolveQuiet(ctx, events, eventQuiet))...)
@@ -261,7 +278,7 @@ func later(a, b time.Time) time.Time {
 }
 
 func (d *Detector) origins(ctx context.Context, p *pass) error {
-	changes, err := d.routes.NewOrigins(ctx, p.from, p.to)
+	changes, err := d.routes.NewOrigins(ctx, p.from, p.to, p.only(KindOriginChange))
 	if err != nil {
 		return err
 	}
@@ -269,7 +286,11 @@ func (d *Detector) origins(ctx context.Context, p *pass) error {
 		d.originChange(p, &changes[i], KindOriginChange,
 			fmt.Sprintf("%s is now originated by AS%d, previously %s", changes[i].Prefix(), changes[i].Origin, asList(changes[i].Known)))
 	}
-	specifics, err := d.routes.NewSpecifics(ctx, p.from, p.to)
+	own, err := OwnNetworks(ctx, d.meta)
+	if err != nil {
+		return err
+	}
+	specifics, err := d.routes.NewSpecifics(ctx, p.from, p.to, own, p.only(KindSubPrefix))
 	if err != nil {
 		return err
 	}
@@ -317,7 +338,7 @@ func (d *Detector) invalid(ctx context.Context, p *pass) error {
 	if n, _ := d.rpki.Status(); n == 0 {
 		return nil
 	}
-	pairs, err := d.routes.OriginPairs(ctx, p.from, p.to, 500000)
+	pairs, err := d.routes.OriginPairs(ctx, p.from, p.to, p.only(KindRPKIInvalid), 500000)
 	if err != nil {
 		return err
 	}
@@ -366,7 +387,7 @@ func some(names map[string]bool) []string {
 }
 
 func (d *Detector) leaks(ctx context.Context, p *pass) error {
-	ls, err := d.routes.Leaks(ctx, p.from, p.to, d.cfg.TransitFree)
+	ls, err := d.routes.Leaks(ctx, p.from, p.to, d.cfg.TransitFree, p.only(KindRouteLeak))
 	for _, l := range ls {
 		p.add(metastore.Anomaly{Kind: KindRouteLeak, Severity: Critical, Collector: l.Collector, PeerID: l.PeerID,
 			Title: fmt.Sprintf("Route leak by AS%d, between two of the largest networks", l.Leaker)},
@@ -426,7 +447,14 @@ func listed(names []string) string {
 // flapping reports routes that keep changing. Those that only change what they
 // carry, such as communities, move no traffic but keep every router busy.
 func (d *Detector) flapping(ctx context.Context, p *pass) error {
-	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, 5*manyRoutes)
+	if a, b := p.only(KindFlapping), p.only(KindNoise); a != b {
+		return errors.Join(d.unstable(ctx, p, a, KindFlapping), d.unstable(ctx, p, b, KindNoise))
+	}
+	return d.unstable(ctx, p, p.only(KindFlapping), KindFlapping, KindNoise)
+}
+
+func (d *Detector) unstable(ctx context.Context, p *pass, only *routestore.Mine, kinds ...string) error {
+	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, only, 5*manyRoutes)
 	minutes := int(d.cfg.FlapWindow.Minutes())
 	n := map[string]int{}
 	for _, f := range fs {
@@ -438,7 +466,7 @@ func (d *Detector) flapping(ctx context.Context, p *pass) error {
 			a.Title = fmt.Sprintf("%s had its %s changed %d times in %d minutes without a new path", plain(f.NLRI), listed(f.Attributes), f.SamePath, minutes)
 			details = map[string]any{"changes": f.Changes, "changes_without_a_new_path": f.SamePath, "changing": f.Attributes, "peers": f.Peers}
 		}
-		if n[a.Kind]++; n[a.Kind] <= manyRoutes {
+		if n[a.Kind]++; n[a.Kind] <= manyRoutes && slices.Contains(kinds, a.Kind) {
 			p.add(a, details, f.Family, f.RD, f.NLRI)
 		}
 	}

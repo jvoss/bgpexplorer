@@ -47,6 +47,7 @@ export type Neighborhood = Schemas["NeighborUse"];
 export type PeeringCandidate = Schemas["PeeringCandidate"];
 export type ASRange = Schemas["ASRange"];
 export type KindInfo = Schemas["KindInfo"];
+export type AnomalyScope = Schemas["ScopeInfo"];
 export type Me = Schemas["Me"];
 export type Person = Schemas["Person"];
 export type Group = Schemas["Group"];

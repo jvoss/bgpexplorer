@@ -327,11 +327,21 @@ CREATE INDEX anomalies_recent ON anomalies (last_seen DESC, id DESC);
 CREATE TABLE anomaly_kinds (
     kind       text PRIMARY KEY,
     enabled    boolean NOT NULL,
+    scope      text NOT NULL DEFAULT '' CHECK (scope IN ('', 'all', 'mine')), -- Empty means what anomaly_scope says.
     updated_by text NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 -- Many networks use several exits for each location on purpose.
 INSERT INTO anomaly_kinds (kind, enabled, updated_by) VALUES ('location-outlier', false, '');
+
+-- Whose routes the detectors look at. Without a row, everybody's.
+CREATE TABLE anomaly_scope (
+    one        boolean PRIMARY KEY DEFAULT true CHECK (one),
+    scope      text NOT NULL CHECK (scope IN ('all', 'mine')),
+    prefixes   cidr[] NOT NULL,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- Conditions that people define. What they find becomes anomalies.
 CREATE TABLE monitors (
@@ -569,6 +579,7 @@ CREATE TRIGGER live AFTER UPDATE ON collector_joining FOR EACH STATEMENT EXECUTE
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON peers FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_scope FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');

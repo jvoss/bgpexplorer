@@ -405,6 +405,10 @@ describe("anomalies", () => {
     await user.click(screen.getByRole("switch", { name: /^RPKI invalid/ }));
     expect(await screen.findByText("Broken.")).toBeInTheDocument();
     expect(last("PUT").body).toEqual({ enabled: false });
+    on("PUT /anomalies/kinds/route-flapping", undefined);
+    await choose(user, "Whose routes for Route flapping", "Only my networks");
+    await waitFor(() => expect(last("PUT").body).toEqual({ enabled: true, scope: "mine" }));
+    expect(screen.queryByLabelText("Whose routes for Session down")).not.toBeInTheDocument();
     await press(user, "Done");
     on("GET /anomalies", { items: [] });
     await press(user, "Resolved");
@@ -413,6 +417,42 @@ describe("anomalies", () => {
     await waitFor(() => expect(last("GET").query.get("kind")).toBe("route-leak"));
     await press(user, "Open");
     expect(await screen.findByText("No anomaly matches")).toBeInTheDocument();
+  });
+});
+
+describe("whose routes to watch", () => {
+  test("is everybody's until somebody narrows it", async () => {
+    on("GET /anomalies/scope", { scope: "all", prefixes: [], networks: [] });
+    on("PUT /anomalies/scope", undefined);
+    const { user } = await open("/anomalies");
+    await press(user, "Choose what to watch");
+    await user.type(await screen.findByLabelText("My other prefixes"), "198.51.100.0/22, 2001:db8::/32");
+    await press(user, "Save prefixes");
+    await waitFor(() =>
+      expect(last("PUT").body).toEqual({ scope: "all", prefixes: ["198.51.100.0/22", "2001:db8::/32"] }),
+    );
+    on("GET /anomalies/scope", { scope: "mine", prefixes: [], networks: [] });
+    await press(user, "Only my networks");
+    await waitFor(() => expect(last("PUT").body).toMatchObject({ scope: "mine" }));
+    expect(await screen.findByText(/Nothing is marked as yours yet/)).toBeInTheDocument();
+    on("PUT /anomalies/scope", refuse(422, "That is not a prefix."));
+    await press(user, "Everything");
+    expect(await screen.findByText("That is not a prefix.")).toBeInTheDocument();
+  });
+  test("names what is ours, and only operators change it", async () => {
+    as("viewer");
+    const as64500 = { id: 1, first: 64500, last: 64500, name: "Us", description: "", ours: true, updated_at: "" };
+    on("GET /anomalies/scope", {
+      scope: "mine",
+      prefixes: ["198.51.100.0/22"],
+      networks: [as64500, { ...as64500, first: 65000, last: 65010, name: "" }],
+    });
+    const { user } = await open("/anomalies");
+    await press(user, "Choose what to watch");
+    expect(await screen.findByText(/AS64500 Us, AS65000 to AS65010/)).toBeInTheDocument();
+    expect(screen.getByLabelText("My other prefixes")).toHaveValue("198.51.100.0/22");
+    expect(screen.queryByRole("button", { name: "Save prefixes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Everything" })).not.toBeInTheDocument();
   });
 });
 

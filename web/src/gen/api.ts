@@ -397,10 +397,34 @@ export interface paths {
         };
         get?: never;
         /**
-         * Turn a kind of anomaly on or off. Turning it off resolves the open ones
+         * Turn a kind of anomaly on or off, or say whose routes it looks at. Turning it off resolves the open ones
          * @description Requires the operator role.
          */
         put: operations["switch-anomaly-kind"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/anomalies/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whose routes the detectors look at
+         * @description Requires the viewer role.
+         */
+        get: operations["anomaly-scope"];
+        /**
+         * Look at every route, or only at those of your own networks. Narrowing it resolves the open anomalies about others
+         * @description Requires the operator role.
+         */
+        put: operations["set-anomaly-scope"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2991,6 +3015,13 @@ export interface components {
              * @enum {string}
              */
             needs?: "rpki" | "aspa" | "unassigned";
+            /**
+             * @description Whose routes it looks at. Empty means what the scope for all kinds says
+             * @enum {string}
+             */
+            scope: "" | "all" | "mine";
+            /** @description Whether it can be limited to your own networks. The others are about your own routers in any case */
+            scoped: boolean;
             /** Format: date-time */
             updated_at?: string;
             updated_by?: string;
@@ -4446,6 +4477,17 @@ export interface components {
             /** @enum {string} */
             source: "anomaly" | "session" | "route";
         };
+        ScopeInfo: {
+            /** @description Your AS numbers: those marked as such, or else those that your routers use */
+            networks: components["schemas"]["ASRange"][];
+            /** @description Prefixes and ranges of yours, besides those that your AS numbers announce */
+            prefixes: string[];
+            /** @enum {string} */
+            scope: "all" | "mine";
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+        };
         Selector: {
             /** @description anomaly: open, acknowledged, resolved. session: up, down. route: announce, withdraw */
             events?: string[];
@@ -4462,6 +4504,11 @@ export interface components {
             query?: string;
             /** @description Router names, for session and route events */
             routers?: string[];
+        };
+        "Set-anomaly-scopeRequest": {
+            prefixes: string[];
+            /** @enum {string} */
+            scope: "all" | "mine";
         };
         "Set-collector-joiningRequest": {
             enabled: boolean;
@@ -4585,6 +4632,11 @@ export interface components {
         };
         "Switch-anomaly-kindRequest": {
             enabled: boolean;
+            /**
+             * @description Whose routes it looks at. Empty means what the scope for all kinds says. Left out, it stays
+             * @enum {string}
+             */
+            scope?: "" | "all" | "mine";
         };
         TallyBucket: {
             /**
@@ -6506,6 +6558,129 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Switch-anomaly-kindRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "anomaly-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeInfo"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-anomaly-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Set-anomaly-scopeRequest"];
             };
         };
         responses: {

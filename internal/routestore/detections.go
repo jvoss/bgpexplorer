@@ -64,7 +64,7 @@ func announced(q *query, from, to time.Time) string {
 
 // NewOrigins finds known prefixes announced by an AS that never announced them
 // before.
-func (s *Store) NewOrigins(ctx context.Context, from, to time.Time) ([]OriginChange, error) {
+func (s *Store) NewOrigins(ctx context.Context, from, to time.Time, only *Mine) ([]OriginChange, error) {
 	q := newQuery()
 	a := announced(q, from, to)
 	sql := fmt.Sprintf(`WITH a AS (%s),
@@ -77,17 +77,20 @@ func (s *Store) NewOrigins(ctx context.Context, from, to time.Time) ([]OriginCha
 		       a.collector AS collector, a.peer_id AS peer_id, a.prefix_addr AS parent_addr, a.prefix_len AS parent_len,
 		       arraySort(arrayFilter((o, f) -> f < a.started - %d, h.o, h.f)) AS known
 		FROM a INNER JOIN h ON a.family = h.family AND a.prefix_addr = h.prefix_addr AND a.prefix_len = h.prefix_len
-		WHERE notEmpty(known) AND NOT has(known, a.origin) AND h.f[indexOf(h.o, a.origin)] >= a.started
-		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), detectionLimit)
+		WHERE notEmpty(known) AND NOT has(known, a.origin) AND h.f[indexOf(h.o, a.origin)] >= a.started AND %s
+		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), q.touches(only), detectionLimit)
 	return fetch[OriginChange](ctx, s, sql, q)
 }
 
 // NewSpecifics finds new prefixes inside a known prefix whose origin is not in
 // the new path. A customer announcing part of its provider's block through
-// that provider has the provider in the path and is not reported.
-func (s *Store) NewSpecifics(ctx context.Context, from, to time.Time) ([]OriginChange, error) {
+// that provider has the provider in the path and is not reported. The operator's
+// own networks in front of a path say nothing, unless the origin comes next.
+func (s *Store) NewSpecifics(ctx context.Context, from, to time.Time, own []ASNs, only *Mine) ([]OriginChange, error) {
 	q := newQuery()
 	a := announced(q, from, to)
+	through := beyond("m.asns", own)
+	through = "argMax(if(length(" + through + ") > 1, " + through + ", m.asns), m.n)"
 	sql := fmt.Sprintf(`WITH a AS (%s),
 		seen AS (SELECT family, prefix_addr, prefix_len, min(first_seen) AS first FROM prefix_origins
 		    WHERE (family, prefix_addr, prefix_len) IN (SELECT family, prefix_addr, prefix_len FROM a) GROUP BY family, prefix_addr, prefix_len),
@@ -106,8 +109,8 @@ func (s *Store) NewSpecifics(ctx context.Context, from, to time.Time) ([]OriginC
 		       any(m.collector) AS collector, any(m.peer_id) AS peer_id, argMax(m.net, m.n) AS parent_addr, toUInt8(max(m.n)) AS parent_len,
 		       argMax(m.known, m.n) AS known
 		FROM m GROUP BY m.family, m.prefix_addr, m.prefix_len, m.origin
-		HAVING NOT hasAny(argMax(m.asns, m.n), argMax(m.known, m.n))
-		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), detectionLimit)
+		HAVING NOT hasAny(%s, argMax(m.known, m.n)) AND %s
+		ORDER BY prefix_addr LIMIT %d`, a, int(settled.Seconds()), through, q.touches(only), detectionLimit)
 	return fetch[OriginChange](ctx, s, sql, q)
 }
 
@@ -122,11 +125,11 @@ type OriginPair struct {
 }
 
 // OriginPairs lists announcements for origin validation.
-func (s *Store) OriginPairs(ctx context.Context, from, to time.Time, limit int) ([]OriginPair, error) {
+func (s *Store) OriginPairs(ctx context.Context, from, to time.Time, only *Mine, limit int) ([]OriginPair, error) {
 	q := newQuery()
 	return fetch[OriginPair](ctx, s, fmt.Sprintf(`SELECT DISTINCT collector, peer_id, family, prefix_addr, prefix_len, origin_as FROM route_events
-		WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 0 AND family IN ('ipv4-unicast', 'ipv6-unicast') LIMIT %d`,
-		q.stored(from, to), limit), q)
+		WHERE %s AND withdrawn = 0 AND length(as_path_asns) > 0 AND family IN ('ipv4-unicast', 'ipv6-unicast') AND %s LIMIT %d`,
+		q.stored(from, to), q.mine(only), limit), q)
 }
 
 // Hygiene counts routes of one peer that break a common filtering rule.
@@ -180,7 +183,7 @@ type Leak struct {
 }
 
 // Leaks finds valley paths given a list of transit-free ASNs.
-func (s *Store) Leaks(ctx context.Context, from, to time.Time, transitFree []uint32) ([]Leak, error) {
+func (s *Store) Leaks(ctx context.Context, from, to time.Time, transitFree []uint32, only *Mine) ([]Leak, error) {
 	if len(transitFree) == 0 {
 		return nil, nil
 	}
@@ -189,11 +192,11 @@ func (s *Store) Leaks(ctx context.Context, from, to time.Time, transitFree []uin
 	sql := fmt.Sprintf(`WITH [%s]::Array(UInt32) AS top
 		SELECT leaker, uniq(nlri) AS c, arraySort(groupUniqArray(10)(nlri)) AS examples, any(as_path) AS path,
 		       any(toString(collector)) AS collector, any(toString(peer_id)) AS peer_id
-		FROM (SELECT nlri, as_path, collector, peer_id, arrayCompact(as_path_asns) AS p, arrayFilter(i -> has(top, p[i]), arrayEnumerate(p)) AS idx,
+		FROM (SELECT nlri, as_path, collector, peer_id, %s AS wanted, arrayCompact(as_path_asns) AS p, arrayFilter(i -> has(top, p[i]), arrayEnumerate(p)) AS idx,
 		        p[arrayFirst(i -> i > idx[1] AND NOT has(top, p[i]), arrayEnumerate(p))] AS leaker
 		      FROM route_events WHERE %s AND withdrawn = 0 AND family IN ('ipv4-unicast', 'ipv6-unicast')
 		        AND length(idx) >= 2 AND idx[-1] - idx[1] + 1 > length(idx))
-		GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.stored(from, to), detectionLimit)
+		WHERE wanted OR %s GROUP BY leaker ORDER BY c DESC LIMIT %d`, top, q.mine(only), q.stored(from, to), only.by("leaker"), detectionLimit)
 	return fetch[Leak](ctx, s, sql, q)
 }
 

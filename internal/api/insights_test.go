@@ -58,6 +58,11 @@ func TestOwnPrefixes(t *testing.T) {
 	e.feed.Announce(at, v4, "", "20.9.0.0/16", testdb.Path("3356 9", 3356, 9)) // Of others.
 	require.NoError(t, e.rpki.Load(strings.NewReader(`{"roas":[{"asn":65000,"prefix":"20.1.0.0/16","maxLength":24},{"asn":1,"prefix":"20.2.0.0/16","maxLength":16}]}`)))
 
+	// Some keep the internet in a VRF. What customers have in theirs is not ours.
+	vrf := &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "v1", Source: "bmp", Router: "10.0.0.2", RouterName: "edge1", Address: "10.0.0.2", Asn: 65000, SessionId: 1, Rib: "loc-rib", Distinguisher: "0:5"}}
+	vrf.Announce(at, v4, "", "20.3.0.0/16", testdb.Path("65000", 65000))
+	vrf.Announce(at, v4, "", "20.8.0.0/16", inside)
+
 	type answer struct {
 		Items                        []api.OwnPrefix
 		Total, Valid, Invalid, Loose int
@@ -67,6 +72,7 @@ func TestOwnPrefixes(t *testing.T) {
 	a := get[answer](e, "/insights/own-prefixes")
 	require.Len(t, a.Items, 3)
 	assert.Equal(t, []int{3, 1, 1, 1, 1}, []int{a.Total, a.Valid, a.Invalid, a.NotFound, a.Loose})
+	assert.EqualValues(t, 2, a.Items[2].Routers, "also in the VRF")
 	assert.Equal(t, "20.1.0.0/16 up to /24", a.Items[0].Loose)
 	assert.Equal(t, []uint32{65000}, a.Items[0].Origins)
 	assert.EqualValues(t, 65000, a.Networks[0].First, "what routers use, as long as nobody says more")

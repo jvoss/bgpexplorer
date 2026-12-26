@@ -1571,100 +1571,148 @@
     "items": [
       {
         "enabled": true,
-        "kind": "route-flapping"
+        "kind": "route-flapping",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "update-storm"
+        "kind": "update-storm",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "mac-flapping"
+        "kind": "mac-flapping",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "duplicate-ip"
+        "kind": "duplicate-ip",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "customer-leak"
+        "kind": "customer-leak",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "unknown-route-target"
+        "kind": "unknown-route-target",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "session-down"
+        "kind": "session-down",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "session-flapping"
+        "kind": "session-flapping",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "collector-offline"
+        "kind": "collector-offline",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "egress-down"
+        "kind": "egress-down",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": false,
         "kind": "location-outlier",
-        "updated_at": "2026-12-25T18:32:58.918539Z"
+        "updated_at": "2026-12-25T18:32:58.918539Z",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "own-prefix-invalid"
+        "kind": "own-prefix-invalid",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "own-prefix-uncovered"
+        "kind": "own-prefix-uncovered",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "origin-change"
+        "kind": "origin-change",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "sub-prefix-origin"
+        "kind": "sub-prefix-origin",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "rpki-invalid"
+        "kind": "rpki-invalid",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "route-leak"
+        "kind": "route-leak",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "filter-hygiene"
+        "kind": "filter-hygiene",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "mass-withdrawal"
+        "kind": "mass-withdrawal",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "table-growth"
+        "kind": "table-growth",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "default-route-lost"
+        "kind": "default-route-lost",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "egress-shift"
+        "kind": "egress-shift",
+        "scope": "",
+        "scoped": false
       },
       {
         "enabled": true,
-        "kind": "aspa-invalid"
+        "kind": "aspa-invalid",
+        "scope": "",
+        "scoped": true
       },
       {
         "enabled": true,
-        "kind": "unassigned-space"
+        "kind": "unassigned-space",
+        "scope": "",
+        "scoped": true
       }
     ]
   },
@@ -6316,5 +6364,20 @@
       }
     ],
     "next_cursor": "eyJmIjoibDJ2cG4tZXZwbiIsImEiOiI6OmZmZmY6MTAuMC42LjAiLCJsIjoyNCwibiI6Ils1XTpbMF06WzI0XTpbMTAuMC42LjBdIiwiciI6IjEwLjI1NS4xNi41OjEwMDYiLCJjIjoiIiwicCI6IiIsImkiOjB9"
+  },
+  "GET /anomalies/scope": {
+    "scope": "all",
+    "prefixes": [],
+    "networks": [
+      {
+        "description": "Our own network",
+        "first": 64500,
+        "id": 1,
+        "last": 64500,
+        "name": "Lab backbone",
+        "ours": true,
+        "updated_at": "2026-12-26T17:26:34.625221Z"
+      }
+    ]
   }
 }

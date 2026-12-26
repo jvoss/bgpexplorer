@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -148,7 +149,9 @@ func (s *Server) registerAnalytics(api huma.API) {
 	const at = "Anomalies"
 	add(api, auth.Viewer, http.MethodGet, "/anomalies", "anomalies", "List anomalies, newest first", at, s.anomalies)
 	add(api, auth.Viewer, http.MethodGet, "/anomalies/kinds", "anomaly-kinds", "What the detectors look for", at, s.anomalyKinds)
-	add(api, auth.Operator, http.MethodPut, "/anomalies/kinds/{kind}", "switch-anomaly-kind", "Turn a kind of anomaly on or off. Turning it off resolves the open ones", at, s.switchKind)
+	add(api, auth.Operator, http.MethodPut, "/anomalies/kinds/{kind}", "switch-anomaly-kind", "Turn a kind of anomaly on or off, or say whose routes it looks at. Turning it off resolves the open ones", at, s.switchKind)
+	add(api, auth.Viewer, http.MethodGet, "/anomalies/scope", "anomaly-scope", "Whose routes the detectors look at", at, s.anomalyScope)
+	add(api, auth.Operator, http.MethodPut, "/anomalies/scope", "set-anomaly-scope", "Look at every route, or only at those of your own networks. Narrowing it resolves the open anomalies about others", at, s.setAnomalyScope)
 	add(api, auth.Operator, http.MethodPatch, "/anomalies/{id}", "update-anomaly", "Acknowledge, resolve or reopen an anomaly", at, s.updateAnomaly)
 }
 
@@ -262,7 +265,7 @@ func (s *Server) flapping(ctx context.Context, in *struct {
 	Hours int `query:"hours" default:"1" minimum:"1" maximum:"168"`
 	Limit int `query:"limit" default:"50" minimum:"1" maximum:"500"`
 }) (*out[list[routestore.Flapper]], error) {
-	fs, err := s.routes.Flappers(ctx, time.Now().Add(-time.Duration(in.Hours)*time.Hour), 3, in.Limit)
+	fs, err := s.routes.Flappers(ctx, time.Now().Add(-time.Duration(in.Hours)*time.Hour), 3, nil, in.Limit)
 	return items(fs), s.failure(ctx, err)
 }
 
@@ -297,7 +300,8 @@ func (s *Server) updateAnomaly(ctx context.Context, in *struct {
 // KindInfo is a kind of anomaly and whether it is looked for.
 type KindInfo struct {
 	metastore.AnomalyKind
-	Needs string `json:"needs,omitempty" enum:"rpki,aspa,unassigned" doc:"What is missing. Until then, this kind finds nothing"`
+	Scoped bool   `json:"scoped" doc:"Whether it can be limited to your own networks. The others are about your own routers in any case"`
+	Needs  string `json:"needs,omitempty" enum:"rpki,aspa,unassigned" doc:"What is missing. Until then, this kind finds nothing"`
 }
 
 func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo]], error) {
@@ -311,6 +315,7 @@ func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo
 		if i := slices.IndexFunc(set, func(x metastore.AnomalyKind) bool { return x.Kind == k }); i >= 0 {
 			info.AnomalyKind = set[i]
 		}
+		info.Scoped = slices.Contains(detect.Scoped, k)
 		roas, _ := s.rpki.Status()
 		switch k {
 		case detect.KindRPKIInvalid, detect.KindOwnInvalid, detect.KindOwnUncovered:
@@ -334,15 +339,63 @@ func (s *Server) anomalyKinds(ctx context.Context, _ *empty) (*out[list[KindInfo
 func (s *Server) switchKind(ctx context.Context, in *struct {
 	Kind string `path:"kind" maxLength:"50"`
 	Body struct {
-		Enabled bool `json:"enabled"`
+		Enabled bool    `json:"enabled"`
+		Scope   *string `json:"scope,omitempty" enum:",all,mine" doc:"Whose routes it looks at. Empty means what the scope for all kinds says. Left out, it stays"`
 	}
 }) (*empty, error) {
 	if !slices.Contains(detect.Kinds(), in.Kind) {
 		return nil, huma.Error404NotFound("There is no such kind of anomaly.")
 	}
+	if in.Body.Scope != nil {
+		if !slices.Contains(detect.Scoped, in.Kind) {
+			return nil, huma.Error422UnprocessableEntity("This kind is about your own routers, so it cannot be limited.")
+		}
+		if err := s.meta.LimitAnomalyKind(ctx, in.Kind, *in.Body.Scope, caller(ctx).Name); err != nil {
+			return nil, s.failure(ctx, err)
+		}
+	}
 	if err := s.meta.SetAnomalyKind(ctx, in.Kind, in.Body.Enabled, caller(ctx).Name); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	s.audit(ctx, "anomaly-kind.switch", in.Kind, map[string]any{"enabled": in.Body.Enabled})
+	s.audit(ctx, "anomaly-kind.switch", in.Kind, map[string]any{"enabled": in.Body.Enabled, "scope": in.Body.Scope})
+	return &empty{}, nil
+}
+
+// ScopeInfo is whose routes the detectors look at.
+type ScopeInfo struct {
+	metastore.AnomalyScope
+	Networks []metastore.ASRange `json:"networks" doc:"Your AS numbers: those marked as such, or else those that your routers use"`
+}
+
+func (s *Server) anomalyScope(ctx context.Context, _ *empty) (*out[ScopeInfo], error) {
+	set, err := s.meta.AnomalyScope(ctx)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	own, err := s.meta.OwnNetworks(ctx)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if own == nil {
+		own = []metastore.ASRange{}
+	}
+	return &out[ScopeInfo]{ScopeInfo{set, own}}, nil
+}
+
+func (s *Server) setAnomalyScope(ctx context.Context, in *struct {
+	Body struct {
+		Scope    string         `json:"scope" enum:"all,mine"`
+		Prefixes []netip.Prefix `json:"prefixes" maxItems:"1000"`
+	}
+}) (*empty, error) {
+	for i, p := range in.Body.Prefixes {
+		if in.Body.Prefixes[i] = p.Masked(); p.Bits() == 0 {
+			return nil, huma.Error422UnprocessableEntity(p.String() + " holds every address. Choose everything instead.")
+		}
+	}
+	if err := s.meta.SetAnomalyScope(ctx, in.Body.Scope, in.Body.Prefixes, caller(ctx).Name); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "anomaly-scope.set", in.Body.Scope, map[string]any{"prefixes": len(in.Body.Prefixes)})
 	return &empty{}, nil
 }

@@ -63,6 +63,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   candidates: { lookups: 0, names: 0 },
   maintenance: { alerts: 500 },
   "anomaly-kinds": { anomalies: 1_000 },
+  "anomaly-scope": { anomalies: 1_000, names: 0 },
   distribution: { routes: 30_000, health: 0 },
   rules: { alerts: 500 },
   "alert-log": { alerts: 500 },
