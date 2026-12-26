@@ -1,36 +1,15 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type CSSProperties, useState } from "react";
-import { call, client, type EgressRow } from "../lib/api";
+import { call, client, type EgressShare, query } from "../lib/api";
 import { FAMILIES } from "../lib/bgp";
 import { count } from "../lib/format";
+import { type PageOf, useServerPages } from "../lib/rows";
 import { term } from "../lib/scope";
-import { Choice, Empty, Load, SelectField, Table } from "../ui/base";
+import { Choice, Empty, Finder, Load, SelectField, Table } from "../ui/base";
 import { Find } from "../ui/route";
 
 const COLUMNS = 10;
 type Family = "ipv4-unicast" | "ipv6-unicast" | "vpnv4" | "vpnv6" | "l2vpn-evpn";
 const SHOWN: Family[] = ["ipv4-unicast", "ipv6-unicast", "vpnv4", "vpnv6", "l2vpn-evpn"];
-
-interface Line {
-  name: string;
-  routers: number;
-  destinations: number;
-  uses: Map<string, number>;
-}
-
-/** Adds up the routers of each location, or keeps them apart. Those without a location come last. */
-export function lines(rows: EgressRow[], by: "location" | "router"): Line[] {
-  const groups = Map.groupBy(rows, (r) => (by === "router" ? r.router : r.location));
-  return [...groups]
-    .map(([name, rs]) => {
-      const uses = new Map<string, number>();
-      for (const r of rs) for (const u of r.uses) uses.set(u.egress, (uses.get(u.egress) ?? 0) + u.destinations);
-      return { name, routers: rs.length, destinations: rs.reduce((n, r) => n + r.destinations, 0), uses };
-    })
-    .toSorted((a, b) => Number(a.name === "") - Number(b.name === "") || a.name.localeCompare(b.name));
-}
-
-const share = (l: Line, egress: string): number => (l.uses.get(egress) ?? 0) / Math.max(1, l.destinations);
 
 function percent(x: number): string {
   if (x === 0) return "";
@@ -43,73 +22,43 @@ const Cell = ({ of }: { of: number }) => (
   </span>
 );
 
-function Overview({ rows }: { rows: EgressRow[] }) {
-  const located = rows.some((r) => r.location !== "");
-  const [chosen, setBy] = useState<"location" | "router">();
-  const by = chosen ?? (located ? "location" : "router");
-  const list = lines(rows, by);
-  const totals = new Map<string, number>();
-  for (const r of rows) for (const u of r.uses) totals.set(u.egress, (totals.get(u.egress) ?? 0) + u.destinations);
-  const ranked = [...totals].toSorted((a, b) => b[1] - a[1]).map(([name]) => name);
-  const columns = ranked.slice(0, COLUMNS);
-  const rest = ranked.slice(COLUMNS);
-  return (
-    <>
-      {located && (
-        <Choice
-          label="Rows"
-          value={by}
-          options={[
-            ["location", "By location"],
-            ["router", "By router"],
-          ]}
-          onChange={setBy}
-        />
-      )}
-      <Table<Line>
-        key={by}
-        label="Egress routers"
-        rows={list}
-        id={(l) => l.name}
-        find={(l) => l.name}
-        columns={[
-          {
-            head: by === "location" ? "Location" : "Router",
-            sort: (l) => l.name,
-            cell: (l) =>
-              l.name === "" ? <span className="quiet">No location</span> : <Find q={term(by, l.name)}>{l.name}</Find>,
-          },
-          ...(by === "location"
-            ? [{ head: "Routers", num: true, sort: (l: Line) => l.routers, cell: (l: Line) => count(l.routers) }]
-            : []),
-          ...columns.map((e) => ({
-            head: e,
-            num: true,
-            sort: (l: Line) => share(l, e),
-            cell: (l: Line) => <Cell of={share(l, e)} />,
-          })),
-          ...(rest.length > 0
-            ? [
-                {
-                  head: `${count(rest.length)} others`,
-                  num: true,
-                  cell: (l: Line) => <Cell of={rest.reduce((n, e) => n + share(l, e), 0)} />,
-                },
-              ]
-            : []),
-        ]}
-      />
-    </>
-  );
+type By = "location" | "router";
+interface SharePage extends PageOf<EgressShare> {
+  exits: string[];
+  others: number;
+  located: boolean;
 }
 
 export function Egress() {
   const [family, setFamily] = useState<Family>("ipv4-unicast");
-  const egress = useQuery({
-    queryKey: ["egress", family],
-    queryFn: () => call(client.GET("/api/v1/analytics/egress", { params: { query: { family } } })),
-    placeholderData: keepPreviousData,
+  const [chosen, setBy] = useState<By>();
+  const [q, setQ] = useState("");
+  const [order, setOrder] = useState<{ by: string; down: boolean }>();
+  const ask = async (by: By, cursor: string, limit: number): Promise<SharePage> => {
+    const offset = Number(cursor);
+    const p = await call(
+      client.GET("/api/v1/analytics/egress/shares", {
+        params: {
+          query: {
+            ...query({ q }),
+            ...(order !== undefined && { sort: order.by, desc: order.down }),
+            family,
+            by,
+            exits: COLUMNS,
+            offset,
+            limit,
+          },
+        },
+      }),
+    );
+    return { ...p, next: offset + p.items.length < p.total ? String(offset + limit) : undefined };
+  };
+  const [shares, pages] = useServerPages<EgressShare, SharePage>(["egress", family, chosen, q, order], async (c, n) => {
+    const p = await ask(chosen ?? "location", c, n);
+    // Where nobody said where the routers stand, one row for all of them says nothing.
+    return chosen === undefined && !p.located ? ask("router", c, n) : p;
   });
+  const by = chosen ?? (shares.data?.located === false ? "router" : "location");
   return (
     <>
       <div className="head">
@@ -126,14 +75,67 @@ export function Egress() {
           options={SHOWN.map((f) => [f, FAMILIES[f] ?? f] as const)}
           onChange={setFamily}
         />
+        <Choice<By>
+          label="Rows"
+          value={by}
+          options={[
+            ["location", "By location"],
+            ["router", "By router"],
+          ]}
+          onChange={(v) => {
+            setBy(v);
+            setOrder(undefined);
+          }}
+        />
+        <Finder label={by === "location" ? "Find a location" : "Find a router"} value={q} onChange={setQ} />
       </div>
-      <Load of={egress}>
+      <Load of={shares} rows={12}>
         {(e) =>
           e.items.length === 0 ? (
-            <Empty title="No router has routes in this table" />
+            <Empty title={q === "" ? "No router has routes in this table" : "Nothing matches"} />
           ) : (
             <section>
-              <Overview rows={e.items} />
+              <Table<EgressShare>
+                label="Egress routers"
+                rows={e.items}
+                pages={pages}
+                order={{
+                  by: order?.by ?? "name",
+                  down: order?.down ?? false,
+                  set: (o, down) => setOrder({ by: o, down }),
+                }}
+                id={(l) => l.name}
+                columns={[
+                  {
+                    head: by === "location" ? "Location" : "Router",
+                    by: "name",
+                    cell: (l) =>
+                      l.name === "" ? (
+                        <span className="quiet">No location</span>
+                      ) : (
+                        <Find q={term(by, l.name)}>{l.name}</Find>
+                      ),
+                  },
+                  ...(by === "location"
+                    ? [{ head: "Routers", num: true, by: "routers", cell: (l: EgressShare) => count(l.routers) }]
+                    : []),
+                  ...e.exits.map((exit, i) => ({
+                    head: exit,
+                    num: true,
+                    by: exit,
+                    cell: (l: EgressShare) => <Cell of={(l.uses[i] ?? 0) / Math.max(1, l.destinations)} />,
+                  })),
+                  ...(e.others > 0
+                    ? [
+                        {
+                          head: `${count(e.others)} others`,
+                          num: true,
+                          cell: (l: EgressShare) => <Cell of={l.others / Math.max(1, l.destinations)} />,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
               <p className="hint">
                 A name is the router that owns the next hop. An address is a next hop that no peered router owns. The
                 routes are counted, not the traffic.

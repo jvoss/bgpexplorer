@@ -565,7 +565,7 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 				map[string]any{"reason": x.DownReason, "since": x.Since, "address": x.Address}, x.Collector, x.ID)
 		}
 	}
-	evs, err := d.meta.PeerEvents(ctx, p.to.Add(-30*time.Minute), 10000)
+	evs, err := d.meta.PeerEvents(ctx, p.to.Add(-30*time.Minute), "", 0, 10000)
 	if err != nil {
 		return err
 	}

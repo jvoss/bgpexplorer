@@ -214,11 +214,12 @@ describe("maintenance", () => {
   });
   test("is planned for routers and locations", async () => {
     on("POST /maintenance", refuse(422, "The end is before the start."));
+    const peer = recording<{ items: { router_name: string }[] }>("GET /peers").items[0]?.router_name ?? "";
+    on("GET /search/suggestions", { items: [{ kind: "router", term: `router:${peer}`, name: peer, hint: "" }] });
     const { user } = await open("/alerts");
     await press(user, "Plan maintenance");
     await fill(user, "Name", "Line card");
     await fill(user, "Start, UTC", "2027-01-01T10:00").catch(() => undefined);
-    const peer = recording<{ items: { router_name: string }[] }>("GET /peers").items[0]?.router_name ?? "";
     await fill(user, "Routers", peer);
     await fill(user, "Routers", "new-router{Enter}{Enter}");
     await fill(user, "Locations", "Berlin");

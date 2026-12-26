@@ -34,6 +34,8 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   events: { routes: 1_000, health: 0 },
   overview: { routes: 5_000, network: 1_000, anomalies: 500, vrfs: 1_000, health: 0 },
   peers: { network: 1_000, routes: 20_000, health: 0 },
+  routers: { network: 3_000, routes: 20_000, health: 0 },
+  "routers-of": { network: 5_000 },
   collectors: { network: 1_000, collectors: 0 },
   joining: { joining: 0 },
   neighbors: { collectors: 0, network: 2_000 },

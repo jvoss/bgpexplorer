@@ -95,12 +95,15 @@ var Presence = map[string]string{
 // View names what one collector records of one peer.
 type View struct{ Collector, PeerID string }
 
+// skip leaves views out. There can be as many as there are sessions, so they
+// travel as one value and not as part of the statement, whose size is limited.
 func skip(q *query, vs []View) string {
-	names := make([]string, len(vs))
+	views := make([]string, len(vs))
 	for i, v := range vs {
-		names[i] = v.Collector + "\n" + v.PeerID
+		views[i] = "(" + literal(v.Collector) + ", " + literal(v.PeerID) + ")"
 	}
-	return "concat(toString(collector), '\n', toString(peer_id)) NOT IN (" + q.list(names) + ")"
+	list := q.arg("Array(Tuple(String, String))", raw("["+strings.Join(views, ",")+"]"))
+	return "(toString(collector), toString(peer_id)) NOT IN (SELECT (w.1, w.2) FROM (SELECT arrayJoin(" + list + ") AS w))"
 }
 
 // conditions returns predicates on the route key, and predicates on content.

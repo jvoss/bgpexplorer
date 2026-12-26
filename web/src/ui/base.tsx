@@ -143,6 +143,15 @@ export interface Column<T> {
   wide?: boolean;
   /** Lets people order the table by this column. */
   sort?: (row: T) => string | number;
+  /** What the server calls the order by this column, in a table with `order`. */
+  by?: string;
+}
+
+/** An order that the server puts the rows in, because it has all of them. */
+export interface Order {
+  by: string | undefined;
+  down: boolean;
+  set: (by: string, down: boolean) => void;
 }
 
 interface TableProps<T> {
@@ -157,6 +166,8 @@ interface TableProps<T> {
   find?: (row: T) => string;
   /** For tables that the server hands out page by page. Others are paged here. */
   pages?: Pages;
+  /** With pages, the server puts the rows in order: it has all of them. */
+  order?: Order;
   /** Chooses a row with a click beside its links, or with the arrow keys. Enter then opens its first link. */
   onPick?: ((row: T) => void) | undefined;
   /** Adds a box to each row, to choose some of them. */
@@ -192,7 +203,7 @@ const natural = new Intl.Collator("en", { numeric: true });
 const compare = (a: string | number, b: string | number): number =>
   typeof a === "number" && typeof b === "number" ? a - b : natural.compare(String(a), String(b));
 
-function Pager({ label, of }: { label: string; of: Pages }) {
+export function Pager({ label, of }: { label: string; of: Pages }) {
   const [size, setSize] = useRowSize();
   const last = of.first + of.shown - 1;
   return (
@@ -228,6 +239,7 @@ export function Table<T>({
   group,
   find,
   pages,
+  order: far,
   onPick,
   tick,
   cards,
@@ -281,7 +293,17 @@ export function Table<T>({
     if (window.getSelection()?.isCollapsed === false) return;
     onPick?.(r);
   };
-  const ordered = (c: Column<T>) => (order?.by !== c.head ? undefined : order.down ? "descending" : "ascending");
+  const now = far === undefined ? order : { by: far.by, down: far.down };
+  const name = (c: Column<T>) => (far === undefined ? c.sort && c.head : c.by);
+  const ordered = (c: Column<T>) =>
+    now?.by === undefined || now.by !== name(c) ? undefined : now.down ? "descending" : "ascending";
+  const reorder = (by: string, num: boolean) => () => {
+    // Numbers are most interesting from the top.
+    const down = now?.by === by ? !now.down : num;
+    if (far !== undefined) far.set(by, down);
+    else setOrder({ by, down });
+    setPage(0);
+  };
   return (
     <div className={visible.length > SIZES[0] ? "listing long" : "listing"}>
       {find !== undefined && rows.length > 8 && (
@@ -317,18 +339,10 @@ export function Table<T>({
               )}
               {columns.map((c) => (
                 <th key={c.head} scope="col" className={c.num === true ? "num" : undefined} aria-sort={ordered(c)}>
-                  {c.sort === undefined ? (
+                  {name(c) === undefined ? (
                     c.head
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        // Numbers are most interesting from the top.
-                        const from = c.num === true;
-                        setOrder({ by: c.head, down: order?.by === c.head ? !order.down : from });
-                        setPage(0);
-                      }}
-                    >
+                    <button type="button" onClick={reorder(name(c) ?? "", c.num === true)}>
                       {c.head}
                     </button>
                   )}

@@ -22,6 +22,8 @@ guests may do. [Access](ACCESS.md) has the details.
 | Question | Operation |
 | --- | --- |
 | How does the network reach this address? | `GET /routes/routers?address=` |
+| What changed on this route, and on how many routers? | `GET /routes/versions?family=&nlri=` |
+| Which routers have a problem? | `GET /routers?problems=true` |
 | Why did this router choose that path? | `GET /routes/router?address=&router=` |
 | Why do two routers differ? | `GET /routes/compare?address=&router=&with=` |
 | Which routes match? | `GET /routes/destinations?q=`, one entry for each destination |

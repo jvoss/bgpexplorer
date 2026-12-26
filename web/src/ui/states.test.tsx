@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import css from "../styles.css?raw";
-import type { Peer } from "../lib/api";
+import type { Peer, RouterInfo } from "../lib/api";
 import { PHONE } from "../lib/media";
 import { media } from "../test/media";
 import { open, press } from "../test/page";
@@ -24,7 +24,7 @@ test("a list that loads keeps its place with quiet rows", async () => {
 test("a list that cannot be loaded again stays, and says so", async () => {
   await open("/network");
   const before = screen.getByRole("region", { name: "Routers" }).textContent;
-  on("GET /peers", refuse(500, "Broken."));
+  on("GET /routers", refuse(500, "Broken."));
   act(() => FakeStream.all.at(-1)?.send({ topics: ["network"], routes: 0 }));
   expect(await screen.findByText(/This is the last known state/, {}, { timeout: 5000 })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Routers" }).textContent).toBe(before);
@@ -41,10 +41,12 @@ test("a session that changed lately stands out", async () => {
       since: p.id === first?.id ? new Date(Date.now() - 8 * 60_000).toISOString() : long,
     })),
   });
+  const [listed] = recording<{ items: RouterInfo[] }>("GET /routers").items;
+  on("GET /routers", { items: [{ ...some(listed), name: router }], total: 1, routers: 1, up: 1, sessions: 1 });
   const { user } = await open("/network");
   expect(screen.getByRole("heading", { level: 1, name: "Routers" })).toBeInTheDocument();
   await press(user, router);
-  const sessions = screen.getByRole("region", { name: `Sessions of ${router}` });
+  const sessions = await screen.findByRole("region", { name: `Sessions of ${router}` });
   expect(some(within(sessions).getAllByText("8 min ago")[0]).closest(".recent")).not.toBeNull();
   expect(within(sessions).queryByText("1 d ago")?.closest(".recent") ?? null).toBeNull();
 });

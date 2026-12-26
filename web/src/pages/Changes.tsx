@@ -1,15 +1,16 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
-import { call, client, query, without } from "../lib/api";
+import { call, client, type ListedRoute, query, without } from "../lib/api";
 import { viewName } from "../lib/bgp";
 import { clock, fromInput, plural, stamp, toInput } from "../lib/format";
+import { useServerPages } from "../lib/rows";
 import { Choice, Empty, Load, Status, Table } from "../ui/base";
-import { RouteLink } from "../ui/route";
 import { Icon } from "../ui/Icon";
 import { PathCell } from "../ui/PathCell";
-import { ChangeTiles, HOURS, type Hours, MatchingTile } from "../ui/Tiles";
+import { RouteLink } from "../ui/route";
 import { TableTag } from "../ui/TableTag";
+import { ChangeTiles, HOURS, type Hours, MatchingTile } from "../ui/Tiles";
 
 export function Changes() {
   const { q = "", from, to } = useSearch({ from: "/changes" });
@@ -81,12 +82,16 @@ export function Changes() {
 
 function Live({ q }: { q: string }) {
   const [paused, setPaused] = useState(false);
-  const events = useQuery({
-    queryKey: ["events", q],
-    queryFn: () => call(client.GET("/api/v1/events", { params: { query: query({ q, limit: 200 }) } })),
-    enabled: !paused,
-    placeholderData: keepPreviousData,
-  });
+  const [events, pages] = useServerPages<ListedRoute>(
+    ["events", q],
+    async (before, limit) => {
+      const { items } = await call(client.GET("/api/v1/events", { params: { query: query({ q, before, limit }) } }));
+      return { items, next: items.length === limit ? items.at(-1)?.id : undefined };
+    },
+    // While paused, a page that was not looked at yet still loads.
+    { enabled: (of) => !paused || of.state.data === undefined },
+  );
+  const older = pages.back !== undefined;
   return (
     <>
       <div className="actions start">
@@ -94,7 +99,7 @@ function Live({ q }: { q: string }) {
           <Icon name={paused ? "play" : "pause"} />
           {paused ? "Resume" : "Pause"}
         </button>
-        <span className="hint">{paused ? "Paused" : "New changes appear at the top"}</span>
+        <span className="hint">{older ? "Older changes" : paused ? "Paused" : "New changes appear at the top"}</span>
       </div>
       <Load of={events} rows={12}>
         {(e) =>
@@ -106,6 +111,7 @@ function Live({ q }: { q: string }) {
             <Table
               label="Changes"
               rows={e.items}
+              pages={pages}
               id={(r) => r.id}
               columns={[
                 { head: "Time, UTC", cell: (r) => <span title={stamp(r.time)}>{clock(r.time)}</span> },

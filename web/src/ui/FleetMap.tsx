@@ -11,7 +11,9 @@ const ROW = 34;
 const GAP = 14;
 const EXIT = 62;
 const THICKEST = 7;
-const SITES = 30;
+const SITES = 12;
+/** A site with hundreds of routers draws this many, those with a problem first. The table lists all. */
+const CELLS = 48;
 const EXITS = 10;
 
 const NOWHERE = "No location";
@@ -66,7 +68,7 @@ export function fold(f: Fleet): { places: Place[]; at: (exit: number) => number;
 /** Places sites, exits and the ribbons between them. Ribbons are as wide as routers are many. */
 export function layout(list: { name: string; routers: Summary[] }[], places: Place[], at: (exit: number) => number) {
   const total = list.reduce((n, s) => n + s.routers.length, 0);
-  const lines = (n: number) => Math.ceil(n / PER_LINE) * CELL + 9;
+  const lines = (n: number) => Math.ceil(Math.min(n, CELLS) / PER_LINE) * CELL + (n > CELLS ? 27 : 9);
   const base = list.reduce((h, s) => h + Math.max(ROW, lines(s.routers.length)), 0);
   const width = Math.min(THICKEST, Math.max(0.6, (0.6 * base) / Math.max(1, total)));
   let top = 0;
@@ -111,6 +113,14 @@ export function layout(list: { name: string; routers: Summary[] }[], places: Pla
   return { rows, ports, ribbons, height };
 }
 
+/** Those to look at first, in the order of the exits. */
+function drawn(routers: Summary[], selected: string | undefined): Summary[] {
+  if (routers.length <= CELLS) return routers;
+  const rank = (r: Summary) => (r.router === selected ? 0 : r.trouble !== undefined || !r.up ? 1 : 2);
+  const first = new Set(routers.toSorted((a, b) => rank(a) - rank(b)).slice(0, CELLS));
+  return routers.filter((r) => first.has(r));
+}
+
 interface FleetMapProps extends MapProps {
   exit: number | undefined;
   onExit: (exit: number | undefined) => void;
@@ -152,7 +162,7 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
                 {s.name} <span className="hint">{s.routers.length}</span>
               </span>
               <span className="cells">
-                {s.routers.map((r) => (
+                {drawn(s.routers, selected).map((r) => (
                   <button
                     key={r.router}
                     type="button"
@@ -167,6 +177,7 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
                     onClick={() => onSelect(r.router)}
                   />
                 ))}
+                {s.routers.length > CELLS && <span className="hint">and {count(s.routers.length - CELLS)} more</span>}
               </span>
             </li>
           ))}

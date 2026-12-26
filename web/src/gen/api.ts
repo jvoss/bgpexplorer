@@ -264,6 +264,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/egress/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Through which routers the traffic of each location or router leaves, a page at a time
+         * @description Requires the viewer role.
+         */
+        get: operations["egress-shares"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/flapping": {
         parameters: {
             query?: never;
@@ -1686,6 +1706,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/routers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List routers with their sessions added up
+         * @description Requires the viewer role.
+         */
+        get: operations["routers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routers/owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which routers have these addresses, or a neighbor there
+         * @description Requires the viewer role.
+         */
+        get: operations["address-owners"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/routes": {
         parameters: {
             query?: never;
@@ -1858,6 +1918,26 @@ export interface paths {
          * @description Requires the viewer role.
          */
         get: operations["router-views"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routes/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What changed on one route from version to version, however many routers took part
+         * @description Requires the viewer role.
+         */
+        get: operations["route-versions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2270,6 +2350,15 @@ export interface components {
             /** @description See the routes that these VRFs import */
             vrfs: number[];
         };
+        AddressOwner: {
+            address: string;
+            /**
+             * Format: int64
+             * @description Set when the address belongs to a neighbor of the router in this AS, not to the router
+             */
+            neighbor_as?: number;
+            router: string;
+        };
         AlertDestination: {
             /** Format: date-time */
             created_at: string;
@@ -2445,7 +2534,7 @@ export interface components {
             /** Format: int64 */
             withdraws: number;
         };
-        Collector: {
+        CollectorInfo: {
             /** Format: int64 */
             asn?: number;
             /** Format: int64 */
@@ -2480,6 +2569,16 @@ export interface components {
             /** @description Its access was withdrawn */
             revoked: boolean;
             router_id?: string;
+            /**
+             * Format: int64
+             * @description Sessions that are up
+             */
+            sessions: number;
+            /**
+             * Format: int64
+             * @description Those of them that repeat what another collector records
+             */
+            standby: number;
             version: string;
         };
         CollectorInput: {
@@ -2630,6 +2729,21 @@ export interface components {
             router: string;
             /** @description Most used first */
             uses: components["schemas"]["EgressUse"][];
+        };
+        EgressShare: {
+            /** Format: int64 */
+            destinations: number;
+            /** @description The location or router. Empty for routers without a location */
+            name: string;
+            /**
+             * Format: int64
+             * @description Destinations through all other exits
+             */
+            others: number;
+            /** Format: int64 */
+            routers: number;
+            /** @description Destinations through each of the exits, in their order */
+            uses: number[];
         };
         EgressUse: {
             /** Format: int64 */
@@ -2836,6 +2950,9 @@ export interface components {
         ListAccessRule: {
             items: components["schemas"]["AccessRule"][];
         };
+        ListAddressOwner: {
+            items: components["schemas"]["AddressOwner"][];
+        };
         ListAlertDestination: {
             items: components["schemas"]["AlertDestination"][];
         };
@@ -2860,8 +2977,8 @@ export interface components {
         ListChurnPoint: {
             items: components["schemas"]["ChurnPoint"][];
         };
-        ListCollector: {
-            items: components["schemas"]["Collector"][];
+        ListCollectorInfo: {
+            items: components["schemas"]["CollectorInfo"][];
         };
         ListCommunityMeaning: {
             items: components["schemas"]["CommunityMeaning"][];
@@ -2928,6 +3045,9 @@ export interface components {
         };
         ListValuePoint: {
             items: components["schemas"]["ValuePoint"][];
+        };
+        ListVersionInfo: {
+            items: components["schemas"]["VersionInfo"][];
         };
         ListedDestination: {
             /**
@@ -4128,6 +4248,36 @@ export interface components {
             items: components["schemas"]["ListedRoute"][];
             next_cursor?: string;
         };
+        RouterInfo: {
+            address: string;
+            /**
+             * Format: date-time
+             * @description When one of its sessions last went up or down
+             */
+            changed: string;
+            collectors: string[];
+            /**
+             * Format: int64
+             * @description Sessions that are down
+             */
+            down: number;
+            location?: string;
+            /**
+             * Format: int64
+             * @description Those of them that no other collector covers
+             */
+            lost: number;
+            name: string;
+            /** Format: int64 */
+            resets: number;
+            /**
+             * Format: int64
+             * @description Live routes in all its views. What several collectors see counts once
+             */
+            routes: number;
+            /** Format: int64 */
+            sessions: number;
+        };
         RouterLocation: {
             address: string;
             /** @description What NetBox calls it */
@@ -4139,6 +4289,29 @@ export interface components {
             /** @description Location from NetBox */
             netbox?: string;
             router: string;
+        };
+        RouterPage: {
+            items: components["schemas"]["RouterInfo"][];
+            /**
+             * Format: int64
+             * @description Routers in all
+             */
+            routers: number;
+            /**
+             * Format: int64
+             * @description Sessions of all routers
+             */
+            sessions: number;
+            /**
+             * Format: int64
+             * @description Matches in all
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Routers with at least one session that is up
+             */
+            up: number;
         };
         RuleInput: {
             /**
@@ -4186,6 +4359,23 @@ export interface components {
             set: boolean;
             /** @description Empty if it is not set, or a secret */
             value?: string;
+        };
+        Shares: {
+            /** @description Most used first */
+            exits: string[];
+            items: components["schemas"]["EgressShare"][];
+            /** @description Whether any router has a location */
+            located: boolean;
+            /**
+             * Format: int64
+             * @description How many more exits there are
+             */
+            others: number;
+            /**
+             * Format: int64
+             * @description Matches in all
+             */
+            total: number;
         };
         SizePoint: {
             family: string;
@@ -4402,6 +4592,43 @@ export interface components {
             reason: string;
             /** @description Decision step that separated this path from the one ranked above it */
             step: string;
+        };
+        VersionInfo: {
+            /** @description What there was before. Missing when nothing is known */
+            before?: components["schemas"]["ListedRoute"];
+            /**
+             * Format: date-time
+             * @description When the first router had changed
+             */
+            began: string;
+            /**
+             * Format: int64
+             * @description Changes in all views
+             */
+            changes: number;
+            /** @description Pass as before to continue after this one */
+            id: string;
+            /**
+             * @description first: nothing is known of before. again: sent once more without a difference. back: announced after a withdrawal
+             * @enum {string}
+             */
+            kind: "first" | "changed" | "again" | "withdrawn" | "back";
+            /**
+             * Format: double
+             * @description How long it had been the way it was before, on the router that changed last
+             */
+            lasted_seconds?: number;
+            /** @description The route after the change */
+            route: components["schemas"]["ListedRoute"];
+            /** @description At most fifty */
+            router_names: string[];
+            /** Format: int64 */
+            routers: number;
+            /**
+             * Format: date-time
+             * @description When the last router had changed
+             */
+            time: string;
         };
         View: {
             addresses: string[];
@@ -5595,6 +5822,83 @@ export interface operations {
             };
         };
     };
+    "egress-shares": {
+        parameters: {
+            query?: {
+                family?: "ipv4-unicast" | "ipv6-unicast" | "ipv4-labeled" | "ipv6-labeled" | "vpnv4" | "vpnv6" | "l2vpn-evpn" | "l2vpn-vpls";
+                by?: "location" | "router";
+                /** @description How many exits to tell apart. The rest are added up */
+                exits?: number;
+                /** @description Part of the location or router */
+                q?: string;
+                /** @description name, routers, or one of exits, whose share then counts */
+                sort?: string;
+                desc?: boolean;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shares"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     flapping: {
         parameters: {
             query?: {
@@ -5745,6 +6049,8 @@ export interface operations {
                 severity?: "critical" | "warning" | "info";
                 kind?: string;
                 nlri?: string;
+                /** @description Part of the title or the route */
+                q?: string;
                 /** @description Return anomalies with a lower ID */
                 before?: number;
                 limit?: number;
@@ -7541,7 +7847,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListCollector"];
+                    "application/json": components["schemas"]["ListCollectorInfo"];
                 };
             };
             /** @description Unauthorized */
@@ -10964,7 +11270,10 @@ export interface operations {
     };
     peers: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the sessions of the router with this name. Without it the answer can be very long, see /routers */
+                router?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -10998,6 +11307,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ErrorModel"];
                 };
             };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
             /** @description Too Many Requests */
             429: {
                 headers: {
@@ -11023,6 +11341,10 @@ export interface operations {
             query?: {
                 /** @description Defaults to 7 days ago */
                 since?: string;
+                /** @description Part of a router, a neighbor, a collector or a reason */
+                q?: string;
+                /** @description Continue after the event with this ID */
+                before?: number;
                 limit?: number;
             };
             header?: never;
@@ -11110,6 +11432,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TargetPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    routers: {
+        parameters: {
+            query?: {
+                /** @description Part of a name, a location or an address */
+                q?: string;
+                /** @description Only routers with a session that is down */
+                problems?: boolean;
+                sort?: "name" | "location" | "address" | "down" | "sessions" | "routes" | "resets" | "changed";
+                /** @description Largest first. Without sort, routers with a problem always come first */
+                desc?: boolean;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouterPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "address-owners": {
+        parameters: {
+            query: {
+                /** @description Separated by commas */
+                address: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAddressOwner"];
                 };
             };
             /** @description Unauthorized */
@@ -11795,6 +12260,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FleetOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "route-versions": {
+        parameters: {
+            query: {
+                /** @description Defaults to 24 hours before the end */
+                from?: string;
+                /** @description Defaults to now */
+                to?: string;
+                family: string;
+                /** @description Exact route key */
+                nlri: string;
+                rd?: string;
+                /** @description Only what this router knew */
+                router?: string;
+                /** @description What was sent again without a difference, instead of changes */
+                again?: boolean;
+                /** @description Continue after the version with this ID */
+                before?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListVersionInfo"];
                 };
             };
             /** @description Unauthorized */

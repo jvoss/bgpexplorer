@@ -18,6 +18,13 @@ import (
 func (s *Server) registerNetwork(api huma.API) {
 	const tag = "Network"
 	add(api, auth.Viewer, http.MethodGet, "/peers", "peers", "List peers with their live route counts", tag, s.peers)
+	add(api, auth.Viewer, http.MethodGet, "/routers", "routers", "List routers with their sessions added up", tag, s.routers)
+	add(api, auth.Viewer, http.MethodGet, "/routers/owners", "address-owners", "Which routers have these addresses, or a neighbor there", tag, func(ctx context.Context, in *struct {
+		Addresses []string `query:"address" required:"true" minItems:"1" maxItems:"200" doc:"Separated by commas"`
+	}) (*out[list[metastore.AddressOwner]], error) {
+		os, err := s.meta.AddressOwners(ctx, in.Addresses)
+		return items(os), s.failure(ctx, err)
+	})
 	add(api, auth.Viewer, http.MethodGet, "/peers/events", "peer-events", "Session changes, newest first", tag, s.peerEvents)
 }
 
@@ -27,8 +34,14 @@ type PeerInfo struct {
 	Routes map[string]uint64 `json:"routes" doc:"Live routes by address family"`
 }
 
-func (s *Server) peers(ctx context.Context, _ *empty) (*out[list[PeerInfo]], error) {
-	ps, err := s.meta.Peers(ctx)
+func (s *Server) peers(ctx context.Context, in *struct {
+	Router string `query:"router" maxLength:"200" doc:"Only the sessions of the router with this name. Without it the answer can be very long, see /routers"`
+}) (*out[list[PeerInfo]], error) {
+	load := s.meta.Peers
+	if in.Router != "" {
+		load = func(ctx context.Context) ([]metastore.Peer, error) { return s.meta.PeersOf(ctx, in.Router) }
+	}
+	ps, err := load(ctx)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -55,13 +68,15 @@ func (s *Server) peers(ctx context.Context, _ *empty) (*out[list[PeerInfo]], err
 }
 
 func (s *Server) peerEvents(ctx context.Context, in *struct {
-	Since time.Time `query:"since" doc:"Defaults to 7 days ago"`
-	Limit int       `query:"limit" default:"200" minimum:"1" maximum:"1000"`
+	Since  time.Time `query:"since" doc:"Defaults to 7 days ago"`
+	Q      string    `query:"q" maxLength:"100" doc:"Part of a router, a neighbor, a collector or a reason"`
+	Before int64     `query:"before" minimum:"0" doc:"Continue after the event with this ID"`
+	Limit  int       `query:"limit" default:"200" minimum:"1" maximum:"1000"`
 }) (*out[list[metastore.PeerEvent]], error) {
 	if in.Since.IsZero() {
 		in.Since = time.Now().Add(-7 * 24 * time.Hour)
 	}
-	es, err := s.meta.PeerEvents(ctx, in.Since, in.Limit)
+	es, err := s.meta.PeerEvents(ctx, in.Since, in.Q, in.Before, in.Limit)
 	return items(es), s.failure(ctx, err)
 }
 
@@ -90,16 +105,10 @@ func (s *Server) registerAnalytics(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/analytics/egress", "egress", "Which routers carry each router's traffic out", tag, func(ctx context.Context, in *struct {
 		Family string `query:"family" default:"ipv4-unicast" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-evpn,l2vpn-vpls"`
 	}) (*out[list[perspective.EgressRow]], error) {
-		rows, err := remember(ctx, &s.cache, "egress "+in.Family, 4*statsTTL, func(ctx context.Context) ([]perspective.EgressRow, error) {
-			uses, err := s.routes.HopUses(ctx, in.Family)
-			if err != nil {
-				return nil, err
-			}
-			peers, err := s.meta.Peers(ctx)
-			return perspective.Egress(uses, peers), err
-		})
+		rows, err := s.egress(ctx, in.Family)
 		return items(rows), s.failure(ctx, err)
 	})
+	add(api, auth.Viewer, http.MethodGet, "/analytics/egress/shares", "egress-shares", "Through which routers the traffic of each location or router leaves, a page at a time", tag, s.egressShares)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/flapping", "flapping", "Destinations that change most", tag, s.flapping)
 
 	const at = "Anomalies"
@@ -224,10 +233,11 @@ func (s *Server) anomalies(ctx context.Context, in *struct {
 	Severity string `query:"severity" enum:"critical,warning,info"`
 	Kind     string `query:"kind" maxLength:"60"`
 	NLRI     string `query:"nlri" maxLength:"400"`
+	Q        string `query:"q" maxLength:"200" doc:"Part of the title or the route"`
 	Before   int64  `query:"before" minimum:"0" doc:"Return anomalies with a lower ID"`
 	Limit    int    `query:"limit" default:"100" minimum:"1" maximum:"500"`
 }) (*out[list[metastore.Anomaly]], error) {
-	as, err := s.meta.Anomalies(ctx, metastore.AnomalyFilter{Status: in.Status, Severity: in.Severity, Kind: in.Kind, NLRI: in.NLRI, Before: in.Before, Limit: in.Limit})
+	as, err := s.meta.Anomalies(ctx, metastore.AnomalyFilter{Status: in.Status, Severity: in.Severity, Kind: in.Kind, NLRI: in.NLRI, Text: in.Q, Before: in.Before, Limit: in.Limit})
 	return items(as), s.failure(ctx, err)
 }
 

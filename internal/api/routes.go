@@ -34,6 +34,7 @@ func (s *Server) registerRoutes(api huma.API) {
 	add(api, auth.Viewer, http.MethodGet, "/routes/history", "route-history", "Changes grouped by what happened, however many routers took part", "Routes", s.history)
 	add(api, auth.Viewer, http.MethodGet, "/search/suggestions", "suggest", "Complete the word being typed into a search", "Routes", s.suggest)
 	add(api, auth.Viewer, http.MethodGet, "/events", "events", "Route changes, newest first", "Routes", s.events)
+	add(api, auth.Viewer, http.MethodGet, "/routes/versions", "route-versions", "What changed on one route from version to version, however many routers took part", "Routes", s.versions)
 	add(api, auth.Viewer, http.MethodGet, "/diff", "diff", "What differs between two points in time", "Routes", s.diff)
 }
 
@@ -419,6 +420,62 @@ func (s *Server) events(ctx context.Context, in *eventsIn) (*out[list[ListedRout
 		return nil, err
 	}
 	return items(ls), nil
+}
+
+type versionsIn struct {
+	RangeInput
+	Family string `query:"family" required:"true" minLength:"1" maxLength:"40"`
+	NLRI   string `query:"nlri" required:"true" minLength:"1" maxLength:"400" doc:"Exact route key"`
+	RD     string `query:"rd" maxLength:"64"`
+	Router string `query:"router" maxLength:"200" doc:"Only what this router knew"`
+	Again  bool   `query:"again" doc:"What was sent again without a difference, instead of changes"`
+	Before string `query:"before" maxLength:"20" doc:"Continue after the version with this ID"`
+	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+}
+
+// VersionInfo is a version with the route of the router that changed last.
+type VersionInfo struct {
+	routestore.Version
+	Route  ListedRoute  `json:"route" doc:"The route after the change"`
+	Before *ListedRoute `json:"before,omitempty" doc:"What there was before. Missing when nothing is known"`
+}
+
+func (s *Server) versions(ctx context.Context, in *versionsIn) (*out[list[VersionInfo]], error) {
+	f := &routestore.Filter{Families: []string{in.Family}, NLRI: in.NLRI, RD: in.RD, Router: in.Router}
+	confine(ctx, f)
+	from, to, err := in.bounds()
+	if err != nil {
+		return nil, err
+	}
+	before, err := eventID(in.Before)
+	if err != nil {
+		return nil, err
+	}
+	vs, err := s.routes.Versions(ctx, f, from, to, before, in.Again, in.Limit)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	rs := make([]routestore.Route, 0, 2*len(vs))
+	for i := range vs {
+		rs = append(rs, vs[i].After)
+		if vs[i].Was != nil {
+			rs = append(rs, *vs[i].Was)
+		}
+	}
+	ls, err := s.listRoutes(ctx, rs)
+	if err != nil {
+		return nil, err
+	}
+	infos, at := make([]VersionInfo, len(vs)), 0
+	for i := range vs {
+		infos[i] = VersionInfo{Version: vs[i], Route: ls[at]}
+		at++
+		if vs[i].Was != nil {
+			infos[i].Before = &ls[at]
+			at++
+		}
+	}
+	return items(infos), nil
 }
 
 type diffIn struct {

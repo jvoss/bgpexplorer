@@ -83,8 +83,14 @@ in again has to start anew, so that it sends whole tables and not only changes.
 
 - Work that covers a whole table happens in ClickHouse, and the result is cached
   for all callers.
-- Lists are paged on the server where they can grow without limit: routes,
-  people, groups, anomalies and logs.
+- Lists are paged, searched and sorted on the server where they can grow without
+  limit: routes, changes, routers, people, groups, anomalies and logs. Pages
+  never load the sessions of the whole network. `/routers` adds them up,
+  `/peers?router=` lists those of one router.
+- The history of a route is put together in ClickHouse. The same change on a
+  thousand routers is one entry.
+- Views on standby reach ClickHouse as one value, because there are as many as
+  there are sessions when every router has two collectors.
 - Browsers are told what kind of thing has changed, never the data, and ask again
   only for what is on the screen, at a limited rate.
 - `scripts/loadtest 1000000 4` sends four full tables of a million routes through

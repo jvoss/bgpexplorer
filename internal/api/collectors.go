@@ -23,6 +23,13 @@ const defaultImage = "ghcr.io/jvoss/bgpx-collector"
 
 const noSecretKey = "Set BGPX_SECRET_KEY on the server first. It protects the key that the server proves itself with." //nolint:gosec // no secret, only its name
 
+// CollectorInfo is a collector with its sessions counted.
+type CollectorInfo struct {
+	metastore.Collector
+	Sessions int `json:"sessions" doc:"Sessions that are up"`
+	Standby  int `json:"standby" doc:"Those of them that repeat what another collector records"`
+}
+
 func (s *Server) registerCollectors(api huma.API) {
 	const tag = "Collectors"
 	type byID = struct {
@@ -38,9 +45,22 @@ func (s *Server) registerCollectors(api huma.API) {
 		s.audit(ctx, action, target, detail)
 		return &empty{}, nil
 	}
-	add(api, auth.Viewer, http.MethodGet, "/collectors", "collectors", "List collectors", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.Collector]], error) {
+	add(api, auth.Viewer, http.MethodGet, "/collectors", "collectors", "List collectors", tag, func(ctx context.Context, _ *empty) (*out[list[CollectorInfo]], error) {
 		cs, err := s.meta.Collectors(ctx)
-		return items(cs), s.failure(ctx, err)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		counts, err := s.meta.SessionCounts(ctx)
+		infos := make([]CollectorInfo, len(cs))
+		for i := range cs {
+			infos[i].Collector = cs[i]
+			for _, n := range counts {
+				if n.Collector == cs[i].ID {
+					infos[i].Sessions, infos[i].Standby = n.Up, n.Standby
+				}
+			}
+		}
+		return items(infos), s.failure(ctx, err)
 	})
 	add(api, auth.Admin, http.MethodPut, "/collectors/{id}", "update-collector", "Change what a collector does. Its sessions start again unless only the location changes", tag, func(ctx context.Context, in *struct {
 		ID   string `path:"id" maxLength:"100"`

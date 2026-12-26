@@ -75,6 +75,19 @@ describe("the routing table of a route", () => {
       "No VRF known",
     );
   });
+  test("names the VRF first that was searched for", async () => {
+    list(
+      { family: "vpnv4", nlri: "10.1.0.0/24", rd, vrfs: ["ACME", "OTHER"], vrf_count: 2 },
+      { family: "vpnv4", nlri: "10.2.0.0/24", rd, vrfs: ["ACME", "BLUE", "CORP"], vrf_count: 30 },
+    );
+    await open("/search?q=within:10.0.0.0/8 vrf:other");
+    const [first, second] = screen.getAllByRole("row").slice(1);
+    expect(within(some(first)).getByRole("link", { name: "OTHER" })).toBeInTheDocument();
+    expect(within(some(first)).getByText("+1 more")).toHaveAttribute("title", "ACME");
+    // The answer names a few of many, and the one that was asked for is among the rest.
+    expect(within(some(second)).getByRole("link", { name: "other" })).toBeInTheDocument();
+    expect(within(some(second)).getByText("+29 more")).toHaveAttribute("title", "ACME, BLUE, CORP and 26 more");
+  });
   test("has no link for people who may not search", async () => {
     as("limited", { vrfs: ["RED"] });
     await open("/reach?address=10.0.0.1&vrf=RED");

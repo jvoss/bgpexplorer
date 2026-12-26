@@ -274,7 +274,76 @@ const peerColumns = "collector, id, source, router, router_name, address, asn, l
 // Peers lists every known peer, but not those of collectors whose access was
 // withdrawn: that they are down is no news about the network.
 func (s *Store) Peers(ctx context.Context) ([]Peer, error) {
-	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE NOT (SELECT revoked_at IS NOT NULL FROM collectors c WHERE c.id = collector) ORDER BY collector, router_name, address, vrf_rd, rib")
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL) ORDER BY collector, router_name, address, vrf_rd, rib")
+}
+
+// PeersOf lists the sessions with one router.
+func (s *Store) PeersOf(ctx context.Context, router string) ([]Peer, error) {
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+" FROM peer_views WHERE view = ANY(ARRAY(SELECT view FROM peers WHERE router_name = $1)) AND router_name = $1 AND collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL) ORDER BY collector, address, vrf_rd, rib", router)
+}
+
+// Router is a router with its sessions added up.
+type Router struct {
+	Name       string    `db:"name" json:"name"`
+	Location   string    `db:"location" json:"location,omitempty"`
+	Address    string    `db:"address" json:"address"`
+	Collectors []string  `db:"collectors" json:"collectors"`
+	Sessions   int       `db:"sessions" json:"sessions"`
+	Down       int       `db:"down" json:"down" doc:"Sessions that are down"`
+	Lost       int       `db:"lost" json:"lost" doc:"Those of them that no other collector covers"`
+	Resets     int64     `db:"resets" json:"resets"`
+	Changed    time.Time `db:"changed" json:"changed" doc:"When one of its sessions last went up or down"`
+}
+
+// Routers adds up the sessions of every router. The answer grows with the
+// number of routers, not with that of their neighbors.
+func (s *Store) Routers(ctx context.Context) ([]Router, error) {
+	return collect[Router](ctx, s, `SELECT router_name AS name, max(location) AS location, min(router) AS address,
+		array_agg(DISTINCT collector ORDER BY collector) AS collectors, sum(n)::int AS sessions, sum(down)::int AS down,
+		sum(CASE WHEN seen THEN 0 ELSE down END)::int AS lost, sum(flaps)::bigint AS resets, max(since) AS changed
+		FROM (SELECT router_name, collector, max(location) AS location, min(router) AS router, count(*) AS n, count(*) FILTER (WHERE NOT up) AS down,
+		    sum(flaps) AS flaps, max(since) AS since, bool_or(bool_or(up)) OVER (PARTITION BY router_name, source, rib, address) AS seen
+		  FROM peers WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)
+		  GROUP BY router_name, collector, source, rib, address) p
+		GROUP BY router_name`)
+}
+
+// SessionCount is how many sessions a collector has.
+type SessionCount struct {
+	Collector string `db:"collector"`
+	Up        int    `db:"up"`
+	Standby   int    `db:"standby"`
+}
+
+// SessionCounts counts the sessions of each collector that are up.
+func (s *Store) SessionCounts(ctx context.Context) ([]SessionCount, error) {
+	return collect[SessionCount](ctx, s, "SELECT collector, count(*)::int AS up, (count(*) FILTER (WHERE speaker != collector))::int AS standby FROM peer_views WHERE up GROUP BY collector")
+}
+
+// Speaker names the router behind the copy of a view that is in use.
+type Speaker struct {
+	Copy
+	Router string `db:"router_name"`
+}
+
+// Speakers lists every copy that is in use, with its router.
+func (s *Store) Speakers(ctx context.Context) ([]Speaker, error) {
+	return collect[Speaker](ctx, s, "SELECT collector, id, router_name FROM peer_views WHERE speaker = collector")
+}
+
+// AddressOwner is the router that an address leads to.
+type AddressOwner struct {
+	Address    string `db:"address" json:"address"`
+	Router     string `db:"router" json:"router"`
+	NeighborAS int64  `db:"neighbor_as" json:"neighbor_as,omitempty" doc:"Set when the address belongs to a neighbor of the router in this AS, not to the router"`
+}
+
+// AddressOwners tells which routers have these addresses, or a neighbor there.
+func (s *Store) AddressOwners(ctx context.Context, addresses []string) ([]AddressOwner, error) {
+	return collect[AddressOwner](ctx, s, `SELECT DISTINCT ON (address) address, router, neighbor_as FROM (
+		SELECT a AS address, router_name AS router, CASE WHEN p.router = a OR a = ANY(p.addresses) OR (bgp_id = a AND (source = 'bgp' OR rib = 'loc-rib')) THEN 0 ELSE asn END AS neighbor_as
+		FROM unnest($1::text[]) a JOIN peers p ON p.router = a OR a = ANY(p.addresses) OR (bgp_id = a AND (source = 'bgp' OR rib = 'loc-rib')) OR (source = 'bmp' AND p.address = a)
+		WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)) o ORDER BY address, neighbor_as > 0, router`, addresses)
 }
 
 // PeersAt lists the peers there were at a time, with the state they had. Of
@@ -439,11 +508,15 @@ type PeerEvent struct {
 	Reason     string    `db:"reason" json:"reason"`
 }
 
-// PeerEvents lists session transitions since a time, newest first.
-func (s *Store) PeerEvents(ctx context.Context, since time.Time, limit int) ([]PeerEvent, error) {
+// PeerEvents lists session transitions since a time, newest first. A text looks
+// for part of a router, a neighbor, a collector or a reason. before continues
+// after the event with that ID.
+func (s *Store) PeerEvents(ctx context.Context, since time.Time, text string, before int64, limit int) ([]PeerEvent, error) {
 	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, p.asn, p.source, p.rib, e.up, e.reason
 		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
-		WHERE e.ts >= $1 ORDER BY e.ts DESC, e.id DESC LIMIT $2`, since, limit)
+		WHERE e.ts >= $1 AND ($2 = '%%' OR p.router_name ILIKE $2 OR p.address ILIKE $2 OR e.collector ILIKE $2 OR e.reason ILIKE $2)
+		AND ($3 = 0 OR (e.ts, e.id) < (SELECT ts, id FROM peer_events WHERE id = $3))
+		ORDER BY e.ts DESC, e.id DESC LIMIT $4`, since, "%"+escapeLike.Replace(text)+"%", before, limit)
 }
 
 // Anomaly is a detected problem.
@@ -570,6 +643,7 @@ func (s *Store) ResolveQuiet(ctx context.Context, kinds []string, quiet time.Dur
 // AnomalyFilter narrows a listing. Empty fields do not restrict.
 type AnomalyFilter struct {
 	Status, Severity, Kind, NLRI string
+	Text                         string // Part of the title or the route.
 	Before                       int64
 	Limit                        int
 }
@@ -578,7 +652,8 @@ type AnomalyFilter struct {
 func (s *Store) Anomalies(ctx context.Context, f AnomalyFilter) ([]Anomaly, error) {
 	return collect[Anomaly](ctx, s, "SELECT "+anomalyColumns+` FROM anomalies
 		WHERE ($1 = '' OR status = $1) AND ($2 = '' OR severity = $2) AND ($3 = '' OR kind = $3) AND ($4 = '' OR nlri = $4) AND ($5 = 0 OR id < $5)
-		ORDER BY id DESC LIMIT $6`, f.Status, f.Severity, f.Kind, f.NLRI, f.Before, f.Limit)
+		AND ($7 = '%%' OR title ILIKE $7 OR nlri ILIKE $7)
+		ORDER BY id DESC LIMIT $6`, f.Status, f.Severity, f.Kind, f.NLRI, f.Before, f.Limit, "%"+escapeLike.Replace(f.Text)+"%")
 }
 
 // AnomalyCount is the number of open anomalies of one severity.

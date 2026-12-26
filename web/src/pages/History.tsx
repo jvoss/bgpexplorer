@@ -3,17 +3,16 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { call, client, query } from "../lib/api";
 import { familyName, RIBS, routeName } from "../lib/bgp";
-import { clock, day, lasting, plural, stamp } from "../lib/format";
-import { term } from "../lib/scope";
-import { AGAIN, counts, received, tagsOf, type Version, versions } from "../lib/versions";
+import { clock, count, day, lasting, plural, stamp } from "../lib/format";
+import { AGAIN, counts, read, received, tagsOf, type Version } from "../lib/versions";
 import { Choice, Empty, Field, Load, Status } from "../ui/base";
 import { Differences } from "../ui/Differences";
 import { Anatomy } from "../ui/route";
+import { useNames } from "../ui/Suggest";
 import { TableTag } from "../ui/TableTag";
 import { type Span, SPANS } from "../ui/Timeline";
 
-/** Events in one request. Each router has its own, so that many are needed for a few changes. */
-const PAGE = 500;
+const PAGE = 50;
 
 /** What exactly changed on one route, from version to version. */
 export function History() {
@@ -33,15 +32,18 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
   const span: Span = SPANS.find(([v]) => v === asked)?.[0] ?? "86400000";
   const to = (change: Partial<Record<"router" | "field" | "span", string | undefined>>) =>
     void navigate({ search: (s) => query({ ...s, ...change }), replace: true, resetScroll: false });
+  const again = field === AGAIN;
   const events = useInfiniteQuery({
-    queryKey: ["events", "route", family, nlri, rd, router, span],
+    queryKey: ["events", "versions", family, nlri, rd, router, span, again],
     queryFn: ({ pageParam }) =>
       call(
-        client.GET("/api/v1/events", {
+        client.GET("/api/v1/routes/versions", {
           params: {
             query: {
-              ...query({ nlri, rd, before: pageParam }),
-              q: [`family:${family}`, router === undefined ? "" : term("router", router)].filter(Boolean).join(" "),
+              ...query({ rd, router, before: pageParam }),
+              ...(again && { again }),
+              family,
+              nlri,
               from: new Date(Date.now() - Number(span)).toISOString(),
               limit: PAGE,
             },
@@ -52,12 +54,12 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
     getNextPageParam: (last) => (last.items.length < PAGE ? undefined : last.items.at(-1)?.id),
     placeholderData: keepPreviousData,
   });
-  const loaded = events.data?.pages.flatMap((p) => p.items) ?? [];
-  const all = versions(loaded);
-  const shown = all.filter((v) => (field === undefined ? v.kind !== "again" : tagsOf(v).includes(field)));
-  const again = all.filter((v) => v.kind === "again").length;
+  const all = (events.data?.pages.flatMap((p) => p.items) ?? []).map(read);
+  const shown = all.filter((v) => field === undefined || tagsOf(v).includes(field));
   const tags = counts(all);
-  const route = loaded.find((e) => e.kind === "announce");
+  // A count of a part would pass for a count of all.
+  const whole = !events.hasNextPage;
+  const route = all.find((v) => v.kind !== "withdrawn")?.route;
   return (
     <>
       <div className="head route-head">
@@ -74,23 +76,21 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
         <h2>What changed{router !== undefined && ` on ${router}`}</h2>
         <div className="toolbar history-tools">
           <Choice label="Time span" value={span} options={SPANS} onChange={(v) => to({ span: v })} />
-          <RouterField
-            key={router}
-            value={router}
-            known={loaded.map((e) => e.router_name)}
-            onChange={(r) => to({ router: r })}
-          />
+          <RouterField key={router} value={router} onChange={(r) => to({ router: r })} />
         </div>
-        {tags.length > 0 && (
+        {(tags.length > 0 || field !== undefined) && (
           <div className="toolbar" role="group" aria-label="Only changes of">
             <button type="button" aria-pressed={field === undefined} onClick={() => to({ field: undefined })}>
               All changes
             </button>
             {tags.map(([tag, n]) => (
               <button key={tag} type="button" aria-pressed={field === tag} onClick={() => to({ field: tag })}>
-                {tag} <span className="hint">{n}</span>
+                {tag} {whole && <span className="hint">{n}</span>}
               </button>
             ))}
+            <button type="button" aria-pressed={again} onClick={() => to({ field: AGAIN })}>
+              {AGAIN}
+            </button>
           </div>
         )}
         <Load of={events} rows={12}>
@@ -114,14 +114,6 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
                   })}
                 </ol>
               )}
-              {field !== AGAIN && again > 0 && (
-                <p>
-                  Sent again {again === 1 ? "once" : `${again} times`} without a difference.{" "}
-                  <button type="button" className="link" onClick={() => to({ field: AGAIN })}>
-                    Show them
-                  </button>
-                </p>
-              )}
               {events.hasNextPage && (
                 <button type="button" disabled={events.isFetchingNextPage} onClick={() => void events.fetchNextPage()}>
                   Show older changes
@@ -137,14 +129,13 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
 
 interface RouterFieldProps {
   value: string | undefined;
-  known: string[];
   onChange: (router: string | undefined) => void;
 }
 
-function RouterField({ value, known, onChange }: RouterFieldProps) {
+function RouterField({ value, onChange }: RouterFieldProps) {
   const [text, setText] = useState(value ?? "");
   const list = useId();
-  const names = [...new Set(known)].toSorted();
+  const names = useNames("router", text);
   return (
     <form
       onSubmit={(e) => {
@@ -187,8 +178,8 @@ const LOOKS = {
 } as const;
 
 function lastedWords(v: Version): string {
-  if (v.lasted === undefined) return "";
-  const long = lasting(v.lasted);
+  if (v.lasted_seconds === undefined) return "";
+  const long = lasting(v.lasted_seconds * 1000);
   if (v.kind === "back") return `after ${long} without a route`;
   return `after ${long}${v.kind === "withdrawn" ? " in place" : " the way it was"}`;
 }
@@ -198,7 +189,7 @@ function where(v: Version): string {
   const { route: r } = v;
   if (r.source === "bgp") return "What the router advertised";
   if (!received(r)) return RIBS["loc-rib"].help;
-  const sender = `AS${r.peer_as}${v.routers.length === 1 ? ` (${r.peer_address})` : ""}`;
+  const sender = `AS${r.peer_as}${v.routers === 1 ? ` (${r.peer_address})` : ""}`;
   return r.rib.startsWith("adj-in")
     ? `What ${sender} sent${r.rib === "adj-in-post" ? ", after import policy" : ""}`
     : `What was sent to ${sender}${r.rib === "adj-out-pre" ? ", before export policy" : ""}`;
@@ -210,7 +201,7 @@ const FEW = 4;
 function Entry({ of: v, router }: { of: Version; router: string | undefined }) {
   const [open, setOpen] = useState(false);
   const { family, nlri, rd } = v.route;
-  const [one] = v.routers;
+  const [one] = v.router_names;
   return (
     <article className={`version ${v.kind}`} aria-label={`${LOOKS[v.kind].text}, ${stamp(v.time)}`}>
       <div className="version-head">
@@ -221,23 +212,32 @@ function Entry({ of: v, router }: { of: Version; router: string | undefined }) {
         <span className="hint">{[where(v), lastedWords(v)].filter(Boolean).join(", ")}</span>
         <Link
           to="/reach"
-          search={query({ family, nlri, rd, at: v.time, router: router ?? (v.routers.length === 1 ? one : undefined) })}
+          search={query({ family, nlri, rd, at: v.time, router: router ?? (v.routers === 1 ? one : undefined) })}
         >
           Open at this moment
         </Link>
       </div>
       {router === undefined &&
-        (v.routers.length <= FEW ? (
-          <p>On {v.routers.join(", ")}</p>
+        (v.routers <= FEW ? (
+          <p>
+            On {v.router_names.join(", ")}
+            {v.changes > v.routers && `, ${count(v.changes)} times`}
+          </p>
         ) : (
           <details>
-            <summary>On {plural(v.routers.length, "router")}</summary>
-            <p>{v.routers.toSorted().join(", ")}</p>
+            <summary>On {plural(v.routers, "router")}</summary>
+            <p>
+              {v.router_names.join(", ")}
+              {v.routers > v.router_names.length && ` and ${count(v.routers - v.router_names.length)} more`}
+            </p>
           </details>
         ))}
       {v.fields.length > 0 && <Differences of={v.fields} before="Before" after="After" />}
-      {!v.known && v.kind !== "withdrawn" && <p className="hint">Before this is not loaded.</p>}
-      {v.known && v.kind === "back" && v.fields.length === 0 && (
+      {v.kind === "first" && <p className="hint">Nothing is known of before.</p>}
+      {v.kind === "changed" && v.fields.length === 0 && (
+        <p className="hint">Only the order of its attributes differs, or one that is not shown here.</p>
+      )}
+      {v.before !== undefined && v.kind === "back" && v.fields.length === 0 && (
         <p className="hint">The same as before it went away.</p>
       )}
       {router !== undefined && v.kind !== "withdrawn" && (

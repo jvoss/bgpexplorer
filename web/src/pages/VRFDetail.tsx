@@ -4,11 +4,11 @@ import { useState } from "react";
 import { call, client } from "../lib/api";
 import { familyName } from "../lib/bgp";
 import { ago, count, plural } from "../lib/format";
-import { peersQuery } from "../lib/queries";
+import { useOwners } from "../lib/owners";
 import { term } from "../lib/scope";
 import { useCan } from "../lib/session";
 import { Confirm, Empty, Finder, Load, Table } from "../ui/base";
-import { Find, nextHopOwner } from "../ui/route";
+import { Find } from "../ui/route";
 import { ByDestination } from "./Search";
 import { VRFForm } from "./VRFs";
 
@@ -48,7 +48,7 @@ export function VRFDetail() {
     queryKey: ["vrf", id],
     queryFn: () => call(client.GET("/api/v1/vrfs/{id}", { params: { path } })),
   });
-  const peers = useQuery(peersQuery);
+  const owner = useOwners(vrf.data?.members.map((m) => m.next_hop) ?? []);
   const remove = useMutation({
     mutationFn: () => call(client.DELETE("/api/v1/vrfs/{id}", { params: { path } })),
     onSuccess: async () => {
@@ -112,11 +112,12 @@ export function VRFDetail() {
                 label="Routers with this VRF"
                 rows={members}
                 id={(m) => `${m.next_hop}${m.rd}${m.family}`}
+                find={(m) => `${m.next_hop} ${owner(m.next_hop) ?? ""} ${m.rd} ${m.route_targets.join(" ")}`}
                 columns={[
                   { head: "Next hop", cell: (m) => <Find q={`nh:${m.next_hop}`}>{m.next_hop}</Find> },
                   {
                     head: "Known as",
-                    cell: (m) => nextHopOwner(m.next_hop, peers.data?.items ?? [])?.replace("Belongs to ", ""),
+                    cell: (m) => owner(m.next_hop)?.replace("Belongs to ", ""),
                   },
                   { head: "Distinguisher", cell: (m) => <Find q={`rd:${m.rd}`}>{m.rd}</Find> },
                   { head: "Family", cell: (m) => familyName(m.family) },

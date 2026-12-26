@@ -8,6 +8,7 @@ import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
 import { PHONE, useMedia } from "../lib/media";
 import { type PageOf, type Pages, useServerPages } from "../lib/rows";
+import { leading } from "../lib/scope";
 import { HELP } from "../lib/terms";
 import { Filters } from "../ui/Filters";
 import { PathCell } from "../ui/PathCell";
@@ -219,7 +220,7 @@ export function ByDestination({ q, at }: ListProps) {
       const p = await call(
         client.GET("/api/v1/routes/destinations", { params: { query: query({ q, at, cursor, limit }) } }),
       );
-      return { items: p.items, next: p.next_cursor };
+      return { items: p.items.map(leading(q)), next: p.next_cursor };
     },
     timed(at),
   );
@@ -244,7 +245,7 @@ function ByPath({ q, at }: ListProps) {
     ["routes", q, at],
     async (cursor, limit) => {
       const p = await call(client.GET("/api/v1/routes", { params: { query: query({ q, at, cursor, limit }) } }));
-      return { items: p.items, next: p.next_cursor };
+      return { items: p.items.map(leading(q)), next: p.next_cursor };
     },
     timed(at),
   );

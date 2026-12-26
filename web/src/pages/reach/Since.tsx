@@ -9,6 +9,12 @@ const NONE: Exit = { kind: "no-route" };
 export function moved(then: Fleet, now: Fleet, as: Label = plainLabel): { text: string; exits: Map<string, string> } {
   const today = new Map(now.routers.map((r) => [r.router, now.exits[r.exit] ?? NONE]));
   const exits = new Map<string, string>();
+  if (then.routers.length === 0) {
+    const n = [...today.values()].filter((e) => e.kind !== "no-route").length;
+    const text =
+      n === 0 ? "Still no router has a route." : `${count(n)} of ${count(today.size)} routers have a route now.`;
+    return { text, exits };
+  }
   const ways = new Map<string, string>();
   for (const r of then.routers) {
     const from = then.exits[r.exit] ?? NONE;

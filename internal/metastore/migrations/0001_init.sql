@@ -235,6 +235,7 @@ CREATE TABLE peers (
 CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
 
 CREATE INDEX peers_view ON peers (view);
+CREATE INDEX peers_router ON peers (router_name);
 
 -- Collectors whose routes all have to go, because their access was withdrawn or
 -- they were removed.
@@ -290,6 +291,7 @@ CREATE TABLE peer_events (
     stored_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (collector, peer_id, ts, up)
 );
+CREATE INDEX peer_events_recent ON peer_events (ts DESC, id DESC);
 
 CREATE TABLE anomalies (
     id          bigserial PRIMARY KEY,

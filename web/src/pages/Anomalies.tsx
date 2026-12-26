@@ -1,11 +1,12 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Anomaly, call, client, query } from "../lib/api";
 import { KIND_GROUPS, KINDS, kindName, NEEDS, type Tone } from "../lib/bgp";
 import { ago, plural, stamp } from "../lib/format";
 import { kindsQuery } from "../lib/queries";
+import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
-import { Choice, Empty, errorText, Load, Notice, SelectField, Status } from "../ui/base";
+import { Choice, Empty, errorText, Finder, Load, Notice, Pager, SelectField, Status } from "../ui/base";
 import { RouteLink } from "../ui/route";
 
 export const tone = (severity: string): Tone =>
@@ -141,10 +142,14 @@ export function Anomalies() {
   const [choosing, setChoosing] = useState(false);
   const [status, setStatus] = useState<Anomaly["status"]>("open");
   const [kind, setKind] = useState("");
-  const list = useQuery({
-    queryKey: ["anomalies", status, kind],
-    queryFn: () => call(client.GET("/api/v1/anomalies", { params: { query: query({ status, kind, limit: 100 }) } })),
-    placeholderData: keepPreviousData,
+  const [q, setQ] = useState("");
+  const [list, pages] = useServerPages<Anomaly>(["anomalies", status, kind, q], async (cursor, limit) => {
+    const { items } = await call(
+      client.GET("/api/v1/anomalies", {
+        params: { query: { ...query({ status, kind, q }), before: Number(cursor), limit } },
+      }),
+    );
+    return { items, next: items.length === limit ? String(items.at(-1)?.id) : undefined };
   });
   return (
     <>
@@ -173,22 +178,34 @@ export function Anomalies() {
           options={[["", "All kinds"], ...Object.entries(KINDS).map(([k, v]) => [k, v.name] as const)]}
           onChange={setKind}
         />
+        <Finder label="Find" value={q} onChange={setQ} />
       </div>
       <Load of={list} rows={8}>
         {(l) =>
           l.items.length === 0 ? (
-            <Empty title={status === "open" ? "Nothing unusual right now" : `No ${status} anomaly`}>
+            <Empty
+              title={
+                q !== ""
+                  ? "No anomaly matches"
+                  : status === "open"
+                    ? "Nothing unusual right now"
+                    : `No ${status} anomaly`
+              }
+            >
               <p>
                 Hijacks, leaks, flapping routes, lost sessions and {Object.keys(KINDS).length - 4} more kinds are
                 watched all the time.
               </p>
             </Empty>
           ) : (
-            <ul className="anomalies">
-              {l.items.map((a) => (
-                <Item key={a.id} of={a} />
-              ))}
-            </ul>
+            <>
+              <ul className="anomalies">
+                {l.items.map((a) => (
+                  <Item key={a.id} of={a} />
+                ))}
+              </ul>
+              {(pages.back !== undefined || pages.next !== undefined) && <Pager label="anomalies" of={pages} />}
+            </>
           )
         }
       </Load>

@@ -630,3 +630,23 @@ func TestARepeatedBatchCountsOnce(t *testing.T) {
 	}
 	assert.EqualValues(t, 1, n)
 }
+
+// A network with every session on two collectors has as many views on standby
+// as it has sessions.
+func TestTensOfThousandsOfViewsOnStandby(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	other := &pb.Peer{Id: "it's\tpeer\\b", Source: "bgp", Router: "10.0.0.2", RouterName: "rr2", Address: "10.0.0.2", Asn: 65000, SessionId: 100}
+	now := time.Now().Add(-time.Minute)
+	f.put(now, peerA, "ipv4-unicast", "", "10.0.0.0/24", false)
+	f.put(now, other, "ipv4-unicast", "", "10.0.1.0/24", false)
+	standby := []routestore.View{{Collector: "col-1", PeerID: other.Id}}
+	for i := range 100_000 {
+		standby = append(standby, routestore.View{Collector: fmt.Sprintf("collector-%d", i%250), PeerID: fmt.Sprintf("%016x", i)})
+	}
+	rs, _, err := s.Routes(t.Context(), &routestore.Filter{Skip: standby}, "", 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.0.0.0/24"}, nlris(rs))
+	require.NoError(t, s.Keyframe(t.Context(), time.Now(), standby))
+	require.NoError(t, s.SampleCounts(t.Context(), time.Now(), standby))
+}

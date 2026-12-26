@@ -41,7 +41,7 @@ export interface Pages {
 }
 
 interface Options {
-  enabled?: boolean;
+  enabled?: boolean | ((of: { state: { data: unknown } }) => boolean);
   staleTime?: number;
 }
 

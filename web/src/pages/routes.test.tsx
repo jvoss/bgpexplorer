@@ -275,19 +275,9 @@ describe("one router's decision", () => {
         { type: 41, name: "BIER", value: "plain words", flags: [], raw: "" },
       ],
     };
-    on("GET /peers", {
-      items: recording<{ items: object[] }>("GET /peers").items.map((p) => ({
-        ...p,
-        source: "bmp",
-        rib: "adj-in-pre",
-        address: "10.0.0.9",
-        asn: 174,
-        router_name: "edge",
-        router: "10.1.1.1",
-        addresses: [],
-        bgp_id: "",
-      })),
-    });
+    on("GET /routers/owners", (q: { query: URLSearchParams }) => ({
+      items: q.query.getAll("address").map((address) => ({ address, router: "edge", neighbor_as: 174 })),
+    }));
     await show({ ...v, selected: [r] });
     for (const t of [
       "Neighbor that sent the route",
@@ -492,9 +482,48 @@ describe("charts", () => {
     await user.type(screen.getByLabelText("Filter Server settings"), "zzzz");
     expect(screen.getByText("Nothing matches")).toBeInTheDocument();
   });
-  test("the egress page leads on", async () => {
+  test("the egress page shows shares, and leaves order and search to the server", async () => {
+    const shares = {
+      exits: ["fra-pe1", "ber-pe1"],
+      others: 7,
+      located: true,
+      total: 60,
+      items: Array.from({ length: 25 }, (_, i) => ({
+        name: i === 24 ? "" : `Site ${i}`,
+        routers: 50,
+        destinations: 100,
+        uses: [75, 0],
+        others: 25,
+      })),
+    };
+    on("GET /analytics/egress/shares", shares);
     const { user } = await open("/egress");
-    for (const b of within(screen.getByRole("main")).queryAllByRole("button").slice(0, 4)) await user.click(b);
-    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^Site 0 / })).toHaveTextContent(/75%.*25%/);
+    expect(screen.getByText("No location")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "7 others" })).toBeInTheDocument();
+    const query = () => sent.findLast((s) => s.path === "/analytics/egress/shares")?.query;
+    await press(user, "fra-pe1");
+    await waitFor(() => expect(query()?.get("sort")).toBe("fra-pe1"));
+    expect(query()?.get("desc")).toBe("true");
+    await press(user, "Next page");
+    await waitFor(() => expect(query()?.get("offset")).toBe("25"));
+    await fill(user, "Find a location", "ber");
+    await waitFor(() => expect(query()?.get("q")).toBe("ber"));
+    on("GET /analytics/egress/shares", { ...shares, located: false });
+    await press(user, "By router");
+    await waitFor(() => expect(query()?.get("by")).toBe("router"));
+  });
+  test("without locations the egress page lists routers", async () => {
+    on("GET /analytics/egress/shares", (s: { query: URLSearchParams }) => ({
+      exits: ["x"],
+      others: 0,
+      located: false,
+      total: 1,
+      items: [
+        { name: s.query.get("by") === "router" ? "ber-pe9" : "", routers: 1, destinations: 4, uses: [4], others: 0 },
+      ],
+    }));
+    await open("/egress");
+    expect(await screen.findByText("ber-pe9")).toBeInTheDocument();
   });
 });

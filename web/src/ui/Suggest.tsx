@@ -31,6 +31,21 @@ export function useSuggestions(word: string, on: boolean): Suggestion[] {
   );
 }
 
+/** Names of routers or locations that contain a text, for a field with choices. */
+export function useNames(kind: "router" | "location", text: string): string[] {
+  const { full } = useAccess();
+  const asked = useSettled(text.trim(), 120);
+  const found = useQuery({
+    queryKey: ["suggest", kind, asked],
+    queryFn: () =>
+      call(client.GET("/api/v1/search/suggestions", { params: { query: { q: `${kind}:${asked}`, limit: 50 } } })),
+    placeholderData: keepPreviousData,
+    enabled: full,
+    staleTime: 60_000,
+  });
+  return (found.data?.items ?? []).filter((o) => o.kind === kind).map((o) => o.name);
+}
+
 /** The next choice when an arrow key is pressed. Before the first one, nothing is chosen. */
 export const stepTo = (active: number, step: number, length: number): number =>
   ((active + 1 + step + length + 1) % (length + 1)) - 1;

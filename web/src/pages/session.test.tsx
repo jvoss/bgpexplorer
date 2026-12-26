@@ -160,7 +160,7 @@ describe("the frame around every page", () => {
     await waitFor(() => expect(url()).not.toContain("at="));
   });
   test("keeps the last state when the server fails, and says so", async () => {
-    on("GET /peers", refuse(503, "The database is away."));
+    on("GET /routers", refuse(503, "The database is away."));
     on("GET /collectors", refuse(400, "Broken."));
     await open("/network");
     expect(await screen.findAllByText(/Broken\.|database is away/, {}, { timeout: 8000 })).not.toHaveLength(0);

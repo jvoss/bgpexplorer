@@ -2,9 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useId, useState } from "react";
 import { call, client, type Maintenance } from "../lib/api";
 import { fromInput, stamp, toInput } from "../lib/format";
-import { peersQuery } from "../lib/queries";
 import { useCan } from "../lib/session";
 import { Confirm, Dialog, Empty, errorText, Field, Load, Notice, Status, Table, TextField } from "./base";
+import { useNames } from "./Suggest";
 
 const HOUR = 3_600_000;
 
@@ -12,18 +12,19 @@ const HOUR = 3_600_000;
 function Names({
   label,
   hint,
-  known,
+  kind,
   value,
   onChange,
 }: {
   label: string;
   hint?: string;
-  known: string[];
+  kind: "router" | "location";
   value: string[];
   onChange: (v: string[]) => void;
 }) {
   const [text, setText] = useState("");
   const list = useId();
+  const known = useNames(kind, text);
   const add = (v: string) => {
     if (v !== "" && !value.includes(v)) onChange([...value, v]);
     setText("");
@@ -48,7 +49,7 @@ function Names({
               onBlur={() => add(text.trim())}
             />
             <datalist id={list}>
-              {known.slice(0, 1000).map((k) => (
+              {known.map((k) => (
                 <option key={k} value={k} />
               ))}
             </datalist>
@@ -83,10 +84,7 @@ function MaintenanceForm({ of, onClose }: { of: Maintenance | undefined; onClose
   const [to, setTo] = useState(toInput(of?.ends_at ?? now + 2 * HOUR).slice(0, 16));
   const [routers, setRouters] = useState(of?.routers ?? []);
   const [locations, setLocations] = useState(of?.locations ?? []);
-  const peers = useQuery(peersQuery);
   const queries = useQueryClient();
-  const distinct = (xs: (string | undefined)[]) =>
-    [...new Set(xs)].flatMap((x) => (x === undefined || x === "" ? [] : [x])).toSorted();
   const save = useMutation({
     mutationFn: () => {
       const body = { name, starts_at: fromInput(from) ?? "", ends_at: fromInput(to) ?? "", routers, locations };
@@ -122,16 +120,11 @@ function MaintenanceForm({ of, onClose }: { of: Maintenance | undefined; onClose
             </Field>
           ))}
         </div>
-        <Names
-          label="Locations"
-          known={distinct((peers.data?.items ?? []).map((p) => p.location))}
-          value={locations}
-          onChange={setLocations}
-        />
+        <Names label="Locations" kind="location" value={locations} onChange={setLocations} />
         <Names
           label="Routers"
           hint="With neither locations nor routers, every alert waits"
-          known={distinct((peers.data?.items ?? []).map((p) => p.router_name))}
+          kind="router"
           value={routers}
           onChange={setRouters}
         />

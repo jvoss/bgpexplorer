@@ -41,10 +41,10 @@ def keep(path, n=6, **params):
 
 
 ask("/auth/login", {"username": "admin", "password": PASSWORD})
-for path in """access-rules alerts/destinations alerts/rules analytics/churn analytics/egress
+for path in """access-rules alerts/destinations alerts/rules analytics/churn
     analytics/flapping analytics/sizes anomalies/kinds api-keys as-names/own auth/keys auth/me auth/options collectors collector-joining
     communities/own diff events groups insights/neighbors insights/own-prefixes insights/peering-candidates locations
-    maintenance monitors neighbors netbox netbox/places overview peers peers/events route-targets routes/count
+    maintenance monitors neighbors netbox netbox/places overview peers/events route-targets routers routes/count
     server-settings sources theme users vrfs vrfs/topology audit""".split():
     params = {}
     if path == "diff":
@@ -65,6 +65,10 @@ keep("/routes", q="within:20.0.0.0/8", limit=8)
 out["VPN destinations"] = short(ask("/routes/destinations", q="table:vpn", limit=8))
 out["EVPN destinations"] = short(ask("/routes/destinations", q="table:evpn", limit=8))
 keep("/routes/detail", family="ipv4-unicast", nlri=router["prefix"])
+keep("/peers", router=router["router"])
+keep("/routers/owners", address=",".join({r["next_hop"] for r in ask("/routes", q="within:20.0.0.0/8", limit=8)["items"]}))
+keep("/analytics/egress/shares")
+keep("/routes/versions", family="ipv4-unicast", nlri=router["prefix"])
 keep("/routes/history", 30, family="ipv4-unicast", nlri=router["prefix"])
 keep("/routes/router", 10, router=router["router"], address="20.0.0.1")
 keep("/routes/compare", 10, router=router["router"], address="20.0.0.1", **{"with": r["routers"][1]["router"]})

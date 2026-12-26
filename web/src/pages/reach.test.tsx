@@ -39,6 +39,10 @@ describe("what moved since then", () => {
       "No route",
     ]);
   });
+  test("where no router had a route", () => {
+    expect(moved(seven([]), seven([to("a"), gone], 0, 0, 1)).text).toBe("2 of 3 routers have a route now.");
+    expect(moved(seven([]), seven([])).text).toBe("Still no router has a route.");
+  });
   test("coming back", () => {
     expect(moved(seven([gone], 0, 0), seven([to("a")], 0, 0)).text).toBe("2 of 2 routers have a route again.");
   });
@@ -184,4 +188,26 @@ describe("the past of a route", () => {
     expect(heads()).not.toContain("Now");
     expect(screen.queryByText(/Broken/)).toBeNull();
   });
+});
+
+test("a site with hundreds of routers draws the ones to look at, and says how many more", async () => {
+  const [one] = fleet().routers;
+  const routers = Array.from({ length: 300 }, (_, i): Summary => ({
+    ...some(one),
+    router: `big${i}`,
+    location: "Frankfurt",
+    exit: 0,
+    up: i !== 299,
+  }));
+  on("GET /routes/routers", { ...fleet(), exits: [to("fra-pe1", 300)], routers });
+  await open("/reach?address=20.0.0.1");
+  const site = some(
+    screen
+      .getAllByText("Frankfurt")
+      .map((e) => e.closest("li"))
+      .find((e) => e !== null),
+  );
+  expect(within(site).getAllByRole("button")).toHaveLength(48);
+  expect(within(site).getByRole("button", { name: /^big299/ })).toBeInTheDocument();
+  expect(within(site).getByText("and 252 more")).toBeInTheDocument();
 });

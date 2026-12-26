@@ -4,13 +4,13 @@ import { type ComponentType, type CSSProperties, type SubmitEvent, useId, useSta
 import { call, client, type Neighborhood, type OwnPrefix, type PeeringCandidate, query } from "../lib/api";
 import { familyName, RPKI, type Tone } from "../lib/bgp";
 import { ago, count, plural } from "../lib/format";
-import { peersQuery } from "../lib/queries";
 import { useRowSize } from "../lib/rows";
 import { one, term } from "../lib/scope";
 import { useCan } from "../lib/session";
-import { Bars } from "../ui/Chart";
 import { Choice, Empty, Field, Finder, Load, Notice, Status, Table } from "../ui/base";
+import { Bars } from "../ui/Chart";
 import { AS, Find, RouteLink } from "../ui/route";
+import { useNames } from "../ui/Suggest";
 
 const SHOW = ["valid", "invalid", "not-found", "unknown", "loose"] as const;
 type Show = (typeof SHOW)[number];
@@ -224,8 +224,7 @@ function WhatIf() {
   const [kind, setKind] = useState<"router" | "asn">(asn === undefined ? "router" : "asn");
   const [text, setText] = useState(router ?? asn ?? "");
   const names = useId();
-  const peers = useQuery(peersQuery);
-  const routers = [...new Set((peers.data?.items ?? []).map((p) => p.router_name))].toSorted();
+  const routers = useNames("router", kind === "router" ? text : "");
   const asked = router !== undefined || asn !== undefined;
   const result = useQuery({
     queryKey: ["what-if", router, asn],
@@ -283,7 +282,7 @@ function WhatIf() {
           )}
         </Field>
         <datalist id={names}>
-          {routers.slice(0, 1000).map((r) => (
+          {routers.map((r) => (
             <option key={r} value={r} />
           ))}
         </datalist>

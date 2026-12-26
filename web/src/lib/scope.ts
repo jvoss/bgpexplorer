@@ -51,6 +51,26 @@ export const asSearch = ({ address, vrf, location, router }: Where): string =>
     .filter(Boolean)
     .join(" ");
 
+interface InVRFs {
+  vrfs?: string[];
+  vrf_count?: number;
+}
+
+/** Puts the VRF that a search names before the others that import a route. */
+export function leading(q: string): <T extends InVRFs>(of: T) => T {
+  const asked = terms(q)
+    .map(split)
+    .find(([key, value]) => key === "vrf" && value !== "")?.[1];
+  return (of) => {
+    const { vrfs = [], vrf_count = 0 } = of;
+    if (asked === undefined || vrfs.length === 0) return of;
+    const same = (v: string) => v.toLowerCase() === asked.toLowerCase();
+    // An answer names only a few of many.
+    const name = vrfs.find(same) ?? (vrf_count > vrfs.length ? asked : undefined);
+    return name === undefined ? of : { ...of, vrfs: [name, ...vrfs.filter((v) => !same(v))] };
+  };
+}
+
 /** The search that finds one route and no other, where the search has the words for it. */
 export function exact({
   family,

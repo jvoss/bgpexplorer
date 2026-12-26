@@ -1,6 +1,18 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import type { Anomaly, ASRange, Collector, CommunityName, KindInfo, Location, Neighbor, Peer, VRF } from "../lib/api";
+import type {
+  Anomaly,
+  ASRange,
+  Collector,
+  CommunityName,
+  KindInfo,
+  Location,
+  Neighbor,
+  Peer,
+  PeerEvent,
+  RouterInfo,
+  VRF,
+} from "../lib/api";
 import { as, choose, closed, fill, open, press, pressIn, tick } from "../test/page";
 import { some } from "../test/some";
 import { last, on, recording, refuse, sent } from "../test/server";
@@ -385,52 +397,118 @@ describe("anomalies", () => {
 });
 
 describe("the network", () => {
+  const [p] = items<Peer>("GET /peers") as [Peer];
+  const [r] = items<RouterInfo>("GET /routers") as [RouterInfo];
+  const router = (name: string, more: Partial<RouterInfo>): RouterInfo => ({
+    ...r,
+    name,
+    collectors: ["a"],
+    sessions: 2,
+    down: 0,
+    lost: 0,
+    ...more,
+  });
+  const page = (rows: RouterInfo[], total = rows.length) => ({
+    items: rows,
+    total,
+    routers: 3000,
+    up: 2999,
+    sessions: 60_000,
+  });
+  const asked = () => sent.filter((s) => s.path === "/routers");
+
   test("tells which router has a problem", async () => {
-    const [p] = items<Peer>("GET /peers") as [Peer];
-    const peer = (name: string, more: Partial<Peer>): Peer => ({
-      ...p,
-      router_name: name,
-      router: "10.0.0.1",
-      collector: "a",
-      speaker: "a",
-      id: name + JSON.stringify(more),
-      source: "bgp",
-      up: true,
-      ...more,
-    });
+    on(
+      "GET /routers",
+      page([
+        router("gone", { down: 2, lost: 2 }),
+        router("half", { down: 1, collectors: ["a", "b", "c", "d", "e"] }),
+        router("part", { down: 1, lost: 1 }),
+      ]),
+    );
     on("GET /peers", {
       items: [
-        peer("fine", {}),
-        peer("gone", { up: false, down_reason: "hold timer" }),
-        peer("half", { up: false }),
-        peer("half", { collector: "b" }),
-        peer("part", { source: "bmp", rib: "adj-in-pre", address: "1.1.1.1" }),
-        peer("part", { source: "bmp", rib: "loc-rib", up: false }),
-        peer("fine", { collector: "b", speaker: "a" }),
+        { ...p, id: "1", source: "bmp", rib: "loc-rib", collector: "a", speaker: "a", up: true },
+        { ...p, id: "2", source: "bgp", collector: "b", speaker: "a", up: true },
       ],
     });
     const [c] = items<Collector>("GET /collectors") as [Collector];
-    on("GET /collectors", { items: [c, { ...c, id: "old", connected: false }] });
+    on("GET /collectors", { items: [c, { ...c, id: "old", connected: false, sessions: 1234, standby: 56 }] });
     const { user } = await open("/network");
-    for (const t of ["Down", "Up, redundancy lost", "1 of 2 down"])
+    for (const t of ["Down", "Up, redundancy lost", "1 of 2 down", "Offline", "a, b, c and 2 more"])
       expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+    expect(screen.getByText(/2,999 of 3,000 up, over 60,000 sessions/)).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^old/ })).toHaveTextContent(/1,234.*56/);
     await pressIn(user, /^part/, "part");
-    expect(screen.getByRole("region", { name: "Sessions of part" })).toHaveTextContent("BMP, its own routing table");
+    const sessions = await screen.findByRole("region", { name: "Sessions of part" });
+    expect(sessions).toHaveTextContent("BMP, its own routing table");
+    expect(sessions).toHaveTextContent("b, standby");
+    expect(sent.findLast((s) => s.path === "/peers")?.query.get("router")).toBe("part");
     await press(user, "Close");
-    await pressIn(user, /^fine/, "fine");
-    expect(screen.getByRole("region", { name: "Sessions of fine" })).toHaveTextContent("b, standby");
-    await user.click(screen.getByLabelText("Only problems"));
-    await user.type(screen.getByLabelText("Filter routers"), "fine");
-    expect(screen.getByText("Every session is up")).toBeInTheDocument();
-    await user.click(screen.getByLabelText("Only problems"));
-    await user.type(screen.getByLabelText("Filter routers"), "x");
+    expect(screen.queryByRole("region", { name: "Sessions of part" })).toBeNull();
+  });
+  test("has the server search, sort and turn the pages of its routers", async () => {
+    on("GET /routers", (s: { query: URLSearchParams }) => {
+      const from = Number(s.query.get("offset"));
+      return page(
+        Array.from({ length: 25 }, (_, i) => router(`r${from + i}`, {})),
+        3000,
+      );
+    });
+    const { user } = await open("/network");
+    const routers = within(some(screen.getByRole("region", { name: "Routers" }).closest<HTMLElement>(".listing")));
+    await user.click(routers.getByRole("button", { name: "Next page" }));
+    expect(await routers.findByRole("button", { name: "r25" })).toBeInTheDocument();
+    expect(asked().at(-1)?.query.get("offset")).toBe("25");
+    await user.click(routers.getByRole("button", { name: "Routes" }));
+    await waitFor(() => expect(asked().at(-1)?.query.get("sort")).toBe("routes"));
+    const { query: sorted } = asked().at(-1) ?? {};
+    expect(sorted?.get("desc")).toBe("true");
+    expect(sorted?.get("offset")).toBe("0"); // A new order starts at the top.
+    expect(routers.getByRole("columnheader", { name: "Routes" })).toHaveAttribute("aria-sort", "descending");
+    await user.type(screen.getByLabelText("Filter routers"), "fra");
+    await waitFor(() => expect(asked().at(-1)?.query.get("q")).toBe("fra"));
+  });
+  test("has words when no router matches", async () => {
+    on("GET /routers", page([]));
+    const { user } = await open("/network");
     expect(screen.getByText("No router matches")).toBeInTheDocument();
-    expect(screen.getByText("Offline")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Only problems"));
+    expect(await screen.findByText("Every session is up")).toBeInTheDocument();
+    expect(asked().at(-1)?.query.get("problems")).toBe("true");
+  });
+  test("searches the session log, and goes on to older ones", async () => {
+    const [e] = items<PeerEvent>("GET /peers/events") as [PeerEvent];
+    on("GET /peers/events", { items: Array.from({ length: 25 }, (_, i) => ({ ...e, id: 900 - i })) });
+    const { user } = await open("/network");
+    const log = within(some(screen.getByRole("region", { name: "Session log" }).closest<HTMLElement>(".listing")));
+    await user.click(log.getByRole("button", { name: "Next page" }));
+    const events = () => sent.findLast((s) => s.path === "/peers/events")?.query;
+    await waitFor(() => expect(events()?.get("before")).toBe("876"));
+    await user.type(screen.getByLabelText("Filter the session log"), "hold");
+    await waitFor(() => expect(events()?.get("q")).toBe("hold"));
+    expect(events()?.get("before")).toBe("0");
   });
   test("starts empty", async () => {
-    on("GET /peers", { items: [] });
+    on("GET /routers", { items: [], total: 0, routers: 0, up: 0, sessions: 0 });
     await open("/network");
     expect(screen.getByText(/No router has connected yet/)).toBeInTheDocument();
+  });
+});
+
+describe("anomalies in a large network", () => {
+  test("are searched and paged on the server", async () => {
+    const [a] = items<{ id: number }>("GET /anomalies") as [{ id: number }];
+    on("GET /anomalies", { items: Array.from({ length: 25 }, (_, i) => ({ ...a, id: 500 - i })) });
+    const { user } = await open("/anomalies");
+    await press(user, "Next page");
+    const query = () => sent.findLast((s) => s.path === "/anomalies")?.query;
+    await waitFor(() => expect(query()?.get("before")).toBe("476"));
+    await user.type(screen.getByLabelText("Find"), "leak");
+    await waitFor(() => expect(query()?.get("q")).toBe("leak"));
+    on("GET /anomalies", { items: [] });
+    await user.type(screen.getByLabelText("Find"), "s");
+    expect(await screen.findByText("No anomaly matches")).toBeInTheDocument();
   });
 });
 

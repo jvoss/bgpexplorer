@@ -1,12 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { type ASName, call, client, type Peer, type Route } from "../lib/api";
+import { type ASName, call, client, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
 import { evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { useCommunity } from "../lib/communities";
 import { ago, isRecent, plural, stamp } from "../lib/format";
-import { peersQuery } from "../lib/queries";
+import { useOwners } from "../lib/owners";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
 import { Table } from "./base";
@@ -122,18 +122,6 @@ function Fact({ name, children, help }: { name: string; children: ReactNode; hel
   );
 }
 
-/** Names what a next hop belongs to, as far as the sessions tell. */
-export function nextHopOwner(hop: string, peers: Peer[]): string | undefined {
-  const addr = hop.replace(/^::ffff:/, "");
-  const own = peers.find(
-    (p) =>
-      [p.router, ...p.addresses].includes(addr) || ((p.source === "bgp" || p.rib === "loc-rib") && p.bgp_id === addr),
-  );
-  if (own !== undefined) return `Belongs to ${own.router_name}`;
-  const neighbor = peers.find((p) => p.source === "bmp" && p.address === addr);
-  return neighbor === undefined ? undefined : `AS${neighbor.asn}, neighbor of ${neighbor.router_name}`;
-}
-
 /** A route target and the VRFs that use it. */
 function Target({ rt }: { rt: string }) {
   const { full } = useAccess();
@@ -161,9 +149,7 @@ function Target({ rt }: { rt: string }) {
 
 /** Explains every attribute of one route, and how it reached the collector. */
 export function Anatomy({ route: r }: { route: Route }) {
-  const { full } = useAccess();
-  const peers = useQuery({ ...peersQuery, enabled: full });
-  const owner = nextHopOwner(r.next_hop, peers.data?.items ?? []);
+  const owner = useOwners([r.next_hop])(r.next_hop);
   const direct = r.source === "bgp";
   const extended = r.ext_communities.filter((c) => !c.startsWith("rt:"));
   const communities = [...r.communities, ...r.large_communities];

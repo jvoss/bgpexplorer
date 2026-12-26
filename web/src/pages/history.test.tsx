@@ -1,34 +1,49 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import type { Fleet, ListedRoute, View } from "../lib/api";
+import type { Fleet, ListedRoute, VersionInfo, View } from "../lib/api";
 import { as, fill, open, press } from "../test/page";
 import { on, recording, sent } from "../test/server";
 import { some } from "../test/some";
 
 const one = some(recording<{ items: ListedRoute[] }>("GET /routes").items[0]);
 const URL_ = "/history?family=ipv4-unicast&nlri=20.0.0.0/18";
-const event = (minutes: number, more: Partial<ListedRoute>): ListedRoute => ({
+const route = (more: Partial<ListedRoute> = {}): ListedRoute => ({
   ...one,
-  id: String(1000 - minutes),
-  time: new Date(Date.now() - minutes * 60_000).toISOString(),
   router_name: "ber-pe1",
   peer_id: "p",
+  as_path: "1 2",
+  local_pref: 100,
+  communities: ["1:2"],
+  ...more,
+});
+const version = (minutes: number, kind: VersionInfo["kind"], more: Partial<VersionInfo> = {}): VersionInfo => ({
+  id: String(1000 - minutes),
+  time: new Date(Date.now() - minutes * 60_000).toISOString(),
+  began: new Date(Date.now() - minutes * 60_000).toISOString(),
+  kind,
+  routers: 1,
+  router_names: ["ber-pe1"],
+  changes: 1,
+  route: route(),
   ...more,
 });
 const story = () => [
-  event(1, { as_path: "1 3", local_pref: 200, communities: ["1:1"] }),
-  event(5, { kind: "withdraw", as_path: "" }),
-  event(9, { as_path: "1 2", local_pref: 100, communities: ["1:2"] }),
-  event(12, { as_path: "1 2", local_pref: 100, communities: ["1:2"] }),
+  version(1, "back", {
+    lasted_seconds: 240,
+    route: route({ as_path: "1 3", local_pref: 200, communities: ["1:1"] }),
+    before: route(),
+  }),
+  version(5, "withdrawn", { lasted_seconds: 420, route: route({ kind: "withdraw", as_path: "" }), before: route() }),
+  version(12, "first"),
 ];
-const asked = () => sent.filter((s) => s.path === "/events");
+const asked = () => sent.filter((s) => s.path === "/routes/versions");
 const entries = () => within(screen.getByRole("list", { name: "Changes" })).getAllByRole("article");
 
 describe("the history of a route", () => {
   test("says field by field what changed", async () => {
-    on("GET /events", { items: story() });
+    on("GET /routes/versions", { items: story() });
     await open(URL_);
-    expect(Object.fromEntries(some(asked()[0]).query)).toMatchObject({ nlri: "20.0.0.0/18", q: "family:ipv4-unicast" });
+    expect(Object.fromEntries(some(asked()[0]).query)).toMatchObject({ nlri: "20.0.0.0/18", family: "ipv4-unicast" });
     const [back, away, first] = entries();
     expect(within(some(back)).getByText("Announced again")).toBeInTheDocument();
     expect(within(some(back)).getByText(/after 4 min without a route/)).toBeInTheDocument();
@@ -40,31 +55,49 @@ describe("the history of a route", () => {
     expect(within(communities).getByText("Removed")).toBeInTheDocument();
     expect(within(communities).getByText("Added")).toBeInTheDocument();
     expect(within(some(away)).getByText("Withdrawn")).toBeInTheDocument();
-    expect(within(some(first)).getByText("Before this is not loaded.")).toBeInTheDocument();
-    expect(screen.getByText(/Sent again once without a difference/)).toBeInTheDocument();
+    expect(within(some(first)).getByText("Nothing is known of before.")).toBeInTheDocument();
     expect(within(some(back)).getByRole("link", { name: "Open at this moment" })).toHaveAttribute(
       "href",
       expect.stringMatching(/^\/reach\?.*nlri=20\.0\.0\.0%2F18.*at=/),
     );
   });
-  test("is narrowed by field, and shows what was sent again", async () => {
-    on("GET /events", { items: story() });
+  test("is narrowed by field, and asks for what was sent again", async () => {
+    on("GET /routes/versions", (s: { query: URLSearchParams }) => ({
+      items: s.query.get("again") === "true" ? [version(9, "again", { before: route() })] : story(),
+    }));
     const { user, url } = await open(URL_);
     await press(user, /^AS path/);
     await waitFor(() => expect(url()).toContain("field=AS+path"));
     expect(entries()).toHaveLength(1);
     await press(user, /^All/);
     await waitFor(() => expect(url()).not.toContain("field="));
-    await press(user, "Show them");
+    await press(user, "Sent again");
     await waitFor(() => expect(entries()).toHaveLength(1));
     expect(within(some(entries()[0])).getByText(/nothing differs/)).toBeInTheDocument();
   });
+  test("one change of thousands of routers is one entry", async () => {
+    const names = Array.from({ length: 50 }, (_, i) => `r${i}`);
+    on("GET /routes/versions", {
+      items: [
+        version(1, "changed", { routers: 3000, router_names: names, changes: 6000, before: route({ med: 7 }) }),
+        version(2, "changed", { routers: 2, router_names: ["a", "b"], changes: 9, before: route() }),
+      ],
+    });
+    await open(URL_);
+    const [many, few] = entries();
+    expect(within(some(many)).getByText("On 3,000 routers")).toBeInTheDocument();
+    expect(within(some(many)).getByText(/r49 and 2,950 more/)).toBeInTheDocument();
+    expect(within(some(few)).getByText("On a, b, 9 times")).toBeInTheDocument();
+    expect(within(some(few)).getByText(/Only the order of its attributes differs/)).toBeInTheDocument();
+  });
   test("of one router asks the server for it, and has all attributes", async () => {
-    on("GET /events", { items: story() });
+    on("GET /routes/versions", { items: story() });
+    on("GET /search/suggestions", { items: [{ kind: "router", term: "router:ber-pe1", name: "ber-pe1", hint: "" }] });
     const { user, url } = await open(URL_);
     await fill(user, "Router", "ber-pe1");
     await waitFor(() => expect(url()).toContain("router=ber-pe1"));
-    await waitFor(() => expect(asked().at(-1)?.query.get("q")).toBe("family:ipv4-unicast router:ber-pe1"));
+    await waitFor(() => expect(asked().at(-1)?.query.get("router")).toBe("ber-pe1"));
+    expect(sent.findLast((s) => s.path === "/search/suggestions")?.query.get("q")).toMatch(/^router:/);
     const [back] = entries();
     expect(within(some(back)).getByRole("link", { name: "Open at this moment" })).toHaveAttribute(
       "href",
@@ -76,30 +109,37 @@ describe("the history of a route", () => {
     await waitFor(() => expect(url()).not.toContain("router="));
   });
   test("says whose table changed", async () => {
-    const sent = { source: "bmp", rib: "adj-in-pre", peer_as: 174, peer_address: "10.0.0.9" } as const;
-    on("GET /events", {
-      items: [event(1, { ...sent, kind: "withdraw" }), event(2, { source: "bmp", rib: "loc-rib" })],
+    const given = { source: "bmp", rib: "adj-in-pre", peer_as: 174, peer_address: "10.0.0.9" } as const;
+    on("GET /routes/versions", {
+      items: [
+        version(1, "withdrawn", { route: route({ ...given, kind: "withdraw" }) }),
+        version(2, "first", { route: route({ source: "bmp", rib: "loc-rib" }) }),
+      ],
     });
     await open(URL_);
     const [neighbor, own] = entries();
     expect(within(some(neighbor)).getByText(/What AS174 \(10\.0\.0\.9\) sent/)).toBeInTheDocument();
     expect(within(some(own)).getByText(/What the router selected for itself/)).toBeInTheDocument();
   });
-  test("goes further back", async () => {
-    const page = Array.from({ length: 500 }, (_, i) => event(i, { med: i }));
-    on("GET /events", (s: { query: URLSearchParams }) => ({
-      items: s.query.has("before") ? [event(700, { med: 1 })] : page,
+  test("goes further back, and counts only once it has all", async () => {
+    const page = Array.from({ length: 50 }, (_, i) =>
+      version(i, "changed", { route: route({ med: i + 1 }), before: route({ med: i }) }),
+    );
+    on("GET /routes/versions", (s: { query: URLSearchParams }) => ({
+      items: s.query.has("before") ? [version(700, "first")] : page,
     }));
     const { user } = await open(URL_);
+    expect(screen.getByRole("button", { name: "MED" })).toBeInTheDocument();
     await press(user, "Show older changes");
-    await waitFor(() => expect(asked().some((s) => s.query.get("before") === "501")).toBe(true));
+    await waitFor(() => expect(asked().some((s) => s.query.get("before") === "951")).toBe(true));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Show older changes" })).toBeNull());
+    expect(screen.getByRole("button", { name: "MED 50" })).toBeInTheDocument();
     const from = some(asked()[0]).query.get("from") ?? "";
     await press(user, "7 days");
     await waitFor(() => expect(Date.parse(asked().at(-1)?.query.get("from") ?? "")).toBeLessThan(Date.parse(from)));
   });
   test("has words for nothing, for no route, and for no access", async () => {
-    on("GET /events", { items: [] });
+    on("GET /routes/versions", { items: [] });
     await open(URL_);
     expect(screen.getByText("No change in this time")).toBeInTheDocument();
     await open("/history");
