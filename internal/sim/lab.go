@@ -54,12 +54,13 @@ const PublicASNames = `174 COGENT-174, US
 // Communities explain what the simulated routing policy sets, and some of the
 // largest networks publish.
 func Communities() (own map[string]any, public string) {
-	return map[string]any{"communities": []any{
-			map[string]any{"pattern": fmt.Sprintf("%d:100", ASN), "text": "Learned from transit"},
-			map[string]any{"pattern": fmt.Sprintf("%d:200", ASN), "text": "Learned from a peer"},
-			map[string]any{"pattern": fmt.Sprintf("%d:100x", ASN), "text": "Came in at edge router $0"},
-			map[string]any{"pattern": fmt.Sprintf("%d:1:nnn", ASN), "text": "Came in at location $0"},
-		}}, `174:21000,Learned in North America from a peer
+	ours := []any{
+		map[string]any{"pattern": fmt.Sprintf("%d:100", ASN), "text": "Learned from transit"},
+		map[string]any{"pattern": fmt.Sprintf("%d:200", ASN), "text": "Learned from a peer"},
+		map[string]any{"pattern": fmt.Sprintf("%d:100x", ASN), "text": "Came in at edge router $0"},
+		map[string]any{"pattern": fmt.Sprintf("%d:1:nnn", ASN), "text": "Came in at location $0"},
+	}
+	return map[string]any{"communities": ours}, `174:21000,Learned in North America from a peer
 174:21001,Learned in North America from a customer
 174:22013,Learned in Europe from a customer
 1299:20000,Learned in Europe

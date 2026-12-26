@@ -148,6 +148,8 @@ func TestDatabaseOutages(t *testing.T) {
 		return s == 200
 	}, 60*time.Second, 200*time.Millisecond, "it starts once the database is there")
 	require.Equal(t, 200, status("/routes"))
+	page, _, _ := call("GET", web, "/", "") // 404 where the web interface was not built.
+	require.Contains(t, []int{200, 404}, page)
 
 	ch.freeze(true)
 	reaches("searches are refused", 503, "/routes?q=as1")
@@ -175,7 +177,7 @@ func TestDatabaseOutages(t *testing.T) {
 	_, _, took = call("GET", web, "/api/v1/vrfs", "")
 	assert.Less(t, took, time.Second)
 	s, _, _ = call("GET", web, "/", "")
-	assert.Equal(t, 200, s, "the pages still load, and can say what is wrong")
+	assert.Equal(t, page, s, "the pages still load, and can say what is wrong")
 	pg.freeze(false)
 	reaches("everything is back", 200, "/vrfs")
 
