@@ -289,20 +289,24 @@ test("outside sources", async () => {
       enabled: ["ripestat"],
       ranges: [],
       updated_at: "2026-01-01T00:00:00Z",
-      updated_by: undefined,
+      updated_by: "admin",
     },
   });
   on("PUT /sources", s);
   const { user } = await open("/admin/sources");
   await user.click(screen.getByRole("switch", { name: /PeeringDB/ }));
-  await waitFor(() => expect(last("PUT").body).toMatchObject({ enabled: ["ripestat", "peeringdb"] }));
+  // Exactly these: the server refuses a field that it does not know, such as who changed it last.
+  await waitFor(() =>
+    expect(last("PUT").body).toEqual({ allow_private: false, ranges: [], enabled: ["ripestat", "peeringdb"] }),
+  );
   await user.click(screen.getByRole("switch", { name: /RIPEstat/ }));
   await waitFor(() => expect(last("PUT").body).toMatchObject({ enabled: [] }));
   await user.click(screen.getByRole("switch", { name: /private and reserved/ }));
-  await waitFor(() => expect(last("PUT").body).toMatchObject({ allow_private: true }));
+  await waitFor(() => expect(last("PUT").body).toEqual({ allow_private: true, ranges: [], enabled: ["ripestat"] }));
   await fill(user, "Ask only about these ranges", "8.8.8.0/24");
   await press(user, "Save ranges");
   expect(await screen.findByText("Ranges saved.")).toBeInTheDocument();
+  expect(last("PUT").body).toEqual({ allow_private: false, ranges: ["8.8.8.0/24"], enabled: ["ripestat"] });
   on("PUT /sources", refuse(422, "Not a prefix."));
   await press(user, "Save ranges");
   expect(await screen.findByText("Not a prefix.")).toBeInTheDocument();

@@ -11,7 +11,9 @@ type Policy = Pick<Sources["policy"], "allow_private" | "ranges" | "enabled">;
 function useSave(done?: () => void) {
   const queries = useQueryClient();
   return useMutation({
-    mutationFn: (body: Policy) => call(client.PUT("/api/v1/sources", { body })),
+    // Only what can be set. The answer also tells who changed it last, which the server does not take back.
+    mutationFn: ({ allow_private, ranges, enabled }: Policy) =>
+      call(client.PUT("/api/v1/sources", { body: { allow_private, ranges, enabled } })),
     onSuccess: async () => {
       await queries.invalidateQueries();
       done?.();
