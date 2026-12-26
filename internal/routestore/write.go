@@ -213,32 +213,52 @@ func literal(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
 }
 
-// Keyframe takes a snapshot of the live table, without the views on standby.
+// lasting is for work on the whole live table. With a billion routes that takes
+// an hour or more. The context of the caller limits it. It uses few threads, so
+// that people who look something up go first.
+func lasting(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_execution_time": 0, "max_threads": 4, "insert_deduplicate": 0}))
+}
+
+// Keyframe takes a snapshot of the live table, without the views on standby. One
+// statement sees the table at one moment, however long it takes to copy it.
 func (s *Store) Keyframe(ctx context.Context, at time.Time, standby []View) error {
+	if err := s.dropUnfinished(ctx); err != nil {
+		return err
+	}
 	q, cond := newQuery(), "1"
 	if len(standby) > 0 {
 		cond = skip(q, standby)
 	}
-	if err := s.snapshot(ctx, q, at, 1, cond); err != nil {
-		return err
+	taken := q.time(at)
+	if err := s.conn.Exec(clickhouse.Context(lasting(ctx), clickhouse.WithParameters(q.params)), fmt.Sprintf(
+		"INSERT INTO route_snapshots (taken, full, %[1]s) SELECT %[2]s, 1, %[1]s FROM rib FINAL WHERE %[3]s", storedColumns, taken, cond)); err != nil {
+		return fmt.Errorf("write snapshot: %w", err)
 	}
 	// Recorded last: readers ignore a snapshot that did not complete.
 	q = newQuery()
-	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params))
-	if err := s.conn.Exec(ctx, "INSERT INTO keyframes SELECT "+q.time(at)+", count() FROM rib FINAL"); err != nil {
+	taken = q.time(at)
+	if err := s.conn.Exec(clickhouse.Context(lasting(ctx), clickhouse.WithParameters(q.params)),
+		"INSERT INTO keyframes SELECT "+taken+", count() FROM route_snapshots WHERE full = 1 AND taken = "+taken); err != nil {
 		return fmt.Errorf("record keyframe: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) snapshot(ctx context.Context, q *query, at time.Time, full uint8, cond string) error {
-	taken := q.time(at)
-	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(clickhouse.Settings{
-		"max_execution_time": 3600, "insert_deduplicate": 0,
-	}))
-	if err := s.conn.Exec(ctx, fmt.Sprintf(`INSERT INTO route_snapshots (taken, full, %[1]s) SELECT %[2]s, %[3]d, %[1]s FROM rib FINAL WHERE %[4]s`,
-		storedColumns, taken, full, cond)); err != nil {
-		return fmt.Errorf("write snapshot: %w", err)
+// dropUnfinished removes what attempts left that did not complete. One day has
+// one full snapshot.
+func (s *Store) dropUnfinished(ctx context.Context) error {
+	left, err := fetch[struct {
+		ID string `ch:"partition_id"`
+	}](ctx, s, `SELECT DISTINCT partition_id FROM system.parts WHERE active AND database = currentDatabase() AND table = 'route_snapshots'
+		AND partition_id LIKE '1-%' AND partition_id NOT IN (SELECT concat('1-', toString(toYYYYMMDD(ts))) FROM keyframes)`, newQuery())
+	if err != nil {
+		return err
+	}
+	for _, p := range left {
+		if err := s.dropPartition(ctx, "route_snapshots", "ID '"+p.ID+"'"); err != nil {
+			return fmt.Errorf("drop unfinished snapshot: %w", err)
+		}
 	}
 	return nil
 }
@@ -324,13 +344,24 @@ func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) 
 	return nil
 }
 
-// Compact removes tombstones from the live table. Merging everything at once
-// is what makes it safe: a tombstone never disappears before the older row it
-// hides.
+// Compact removes tombstones from the live table, where there are enough of
+// them to slow anything down. Merging everything of a family at once is what
+// makes it safe: a tombstone never disappears before the older row it hides.
 func (s *Store) Compact(ctx context.Context) error {
-	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_execution_time": 3600}))
-	if err := s.conn.Exec(ctx, "OPTIMIZE TABLE rib FINAL CLEANUP"); err != nil {
-		return fmt.Errorf("compact live table: %w", err)
+	const worthwhile = 10 // Percent.
+	parts, err := fetch[struct {
+		Family string `ch:"family"`
+		ID     string `ch:"id"`
+	}](Background(ctx), s, fmt.Sprintf(`SELECT toString(any(family)) AS family, _partition_id AS id FROM rib GROUP BY id
+		HAVING countIf(withdrawn = 1) * 100 >= count() * %d ORDER BY count()`, worthwhile), newQuery())
+	if err != nil {
+		return err
 	}
-	return nil
+	var errs []error
+	for _, p := range parts {
+		if err := s.conn.Exec(lasting(ctx), "OPTIMIZE TABLE rib PARTITION ID '"+p.ID+"' FINAL CLEANUP"); err != nil {
+			errs = append(errs, fmt.Errorf("compact live table of %s: %w", p.Family, err))
+		}
+	}
+	return errors.Join(errs...)
 }

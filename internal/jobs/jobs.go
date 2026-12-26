@@ -28,6 +28,9 @@ const (
 	keyframePeriod = 24 * time.Hour
 	// jobTimeout keeps a database that hangs from stopping a job for good.
 	jobTimeout = 15 * time.Minute
+	// tableTimeout is for jobs that copy the whole live table. Those take an
+	// hour or more with a billion routes, and must end before the next day's.
+	tableTimeout = 12 * time.Hour
 )
 
 // Runner owns the periodic work.
@@ -67,13 +70,13 @@ func (r *Runner) Run(ctx context.Context) error {
 func (r *Runner) work(ctx context.Context) {
 	r.Log.Info("running periodic jobs")
 	var g errgroup.Group
-	every := func(name string, d time.Duration, f func(context.Context, time.Time) error) {
+	within := func(limit time.Duration, name string, d time.Duration, f func(context.Context, time.Time) error) {
 		g.Go(func() error {
 			t := time.NewTicker(d)
 			defer t.Stop()
 			for {
 				err := obs.Try(func() error {
-					jctx, cancel := context.WithTimeout(ctx, jobTimeout)
+					jctx, cancel := context.WithTimeout(ctx, limit)
 					defer cancel()
 					return f(jctx, time.Now())
 				})
@@ -87,6 +90,9 @@ func (r *Runner) work(ctx context.Context) {
 				}
 			}
 		})
+	}
+	every := func(name string, d time.Duration, f func(context.Context, time.Time) error) {
+		within(jobTimeout, name, d, f)
 	}
 	if r.Stats != nil {
 		defer r.Stats.clear() // The next leader reports from here on.
@@ -104,8 +110,8 @@ func (r *Runner) work(ctx context.Context) {
 	every("send alerts", 5*time.Second, r.Alerts.Run)
 	every("name routers", 5*time.Second, r.Rename)
 	every("place routers", time.Minute, func(ctx context.Context, now time.Time) error { return r.NetBox.Sync(ctx, r.Meta, now, false) })
-	every("keyframe", 10*time.Minute, r.Keyframe)
-	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
+	within(tableTimeout, "keyframe", 10*time.Minute, r.Keyframe)
+	within(tableTimeout, "compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
 	every("prune", time.Hour, r.prune)
 	_ = g.Wait()
 }

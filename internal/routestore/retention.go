@@ -75,15 +75,19 @@ func (s *Store) Thin(ctx context.Context, now time.Time, keep Retention) (cut ti
 // one that is half gone.
 func (s *Store) dropSnapshot(ctx context.Context, t time.Time) error {
 	at := t.UTC().Format("2006-01-02 15:04:05.000000")
-	for _, sql := range []string{
-		"ALTER TABLE keyframes DELETE WHERE ts = toDateTime64('" + at + "', 6, 'UTC') SETTINGS mutations_sync = 1",
-		"ALTER TABLE route_snapshots DROP PARTITION (1, '" + t.UTC().Format(time.DateOnly) + "')",
-	} {
-		if err := s.conn.Exec(ctx, sql); err != nil {
-			return fmt.Errorf("drop snapshot: %w", err)
-		}
+	if err := s.conn.Exec(ctx, "ALTER TABLE keyframes DELETE WHERE ts = toDateTime64('"+at+"', 6, 'UTC') SETTINGS mutations_sync = 1"); err != nil {
+		return fmt.Errorf("drop snapshot: %w", err)
+	}
+	if err := s.dropPartition(ctx, "route_snapshots", "(1, '"+t.UTC().Format(time.DateOnly)+"')"); err != nil {
+		return fmt.Errorf("drop snapshot: %w", err)
 	}
 	return nil
+}
+
+// dropPartition drops one of any size. ClickHouse refuses more than 50 GB when
+// it is not told that this is meant.
+func (s *Store) dropPartition(ctx context.Context, table, which string) error {
+	return s.conn.Exec(ctx, "ALTER TABLE "+table+" DROP PARTITION "+which+" SETTINGS max_partition_size_to_drop = 0") //nolint:wrapcheck // callers say what for
 }
 
 // dropBefore deletes the days of changes that end before a time.
@@ -99,7 +103,7 @@ func (s *Store) dropBefore(ctx context.Context, t time.Time) error {
 		return err
 	}
 	for _, p := range parts {
-		if err := s.conn.Exec(ctx, "ALTER TABLE "+p.Table+" DROP PARTITION ID '"+p.ID+"'"); err != nil {
+		if err := s.dropPartition(ctx, p.Table, "ID '"+p.ID+"'"); err != nil {
 			return fmt.Errorf("drop old changes: %w", err)
 		}
 	}

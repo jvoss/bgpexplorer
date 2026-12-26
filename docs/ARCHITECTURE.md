@@ -52,6 +52,14 @@ depends on how much changes, not on how often somebody looks.
 
 Old days are dropped as whole partitions, which costs next to nothing.
 
+**Work on the whole live table.** The daily snapshot and the removal of withdrawn
+routes copy it. On four cores that went at 600,000 and 230,000 routes a second,
+so it takes hours with billions of routes. Both have twelve hours and use at
+most four threads, which leaves the rest for lookups. A snapshot shows the table
+at the moment it began. One that does not complete is never used, and the next
+attempt removes it. Withdrawn routes stay until they are a tenth of an address
+family, because they cost little before that.
+
 **Redundant collectors.** A router can peer with two collectors. The live table
 has both copies, so that the loss of one shows no gap. History has one: a single
 collector records each router, and the other takes over when it goes away. At
