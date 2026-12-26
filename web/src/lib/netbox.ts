@@ -19,7 +19,11 @@ async function flush(): Promise<void> {
     const part = batch.slice(i, i + 100);
     try {
       const r = await call(
-        client.GET("/api/v1/netbox/addresses", { params: { query: { address: part.map(([a]) => a) } } }),
+        client.GET("/api/v1/netbox/addresses", {
+          params: { query: { address: part.map(([a]) => a) } },
+          // The one list that repeats its name.
+          querySerializer: { array: { style: "form", explode: true } },
+        }),
       );
       const found = Map.groupBy(r.items, (x) => x.address);
       for (const [a, ws] of part) for (const w of ws) w.done(found.get(a) ?? []);

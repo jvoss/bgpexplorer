@@ -13,6 +13,7 @@ export type Summary = Schemas["Summary"];
 export type Place = Schemas["Place"] & Pick<Exit, "leaves">;
 export type Mark = Schemas["Mark"];
 export type Moment = Schemas["Moment"];
+export type Difference = Schemas["Change"];
 export type Found = Schemas["ListedDestination"];
 export type ListedRoute = Schemas["ListedRoute"];
 export type Destination = Schemas["Destination"];
@@ -77,6 +78,8 @@ export class ApiError extends Error {
 export const client = createClient<paths>({
   baseUrl: window.location.origin,
   fetch: (request: Request) => globalThis.fetch(request),
+  // The server reads lists separated by commas. Of one that repeats its name, it would see the first value only.
+  querySerializer: { array: { style: "form", explode: false } },
 });
 
 type Reply<T> = Promise<{ data?: T; error?: unknown; response: Response }>;
