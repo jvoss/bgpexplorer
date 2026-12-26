@@ -13,7 +13,7 @@ x-hardened: &hardened
 
 services:
   clickhouse:
-    image: clickhouse/clickhouse-server:25.8-alpine
+    image: clickhouse/clickhouse-server:26.9-alpine
     environment: { CLICKHOUSE_USER: bgpx, CLICKHOUSE_PASSWORD: lab, CLICKHOUSE_DB: bgpx }
     ulimits: { nofile: 262144 }
     volumes: ["clickhouse:/var/lib/clickhouse"]
