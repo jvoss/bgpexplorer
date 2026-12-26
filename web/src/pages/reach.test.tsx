@@ -75,13 +75,13 @@ describe("the page of a route", () => {
       (x) => x.getAttribute("aria-label") ?? x.textContent,
     );
     const places = [
-      "In words",
       "History",
+      "In words",
       "Routing table",
-      /^Path from/,
-      "Where traffic leaves",
-      "Routers",
+      /routers have it$/,
       /^Router /,
+      "Also worth knowing",
+      "Where traffic leaves",
       "Paths in use",
       /^Why does another/,
     ].map((n) => names.findIndex((x) => (typeof n === "string" ? x === n : n.test(x))));
@@ -135,7 +135,7 @@ describe("the page of a route", () => {
     on("GET /routes/router", { ...v, selected: [r] });
     await open("/reach?address=20.0.0.1");
     const all = within(screen.getByRole("region", { name: "Attributes" }));
-    const more = some(all.getByText(/^Show \d+ more attributes?$/).closest("details"));
+    const more = some(all.getByText("More attributes").closest("details"));
     const names = (el: Element) => [...el.querySelectorAll("dt")].map((x) => x.textContent);
     expect(names(some(all.getByText("Next hop").closest("dl")))).toEqual([
       "Next hop",

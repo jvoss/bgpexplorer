@@ -2,9 +2,11 @@ import { useState } from "react";
 import type { Fleet, Summary } from "../../lib/api";
 import { useASLabels } from "../../lib/asnames";
 import { exitHelp, exitName, neighbors } from "../../lib/bgp";
+import { plural } from "../../lib/format";
 import { Empty, Status, Table } from "../../ui/base";
 import type { useExitColors } from "../../ui/exits";
 import { Icon } from "../../ui/Icon";
+import { PathCell } from "../../ui/PathCell";
 import { Changed } from "../../ui/route";
 
 interface RoutersProps {
@@ -13,19 +15,27 @@ interface RoutersProps {
   of: Fleet;
   color: ReturnType<typeof useExitColors>;
   exit: number | undefined;
+  onExit: (exit: number | undefined) => void;
   selected: string | undefined;
   onSelect: (router: string) => void;
 }
 
-export function Routers({ of, now, color, exit, selected, onSelect }: RoutersProps) {
+export function Routers({ of, now, color, exit, onExit, selected, onSelect }: RoutersProps) {
   const [text, setText] = useState("");
   const [odd, setOdd] = useState(false);
-  const rows = of.routers.filter(
+  // The one that somebody asked for stands first. It stays there while they look at others.
+  const [asked] = useState(selected);
+  const rank = (r: Summary) => (r.router === asked ? 0 : r.path >= 0 ? 1 : 2);
+  const having = of.routers.filter((r) => r.path >= 0).length;
+  const route = (r: Summary) => of.paths[r.path]?.route;
+  const list = of.routers.filter(
     (r) =>
       (!odd || r.trouble !== undefined) &&
       (exit === undefined || r.exit === exit) &&
       `${r.router} ${r.location}`.toLowerCase().includes(text.trim().toLowerCase()),
   );
+  const rows = list.toSorted((a, b) => rank(a) - rank(b));
+  const several = new Set(of.routers.map((r) => r.prefix ?? "").filter(Boolean)).size > 1;
   const as = useASLabels(neighbors(of.exits));
   const place = (r: Summary) => {
     const e = of.exits[r.exit];
@@ -39,21 +49,29 @@ export function Routers({ of, now, color, exit, selected, onSelect }: RoutersPro
     );
   };
   return (
-    <section>
+    <section className="has-it">
       <div className="head">
-        <h2>Routers</h2>
+        <h2>{`${having === of.routers.length ? "" : `${having} of `}${plural(of.routers.length, "router has", "routers have")} it`}</h2>
         <p>{rows.length === of.routers.length ? "" : `${rows.length} of ${of.routers.length}`}</p>
         <div className="actions">
+          {exit !== undefined && (
+            <button type="button" onClick={() => onExit(undefined)}>
+              Show all exits
+            </button>
+          )}
           <label className="check">
             <input type="checkbox" checked={odd} onChange={(e) => setOdd(e.target.checked)} />
             Only problems
           </label>
           <input
             type="search"
-            aria-label="Filter routers"
-            placeholder="Router or location"
+            aria-label="Find a router"
+            placeholder="Find a router or location"
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && rows[0] !== undefined) onSelect(rows[0].router);
+            }}
           />
         </div>
       </div>
@@ -65,19 +83,51 @@ export function Routers({ of, now, color, exit, selected, onSelect }: RoutersPro
           rows={rows}
           id={(r) => r.router}
           selected={(r) => r.router === selected}
+          onPick={(r) => onSelect(r.router)}
+          cards
           columns={[
             {
               head: "Router",
+              sort: (r) => r.router,
               cell: (r) => (
-                <button type="button" className="link" onClick={() => onSelect(r.router)}>
-                  {r.router}
-                </button>
+                <>
+                  <button type="button" className="link" onClick={() => onSelect(r.router)}>
+                    {r.router}
+                  </button>
+                  {r.location !== "" && <div className="hint">{r.location}</div>}
+                </>
               ),
             },
-            { head: "Location", sort: (r) => r.location, cell: (r) => r.location },
+            ...(several
+              ? [{ head: "Matching route", cell: (r: Summary) => <span className="addr">{r.prefix}</span> }]
+              : []),
+            {
+              head: "AS path",
+              sort: (r) => route(r)?.as_path ?? "",
+              cell: (r) => {
+                const has = route(r);
+                if (has === undefined) return <span className="quiet">No route</span>;
+                return (
+                  <>
+                    <PathCell path={has.as_path} />
+                    {r.paths > 1 && <span className="hint">Shares traffic over {r.paths} paths</span>}
+                    {(r.offers ?? 0) > 1 && <span className="hint">Likely one of {r.offers} it offers</span>}
+                  </>
+                );
+              },
+            },
+            {
+              head: "Next hop",
+              sort: (r) => r.next_hop ?? "",
+              cell: (r) => <span className="addr">{r.next_hop}</span>,
+            },
+            {
+              head: "Local pref",
+              num: true,
+              sort: (r) => route(r)?.local_pref ?? -1,
+              cell: (r) => route(r)?.local_pref,
+            },
             { head: "Leaves through", cell: place },
-            { head: "By way of", cell: (r) => r.via.join(", ") },
-            { head: "Matching route", cell: (r) => r.prefix },
             now === undefined
               ? { head: "Changed", cell: (r) => (r.path < 0 ? "" : <Changed at={r.changed_at} />) }
               : { head: "Now", cell: (r) => <Now exit={now.get(r.router)} /> },

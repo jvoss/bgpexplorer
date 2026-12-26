@@ -1,15 +1,18 @@
 import { hashKey, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { call, client, type Fleet, query } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
-import { byEgress, neighbors } from "../lib/bgp";
+import { byEgress, neighbors, routeName } from "../lib/bgp";
 import { ago } from "../lib/format";
 import { timed } from "../lib/live";
+import { useMedia } from "../lib/media";
 import { useAccess } from "../lib/session";
-import { Choice, Empty, Load, Table } from "../ui/base";
+import { Choice, Dialog, Empty, Load, Notice, Table } from "../ui/base";
 import { Compare } from "../ui/Compare";
 import { useExitColors } from "../ui/exits";
+import { Icon } from "../ui/Icon";
+import { byWeight, Points } from "../ui/Points";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
 import { InNetBox } from "../ui/NetBox";
@@ -17,7 +20,7 @@ import { Outside } from "../ui/Outside";
 import { Find, RouteLink } from "../ui/route";
 import { Strands } from "../ui/Strands";
 import { TableTag } from "../ui/TableTag";
-import { Trace } from "../ui/Trace";
+import { named } from "../ui/Ways";
 import { Head, Membership } from "./reach/Head";
 import { History } from "./reach/History";
 import { Paths } from "./reach/Paths";
@@ -25,6 +28,8 @@ import { Routers } from "./reach/Routers";
 import { moved } from "./reach/Since";
 import { InWords, Matched } from "./reach/Words";
 
+/** Too narrow for the details beside the list. The stylesheet uses the same width. */
+const STACKED = "(max-width: 74.99rem)";
 /** Up to this many routers get a strand and a name each. */
 const FEW = 12;
 
@@ -113,14 +118,28 @@ function Answer({
   const [exit, setExit] = useState<number>();
   const routed = of.exits.some((e) => e.kind !== "no-route");
   const origin = of.paths[0]?.route;
+  const chosen = named(of, router);
   const shown =
-    of.routers.find((r) => r.router === router) ??
+    of.routers.find((r) => r.router === chosen) ??
     of.routers.find((r) => r.trouble !== undefined && r.basis !== "none") ??
     of.routers.find((r) => r.basis === "loc-rib") ??
     of.routers.find((r) => r.basis !== "none");
-  const select = (r: string) =>
-    void navigate({ search: (s) => ({ ...s, router: r }), replace: true, resetScroll: false });
-  const map = { of: shownAs, color, selected: shown?.router, onSelect: select };
+  const narrow = useMedia(STACKED);
+  const top = useRef<HTMLDivElement>(null);
+  const select = (r: string | undefined) =>
+    void navigate({
+      search: (s) => query({ ...s, router: r }),
+      // Over the page, the way back closes it.
+      replace: !narrow || r === undefined,
+      resetScroll: false,
+    });
+  /** From farther down the page, back to the list and the details beside it. */
+  const show = () => top.current?.scrollIntoView({ block: "start" });
+  const goTo = (r: string) => {
+    select(r);
+    show();
+  };
+  const map = { of: shownAs, color, selected: chosen, onSelect: goTo };
   // Asked once, and not under a key that changes refresh: the page is about the past.
   const now = useQuery({
     queryKey: ["now", target, location],
@@ -131,11 +150,11 @@ function Answer({
   });
   const as = useASLabels(neighbors([...of.exits, ...(now.data?.exits ?? [])]));
   const since = at === undefined || now.data === undefined ? undefined : moved(of, now.data, as);
-  const many = routed && shown !== undefined && of.routers.length > 1;
+  const { urgent, rest } = byWeight(of.answer.points);
+  const name = target.address ?? routeName(target.nlri ?? "");
   return (
     <>
-      <InWords of={of} />
-      <Matched of={of} asked={target.address} />
+      {/* Above all that it moves, so that nothing shifts under the hand that drags it. */}
       {history && (
         <History route={origin} at={at}>
           {since !== undefined && (
@@ -145,8 +164,49 @@ function Answer({
           )}
         </History>
       )}
+      <InWords headline={of.answer.headline} points={urgent} />
+      <Matched of={of} asked={target.address} />
+      {router !== undefined && chosen === undefined && (
+        <Notice tone="warning">No router called {router} reports this kind of route.</Notice>
+      )}
       <Membership target={target} of={of} at={at} />
-      {routed && shown !== undefined && <Trace target={target} router={shown.router} at={at} onSelect={select} />}
+      {routed && (
+        <div className="split routers" ref={top}>
+          <Routers
+            of={shownAs}
+            now={since?.exits}
+            color={color}
+            exit={exit}
+            onExit={setExit}
+            selected={narrow ? chosen : shown?.router}
+            onSelect={select}
+          />
+          {!narrow && shown !== undefined && (
+            <Inspector
+              target={target}
+              router={shown.router}
+              at={at}
+              whole
+              unasked={chosen === undefined}
+              onSelect={select}
+            />
+          )}
+        </div>
+      )}
+      {narrow && chosen !== undefined && (
+        <Dialog title={`${name} on ${chosen}`} className="sheet" onClose={() => select(undefined)}>
+          <button type="button" className="square" aria-label="Close" onClick={() => select(undefined)}>
+            <Icon name="close" />
+          </button>
+          <Inspector target={target} router={chosen} at={at} whole onSelect={select} />
+        </Dialog>
+      )}
+      {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
+      {rest.length > 0 && (
+        <section className="answer" aria-label="Also worth knowing">
+          <Points of={rest} />
+        </section>
+      )}
       {routed && (
         <section aria-label="Where traffic leaves">
           <div className="head">
@@ -165,26 +225,24 @@ function Answer({
                 }}
               />
             )}
+            {chosen !== undefined && of.routers.length > FEW && <span className="hint">The ring marks {chosen}.</span>}
           </div>
-          {of.routers.length <= FEW ? <Strands {...map} /> : <FleetMap {...map} exit={exit} onExit={setExit} />}
+          {of.routers.length <= FEW ? (
+            <Strands {...map} />
+          ) : (
+            <FleetMap
+              {...map}
+              exit={exit}
+              onExit={(e) => {
+                setExit(e);
+                if (e !== undefined) show();
+              }}
+            />
+          )}
         </section>
       )}
-      {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
-      {routed && (
-        <div className="split">
-          <Routers
-            of={shownAs}
-            now={since?.exits}
-            color={color}
-            exit={exit}
-            selected={shown?.router}
-            onSelect={select}
-          />
-          {shown !== undefined && <Inspector target={target} router={shown.router} at={at} />}
-        </div>
-      )}
       {routed && origin !== undefined && <Paths of={shownAs} color={color} at={at} />}
-      {many && (
+      {routed && shown !== undefined && of.routers.length > 1 && (
         <Compare
           key={shown.router}
           target={target}

@@ -3107,6 +3107,11 @@ export interface components {
             routers: number;
             /**
              * Format: int64
+             * @description Distinct paths that routers say they use, whatever their next hop. 0 when they only report what they received, or offer with ADD-PATH
+             */
+            used_paths: number;
+            /**
+             * Format: int64
              * @description How many import it. Left out when the route does not say, as for a withdrawal
              */
             vrf_count?: number;
@@ -3978,7 +3983,10 @@ export interface components {
             exits: number[];
             /** @description The path as one of the routers has it */
             route: components["schemas"]["Route"];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Routers that use it, also besides others
+             */
             routers: number;
         };
         PeerEvent: {
@@ -4448,6 +4456,8 @@ export interface components {
             term: string;
         };
         Summary: {
+            /** @description The other paths in use, when the router shares traffic over several. Via and exit follow the first */
+            also?: components["schemas"]["Use"][];
             /** @enum {string} */
             basis: "loc-rib" | "advertised" | "estimated" | "none";
             /** Format: date-time */
@@ -4459,6 +4469,13 @@ export interface components {
             exit: number;
             /** @description Empty when nobody said where it stands */
             location: string;
+            /** @description Next hop of its path, which routers with the same path need not share */
+            next_hop?: string;
+            /**
+             * Format: int64
+             * @description How many paths the router offers with ADD-PATH, without saying which of them it uses. Path is then the likely one
+             */
+            offers?: number;
             /**
              * Format: int64
              * @description Index into paths, or -1
@@ -4560,6 +4577,14 @@ export interface components {
             items: components["schemas"]["PublicUpdate"][];
             /** @description The course over time */
             marks: components["schemas"]["OutsideMark"][];
+        };
+        Use: {
+            next_hop: string;
+            /**
+             * Format: int64
+             * @description Index into paths
+             */
+            path: number;
         };
         User: {
             /** Format: date-time */
@@ -4679,6 +4704,11 @@ export interface components {
             /** @description Route reflectors that passed the path on, nearest first, then the router that brought it into the AS */
             learned_via: string[];
             location?: string;
+            /**
+             * Format: int64
+             * @description How many paths the router offers with ADD-PATH, without saying which of them it uses
+             */
+            offers?: number;
             /** @description Most specific route this router has */
             prefix?: string;
             /** @description Name */

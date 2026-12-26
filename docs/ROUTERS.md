@@ -243,6 +243,14 @@ range one password.
 BMP is not encrypted, and neither is BGP. Keep collectors close to their routers,
 on a management network. The way from there to the server is always encrypted.
 
+## Routers that share traffic
+
+| How the router reports | What you see |
+| --- | --- |
+| BMP with Loc-RIB | Every path in use. How much traffic each carries is not reported |
+| BGP | Its best path. That it shares traffic cannot be seen |
+| BGP with ADD-PATH | Every path it offers, and which one is likely in use. ADD-PATH does not tell which are |
+
 ## Names
 
 The name of a router is the first of these that there is:

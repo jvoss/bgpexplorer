@@ -525,6 +525,44 @@ func TestDestinationsKnowTheirTables(t *testing.T) {
 	assert.Equal(t, many, vpn.Targets, "a VRF may import any of them")
 }
 
+// The paths in use, as a list can count them: what a router decided goes before
+// what it advertises, and what it only received is not in use.
+func TestDestinationsCountThePathsInUse(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	at := time.Now().Add(-time.Minute)
+	from := func(id, router, source, rib string) *pb.Peer {
+		return &pb.Peer{Id: id, Source: source, Router: router, RouterName: router, Address: "10.0.9.1", Rib: rib, SessionId: 1}
+	}
+	with := func(hash uint64, pref uint32, hop string) routeOpt {
+		return func(_ *pb.Route, a *pb.Attributes) { a.Hash, a.LocalPref, a.NextHop = hash, &pref, hop }
+	}
+	put := func(p *pb.Peer, nlri string, o routeOpt) { f.put(at, p, "ipv4-unicast", "", nlri, false, o) }
+	put(from("a", "r1", "bgp", "adj-in-pre"), "20.0.0.0/8", with(1, 200, "192.0.2.1"))
+	put(from("b", "r2", "bgp", "adj-in-pre"), "20.0.0.0/8", with(2, 200, "192.0.2.2")) // The same path over another exit.
+	put(from("c", "r3", "bmp", "loc-rib"), "20.0.0.0/8", with(3, 100, "192.0.2.3"))
+	put(from("d", "r3", "bgp", "adj-in-pre"), "20.0.0.0/8", with(4, 50, "192.0.2.3"))
+	put(from("e", "r3", "bmp", "adj-in-pre"), "20.0.0.0/8", with(5, 10, "192.0.2.3"))
+	put(from("e", "r3", "bmp", "adj-in-pre"), "21.0.0.0/8", with(5, 10, "192.0.2.3"))
+	// With ADD-PATH a router offers paths, and does not say which it uses.
+	for i := range uint64(2) {
+		put(from("f", "r4", "bgp", "adj-in-pre"), "22.0.0.0/8", func(r *pb.Route, a *pb.Attributes) {
+			r.PathId = uint32(i + 1)
+			with(6+i, uint32(100+i), "192.0.2.4")(r, a)
+		})
+	}
+	for _, when := range []time.Time{{}, time.Now()} {
+		ds, _, err := s.Destinations(t.Context(), &routestore.Filter{At: when}, "", 10)
+		require.NoError(t, err)
+		require.Len(t, ds, 3)
+		assert.EqualValues(t, 2, ds[2].Paths)
+		assert.EqualValues(t, 0, ds[2].UsedPaths, "offered, not in use")
+		assert.EqualValues(t, 2, ds[0].UsedPaths, "one with preference 200, one with 100")
+		assert.EqualValues(t, 3, ds[0].Routers)
+		assert.EqualValues(t, 0, ds[1].UsedPaths, "nobody says that it is in use")
+	}
+}
+
 func TestSessionResetsAreNotFlapping(t *testing.T) {
 	s := testdb.Routes(t)
 	ctx, at := t.Context(), time.Now().Add(-time.Minute)

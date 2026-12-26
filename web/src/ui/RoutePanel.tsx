@@ -1,86 +1,130 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { call, client, type Fleet, type Found, type ListedRoute, query, type Route } from "../lib/api";
 import { routeName } from "../lib/bgp";
 import { plural } from "../lib/format";
 import { timed } from "../lib/live";
+import { useMedia } from "../lib/media";
 import { term } from "../lib/scope";
 import { useSettled } from "../lib/settled";
 import { ticket } from "../lib/ticket";
-import { Copy, Load, Status } from "./base";
+import { Copy, Dialog, Load } from "./base";
 import { Icon } from "./Icon";
+import { Inspector } from "./Inspector";
+import { byWeight, Points } from "./Points";
 import { ASPath, Changed, Find } from "./route";
 import { type Tables, tablesOf, TableTag } from "./TableTag";
+import { named, Ways } from "./Ways";
+
+/** Wide enough for the chosen route beside the list. */
+export const WIDE = "(min-width: 1280px)";
 
 interface RoutePanelProps {
   row: ListedRoute | Found;
   at: string | undefined;
+  /** The router that the search is about, however it is written. */
+  router?: string | undefined;
   onClose: () => void;
 }
 
-/** The chosen row of a list in short, beside the list. */
-export function RoutePanel({ row, at, onClose }: RoutePanelProps) {
+/** The chosen row of a list: beside the list, or over it where there is no room. */
+export function RoutePanel({ row, at, router, onClose }: RoutePanelProps) {
+  const name = routeName(row.nlri);
+  const close = (
+    <button type="button" className="square" aria-label="Close" onClick={onClose}>
+      <Icon name="close" />
+    </button>
+  );
+  if (!useMedia(WIDE))
+    return (
+      <Dialog title={name} className="sheet" onClose={onClose}>
+        {close}
+        <Chosen row={row} at={at} router={router} />
+      </Dialog>
+    );
+  return (
+    <aside className="side" aria-label="Chosen route">
+      <div className="side-in">
+        <div className="side-head">
+          <h2 className="addr">{name}</h2>
+          {close}
+        </div>
+        <Chosen row={row} at={at} router={router} />
+      </div>
+    </aside>
+  );
+}
+
+function Chosen({ row, at, router }: Omit<RoutePanelProps, "onClose">) {
   const target = query({ family: row.family, nlri: row.nlri, rd: row.rd });
   // The arrow keys can run through many rows.
-  const asked = useSettled(`${row.family} ${row.rd ?? ""} ${row.nlri}`, 150);
-  const settled = asked === `${row.family} ${row.rd ?? ""} ${row.nlri}`;
+  const id = `${row.family} ${row.rd ?? ""} ${row.nlri}`;
+  const settled = useSettled(id, 150) === id;
+  const [asked, setAsked] = useState<{ id: string; router: string | undefined }>();
   const fleet = useQuery({
     queryKey: ["reach", target, undefined, at],
     queryFn: () => call(client.GET("/api/v1/routes/routers", { params: { query: query({ ...target, at }) } })),
     enabled: settled,
     ...timed(at),
   });
+  // A router belongs to the route it was chosen for.
+  const shown = asked?.id === id ? asked.router : fleet.data && named(fleet.data, router);
+  if (shown !== undefined)
+    return (
+      <div className="chosen">
+        <Back onBack={() => setAsked({ id, router: undefined })} />
+        <Inspector target={target} router={shown} at={at} />
+      </div>
+    );
   const single = "as_path" in row ? row : undefined;
-  const most = fleet.data?.paths[0];
   return (
-    <aside className="side" aria-label="Chosen route">
-      <div className="side-in">
-        <div className="side-head">
-          <h2 className="addr">{routeName(row.nlri)}</h2>
-          <button type="button" className="square" aria-label="Close" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <Membership of={row} fleet={fleet.data} />
-        <Load of={fleet}>
-          {({ answer }) => (
+    <div className="chosen">
+      <Membership of={row} fleet={fleet.data} />
+      {single !== undefined && <Facts of={single} about={`As ${single.router_name} has it`} />}
+      <Load of={fleet}>
+        {(f) => (
+          <div className="chosen">
             <div className="answer">
-              <p>{answer.headline}</p>
-              <ul>
-                {answer.points.map((p) => (
-                  <li key={p.text}>
-                    <Status tone={p.tone}>{p.text}</Status>
-                  </li>
-                ))}
-              </ul>
+              <p>{f.answer.headline}</p>
+              <Points of={byWeight(f.answer.points).urgent} />
             </div>
-          )}
-        </Load>
-        {single !== undefined ? (
-          <Facts of={single} about={`As ${single.router_name} has it`} />
-        ) : (
-          most !== undefined && (
-            <Facts
-              of={most.route}
-              about={
-                (fleet.data?.paths.length ?? 1) > 1
-                  ? `The path most routers use, ${most.routers} of ${fleet.data?.routers.length ?? 0}`
-                  : undefined
-              }
-            />
-          )
+            <div className="actions start">
+              <Link className="button primary" to="/reach" search={query({ ...target, at })}>
+                Open route
+              </Link>
+              <Copy text={() => ticket(f.answer, target, at)}>Copy for a ticket</Copy>
+            </div>
+            <Ways key={id} of={f} onSelect={(router) => setAsked({ id, router })} />
+            {byWeight(f.answer.points).rest.length > 0 && (
+              <section className="answer" aria-label="Also worth knowing">
+                <Points of={byWeight(f.answer.points).rest} />
+              </section>
+            )}
+          </div>
         )}
+      </Load>
+      {fleet.data === undefined && (
         <div className="actions start">
           <Link className="button primary" to="/reach" search={query({ ...target, at })}>
             Open route
           </Link>
-          {fleet.data !== undefined && (
-            <Copy text={() => ticket(fleet.data.answer, target, at)}>Copy for a ticket</Copy>
-          )}
         </div>
-      </div>
-    </aside>
+      )}
+    </div>
+  );
+}
+
+/** Takes the focus, because the name that was pressed is gone. */
+function Back({ onBack }: { onBack: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div className="actions start">
+      <button type="button" ref={ref} onClick={onBack}>
+        All routers
+      </button>
+    </div>
   );
 }
 

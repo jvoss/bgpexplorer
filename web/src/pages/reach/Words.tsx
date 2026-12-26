@@ -1,22 +1,14 @@
 import type { Fleet } from "../../lib/api";
 import { count } from "../../lib/format";
 import { Status } from "../../ui/base";
+import { Points } from "../../ui/Points";
 
 /** The whole answer in words, for people who do not read routes every day. */
-export function InWords({ of }: { of: Fleet }) {
-  const { headline, points } = of.answer;
+export function InWords({ headline, points }: Fleet["answer"]) {
   return (
     <section className="answer" aria-label="In words">
       <p className="verdict">{headline}</p>
-      {points.length > 0 && (
-        <ul>
-          {points.map((p) => (
-            <li key={p.text}>
-              <Status tone={p.tone}>{p.text}</Status>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Points of={points} />
     </section>
   );
 }

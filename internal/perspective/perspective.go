@@ -77,6 +77,7 @@ type View struct {
 	Basis        Basis              `json:"basis" enum:"loc-rib,advertised,estimated,none" doc:"How the choice is known. Estimated means computed from what the router received"`
 	Prefix       string             `json:"prefix,omitempty" doc:"Most specific route this router has"`
 	Selected     []routestore.Route `json:"selected" doc:"Paths in use. More than one means multipath"`
+	Offers       int                `json:"offers,omitempty" doc:"How many paths the router offers with ADD-PATH, without saying which of them it uses"`
 	Candidates   []Candidate        `json:"candidates" doc:"Paths the router received, best first"`
 	AdvertisedTo []string           `json:"advertised_to" doc:"Neighbors it passes the route on to, when it reports Adj-RIB-Out"`
 	Trail        []Hop              `json:"trail" doc:"Routers from this one to the exit"`
@@ -304,6 +305,7 @@ func (n *node) choose() {
 	}
 	if n.Basis == Advertised && len(chosen) > 1 {
 		n.Basis = Estimated // With ADD-PATH a router tells more than its choice.
+		n.Offers = len(chosen)
 		received = nil
 	}
 	// Candidates come from what the router received, if it tells us.

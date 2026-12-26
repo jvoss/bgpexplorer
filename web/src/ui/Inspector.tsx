@@ -11,6 +11,7 @@ import { fields } from "../lib/versions";
 import { Load, Notice, Status } from "./base";
 import { Differences } from "./Differences";
 import { Anatomy, AS, ASPath } from "./route";
+import { Trace } from "./Trace";
 
 export interface Destination {
   address?: string | undefined;
@@ -33,7 +34,24 @@ export const routerQuery = (target: Destination, router: string, at: string | un
   });
 
 /** Everything one router knows about the destination, and why it chose as it did. */
-export function Inspector({ target, router, at }: { target: Destination; router: string; at: string | undefined }) {
+export function Inspector({
+  target,
+  router,
+  at,
+  whole = false,
+  unasked = false,
+  onSelect,
+}: {
+  target: Destination;
+  router: string;
+  at: string | undefined;
+  /** With all attributes open, where the router is what the page is about. */
+  whole?: boolean;
+  /** The page picked this router, because nobody has chosen one. */
+  unasked?: boolean;
+  /** Draws the way of the traffic, on which another router can be chosen. */
+  onSelect?: (router: string) => void;
+}) {
   const view = useQuery(routerQuery(target, router, at));
   // Once, like the page around it: what this router has now.
   const now = useQuery({
@@ -45,8 +63,9 @@ export function Inspector({ target, router, at }: { target: Destination; router:
   });
   const current = at === undefined || view.data?.router !== router ? undefined : now.data;
   return (
-    <aside className="inspector" aria-label={`Router ${router}`}>
-      <Load of={view}>{(v) => <Decision view={v} now={current} />}</Load>
+    <aside className={whole ? "inspector whole" : "inspector"} aria-label={`Router ${router}`}>
+      {unasked && <p className="hint">You have not chosen a router, so this is one of them. Choose any in the list.</p>}
+      <Load of={view}>{(v) => <Decision view={v} now={current} whole={whole} onSelect={onSelect} />}</Load>
     </aside>
   );
 }
@@ -82,10 +101,19 @@ function Since({ then, now }: { then: Route | undefined; now: Route | undefined 
   );
 }
 
-function Decision({ view, now }: { view: View; now: View | undefined }) {
+interface DecisionProps {
+  view: View;
+  now: View | undefined;
+  whole: boolean;
+  onSelect: ((router: string) => void) | undefined;
+}
+
+function Decision({ view, now, whole, onSelect }: DecisionProps) {
   const { full } = useAccess();
   const route = view.selected[0];
   const as = useASLabels([view.exit.neighbor_as ?? 0]);
+  const others = view.selected.slice(1);
+  const offers = view.offers ?? 0;
   const received = view.candidates.length > 1 || view.candidates.some((c) => c.route.source === "bmp");
   return (
     <>
@@ -105,19 +133,63 @@ function Decision({ view, now }: { view: View; now: View | undefined }) {
       )}
       <p>{follow(view, as)}</p>
       <p className="hint">{BASIS[view.basis].help}.</p>
+      {others.length > 0 && (
+        <p>
+          <Status tone="info">
+            It shares traffic over {view.selected.length} paths. The way above and the attributes below are those of the
+            first. How much each one carries is not reported.
+          </Status>
+        </p>
+      )}
+      {offers > 1 && (
+        <p>
+          <Status tone="info">
+            It offers {offers} paths and does not say which it uses, or whether it shares traffic. The attributes below
+            are those of the likely one. BMP with its Loc-RIB would tell.
+          </Status>
+        </p>
+      )}
+      {onSelect !== undefined && <Trace view={view} onSelect={onSelect} />}
+      {route !== undefined && (
+        <>
+          <Anatomy route={route} whole={whole} />
+          {others.length > 0 && (
+            <section aria-label="Also in use">
+              <h3>Also in use</h3>
+              {others.map((r, i) => (
+                <details key={r.id}>
+                  <summary>
+                    Path {i + 2}, next hop {r.next_hop}
+                  </summary>
+                  <Anatomy route={r} whole={whole} />
+                </details>
+              ))}
+            </section>
+          )}
+          <p className="hint">Changed {ago(route.changed_at)}</p>
+          <Spread via={view.learned_via} />
+        </>
+      )}
       {received && (
         <section>
-          <h3>Paths it can choose from</h3>
+          <h3>{offers > 1 ? "Paths it offers" : "Paths it can choose from"}</h3>
           <ol className="candidates">
             {view.candidates.map((c) => (
               <li key={c.route.id} className={c.selected ? "selected" : undefined}>
                 <div>
-                  {c.selected ? <Status tone="good">In use</Status> : <span className="quiet">Not used</span>}
+                  {c.selected ? (
+                    <Status tone={offers > 1 ? "info" : "good"}>{offers > 1 ? "Likely in use" : "In use"}</Status>
+                  ) : (
+                    <span className="quiet">{offers > 1 ? "Offered" : "Not used"}</span>
+                  )}
                   <span>
                     <AS n={c.route.peer_as} /> <Addr ip={c.route.peer_address} />
                   </span>
                 </div>
                 <ASPath route={c.route} />
+                <p className="hint">
+                  Next hop <span className="addr">{c.route.next_hop}</span>
+                </p>
                 {c.aspa === "invalid" && (
                   <Status tone="critical">
                     {(c.leakers ?? []).map((n) => `AS${n}`).join(" or ")} was not authorized to pass this on (ASPA)
@@ -136,13 +208,6 @@ function Decision({ view, now }: { view: View; now: View | undefined }) {
         <p className="hint">Only its chosen path is visible. BMP on this router would show the ones it turned down.</p>
       )}
       {view.advertised_to.length > 0 && <p>Passed on to {view.advertised_to.join(", ")}.</p>}
-      {route !== undefined && (
-        <>
-          <p className="hint">Changed {ago(route.changed_at)}</p>
-          <Spread via={view.learned_via} />
-          <Anatomy route={route} />
-        </>
-      )}
     </>
   );
 }

@@ -1,12 +1,9 @@
 import { Addr } from "./NetBox";
-import { useQuery } from "@tanstack/react-query";
 import { Fragment } from "react";
-import { type View } from "../lib/api";
+import type { View } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
 import { BASIS } from "../lib/bgp";
-import { type Destination, routerQuery } from "./Inspector";
 import { AS } from "./route";
-import { Load } from "./base";
 
 type Hop = View["trail"][number];
 
@@ -98,27 +95,13 @@ function Steps({ view, onSelect }: { view: View; onSelect: (router: string) => v
 }
 
 /** Follows the traffic of one router: from next hop to next hop inside, then along the AS path. */
-export function Trace({
-  target,
-  router,
-  at,
-  onSelect,
-}: {
-  target: Destination;
-  router: string;
-  at: string | undefined;
-  onSelect: (router: string) => void;
-}) {
-  const view = useQuery(routerQuery(target, router, at));
-  return (
+export const Trace = ({ view, onSelect }: { view: View; onSelect: (router: string) => void }) =>
+  view.trail.length > 0 && (
     <section>
-      <div className="head">
-        <h2>Path from {router}</h2>
-        <p>
-          Read from what each router reported, not from probes. Core routers that only switch labels are not listed.
-        </p>
-      </div>
-      <Load of={view}>{(v) => (v.trail.length === 0 ? null : <Steps view={v} onSelect={onSelect} />)}</Load>
+      <h3>Path from {view.router}</h3>
+      <Steps view={view} onSelect={onSelect} />
+      <p className="hint">
+        Read from what each router reported, not from probes. Core routers that only switch labels are not listed.
+      </p>
     </section>
   );
-}

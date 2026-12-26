@@ -19,6 +19,7 @@ type DestinationSummary struct {
 	ASPaths    []string   `ch:"as_paths" json:"as_paths" doc:"Most common AS paths"`
 	ASPathN    uint64     `ch:"as_path_n" json:"as_path_count" doc:"Distinct AS paths"`
 	NextHops   uint64     `ch:"next_hops" json:"next_hop_count" doc:"Distinct next hops"`
+	UsedPaths  uint64     `ch:"used" json:"used_paths" doc:"Distinct paths that routers say they use, whatever their next hop. 0 when they only report what they received, or offer with ADD-PATH"`
 	OriginASNs []uint32   `ch:"origins" json:"origin_asns"`
 	RTs        []string   `ch:"rts" json:"route_targets"`
 	// Targets are those that can put it into a VRF, not only the first ones.
@@ -30,6 +31,13 @@ type DestinationSummary struct {
 }
 
 const groupKey = "family, prefix_addr, prefix_len, nlri, rd"
+
+// pathColumns make a path what it is. The next hop is left out: one path can
+// leave through several routers. perspective tells paths apart in the same way.
+const pathColumns = "origin, as_path_text, as_path_asns, med, local_pref, communities, large_communities, ext_communities, labels"
+
+const pathHash = `cityHash64(origin, as_path_text, as_path_asns, ifNull(toString(med), ''), ifNull(toString(local_pref), ''),
+	communities, large_communities, ext_communities, labels)`
 
 // Destinations is like Routes, with one row for each destination.
 func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit int) ([]DestinationSummary, string, error) {
@@ -46,7 +54,7 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	if err != nil {
 		return nil, "", err
 	}
-	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at, peer_rd")
+	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at, peer_rd, rib, source, "+pathColumns)
 	if err != nil {
 		return nil, "", err
 	}
@@ -59,9 +67,11 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 		arraySort(groupUniqArrayArray(10)(route_targets)) AS rts, max(changed_at) AS last_change,
 		arraySort(groupUniqArrayArrayIf(10000)(route_targets, rd != '' OR peer_rd != '')) AS vpn_rts,
 		countIf(rd = '' AND peer_rd = '') > 0 AS in_global,
-		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops
-		FROM (%[2]s) WHERE (%[1]s) IN (SELECT %[1]s FROM (SELECT DISTINCT %[1]s FROM (%[3]s) WHERE 1%[4]s%[5]s) ORDER BY %[1]s LIMIT %[6]d)
-		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, keys, page, best, limit+1)
+		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops,
+		uniqExactIf(%[7]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used
+		FROM (SELECT *, max(rib = 'loc-rib') OVER (PARTITION BY %[1]s, router_name) AS decides,
+			uniqExactIf((%[7]s, next_hop), source = 'bgp') OVER (PARTITION BY %[1]s, router_name) AS offers FROM (%[2]s) WHERE (%[1]s) IN (SELECT %[1]s FROM (SELECT DISTINCT %[1]s FROM (%[3]s) WHERE 1%[4]s%[5]s) ORDER BY %[1]s LIMIT %[6]d))
+		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, keys, page, best, limit+1, pathHash)
 	rows, err := fetch[DestinationSummary](ctx, s, sql, q)
 	if err != nil {
 		return nil, "", err

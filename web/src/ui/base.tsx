@@ -322,7 +322,7 @@ export function Table<T>({
       )}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- it takes the focus to scroll, and so the arrow keys */}
       <div
-        className={cards === true ? "table cards" : "table"}
+        className={["table", cards === true && "cards", onPick !== undefined && "picks"].filter(Boolean).join(" ")}
         role="region"
         aria-label={label}
         tabIndex={0}
@@ -482,12 +482,13 @@ export function SelectField<T extends string>({ label, hint, value, options, onC
 
 interface DialogProps {
   title: string;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
 }
 
 /** A modal. The browser traps focus, closes it on Escape and restores focus. */
-export function Dialog({ title, onClose, children }: DialogProps) {
+export function Dialog({ title, className, onClose, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -496,7 +497,7 @@ export function Dialog({ title, onClose, children }: DialogProps) {
     return () => d?.close();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={onClose}>
+    <dialog ref={ref} className={className} aria-labelledby={id} onCancel={onClose}>
       <h2 id={id}>{title}</h2>
       {children}
     </dialog>

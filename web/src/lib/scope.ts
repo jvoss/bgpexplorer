@@ -16,6 +16,12 @@ function split(t: string): [key: string, value: string] {
   return i < 0 ? ["", t] : [t.slice(0, i).toLowerCase(), t.slice(i + 1).replaceAll('"', "")];
 }
 
+/** The router that a search is about, if it names one. */
+export const routerOf = (q: string): string | undefined =>
+  terms(q)
+    .map(split)
+    .find(([key, value]) => key === "router" && value !== "")?.[1];
+
 interface Where {
   address?: string;
   vrf?: string;

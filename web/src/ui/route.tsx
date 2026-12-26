@@ -148,7 +148,7 @@ function Target({ rt }: { rt: string }) {
 }
 
 /** Explains every attribute of one route, and how it reached the collector. */
-export function Anatomy({ route: r }: { route: Route }) {
+export function Anatomy({ route: r, whole = false }: { route: Route; whole?: boolean }) {
   const owner = useOwners([r.next_hop])(r.next_hop);
   const direct = r.source === "bgp";
   const extended = r.ext_communities.filter((c) => !c.startsWith("rt:"));
@@ -242,8 +242,8 @@ export function Anatomy({ route: r }: { route: Route }) {
             </Fact>
           )}
         </dl>
-        <details className="more">
-          <summary>{`Show ${plural(more.length, "more attribute")}`}</summary>
+        <details className="more" open={whole}>
+          <summary>{whole ? "More attributes" : `Show ${plural(more.length, "more attribute")}`}</summary>
           <dl className="facts">{more}</dl>
         </details>
       </section>

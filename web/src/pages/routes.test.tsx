@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { Fleet, Place, Route, Summary, View } from "../lib/api";
 import { as, closed, fill, open, press } from "../test/page";
 import { FakeStream, last, on, recording, refuse, sent } from "../test/server";
+import { media } from "../test/media";
 import { some } from "../test/some";
 
 const fleet = () => recording<Fleet>("GET /routes/routers");
@@ -16,6 +17,17 @@ const router = (name: string, n: number, more: Partial<Summary> = {}): Summary =
   prefix: "20.0.0.0/18",
   via: [],
   up: true,
+  ...more,
+});
+
+const hop = (r: string, more = {}) => ({
+  router: r,
+  basis: "loc-rib",
+  prefix: "20.0.0.0/18",
+  labels: [],
+  paths: 1,
+  next_hop: "10.0.0.2",
+  as_path: [],
   ...more,
 });
 
@@ -53,7 +65,7 @@ describe("how routers reach a route", () => {
     await user.click(screen.getByLabelText("Only problems"));
     const list = screen.getByRole("region", { name: "Routers" });
     expect(within(list).getAllByRole("row")).toHaveLength(2);
-    await user.type(screen.getByLabelText("Filter routers"), "zzz");
+    await user.type(screen.getByLabelText("Find a router"), "zzz");
     expect(screen.getByText("No router has a problem")).toBeInTheDocument();
     await user.click(screen.getByLabelText("Only problems"));
     expect(screen.getByText("No router has that name")).toBeInTheDocument();
@@ -78,6 +90,17 @@ describe("how routers reach a route", () => {
     const list = screen.getByRole("region", { name: "Routers" });
     await user.click(some(within(list).getAllByRole("button")[1]));
     await waitFor(() => expect(url()).toContain("router="));
+  });
+  test("the map marks only a router that somebody chose, and says so", async () => {
+    await open(URL20);
+    const marked = () => document.querySelectorAll(".cell-router[aria-pressed=true]");
+    expect(document.querySelector(".cell-router")).toBeInTheDocument();
+    expect(marked()).toHaveLength(0);
+    expect(screen.queryByText(/^The ring marks/)).toBeNull();
+    const name = some(some(document.querySelector(".cell-router")).getAttribute("aria-label")).split(",")[0] ?? "";
+    await open(`${URL20}&router=${name}`);
+    expect(marked()).toHaveLength(1);
+    expect(screen.getByText(`The ring marks ${name}.`)).toBeInTheDocument();
   });
   test("a prefix that differs from the one asked for", async () => {
     const f = small();
@@ -164,16 +187,6 @@ describe("one router's decision", () => {
     on("GET /routes/router", v);
     return open(`${URL20}&router=a`);
   };
-  const hop = (r: string, more = {}) => ({
-    router: r,
-    basis: "loc-rib",
-    prefix: "20.0.0.0/18",
-    labels: [],
-    paths: 1,
-    next_hop: "10.0.0.2",
-    as_path: [],
-    ...more,
-  });
   test("why one path wins, and how traffic travels", async () => {
     const v = view();
     const route = some(v.selected[0]);
@@ -525,5 +538,113 @@ describe("charts", () => {
     }));
     await open("/egress");
     expect(await screen.findByText("ber-pe9")).toBeInTheDocument();
+  });
+});
+
+describe("the route on one router", () => {
+  const on20 = (r: string) => {
+    on("GET /routes/routers", small());
+    on("GET /routes/router", { ...view(), router: r, trail: [hop(r, {})] as never });
+  };
+
+  const list = () => screen.getByRole("region", { name: "Routers" });
+  const lines = () => within(list()).getAllByRole("row").slice(1);
+
+  test("stands beside all routers that have it, before anything else", async () => {
+    on20("a");
+    const { user, url } = await open(URL20);
+    expect(screen.getByRole("heading", { name: "3 of 4 routers have it" })).toBeInTheDocument();
+    // What each has is in the list. A router without the route comes last.
+    const heads = within(list())
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    for (const h of ["Router", "AS path", "Next hop", "Local pref", "Leaves through"]) expect(heads).toContain(h);
+    expect(lines().at(-1)).toHaveTextContent(/^d.*No route/);
+    // Choosing another one changes the details and nothing else.
+    on20("b");
+    await user.click(within(list()).getByRole("button", { name: "b" }));
+    await waitFor(() => expect(url()).toContain("router=b"));
+    const one = await screen.findByRole("complementary", { name: "Router b" });
+    expect(await within(one).findByRole("region", { name: "Attributes" })).toBeInTheDocument();
+    expect(one.querySelector("details.more")).toHaveAttribute("open");
+    expect(screen.getAllByRole("complementary")).toHaveLength(1);
+    expect(lines()).toHaveLength(4);
+  });
+  test("shows the way of its traffic, and tells when nobody chose it", async () => {
+    on20("c"); // The one with a problem.
+    const { user } = await open(URL20);
+    const one = screen.getByRole("complementary", { name: "Router c" });
+    expect(within(one).getByRole("heading", { name: "Path from c" })).toBeInTheDocument();
+    expect(within(one).getByRole("list", { name: "Way from c" })).toBeInTheDocument();
+    expect(screen.getAllByRole("list", { name: /^Way from/ })).toHaveLength(1);
+    expect(within(one).getByText(/^You have not chosen a router/)).toBeInTheDocument();
+    on20("b");
+    await user.click(within(list()).getByRole("button", { name: "b" }));
+    expect(await screen.findByRole("heading", { name: "Path from b" })).toBeInTheDocument();
+    expect(screen.queryByText(/^You have not chosen a router/)).toBeNull();
+  });
+  test("is there at once for a router that the search names", async () => {
+    on20("b");
+    await open(`${URL20}&router=B`); // As people write it.
+    expect(screen.getByRole("complementary", { name: "Router b" })).toBeInTheDocument();
+    expect(lines()[0]).toHaveTextContent(/^b/);
+    expect(lines()[0]).toHaveClass("selected");
+    await open(`${URL20}&router=gone`);
+    expect(screen.getByText("No router called gone reports this kind of route.")).toBeInTheDocument();
+  });
+  test("lies over the page in a narrow window", async () => {
+    media("(max-width: 74.99rem)");
+    on20("b");
+    const { user, url } = await open(URL20);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await user.click(within(list()).getByRole("button", { name: "b" }));
+    const sheet = await screen.findByRole("dialog", { name: "20.0.0.1 on b" });
+    expect(await within(sheet).findByRole("region", { name: "Attributes" })).toBeInTheDocument();
+    await press(user, "Close");
+    await closed();
+    expect(url()).not.toContain("router=");
+  });
+  test("shows every path when it shares traffic", async () => {
+    const v = view();
+    const r = some(v.selected[0]);
+    on("GET /routes/routers", small());
+    on("GET /routes/router", {
+      ...v,
+      router: "a",
+      basis: "loc-rib",
+      selected: [r, { ...r, id: "2", next_hop: "10.7.7.7" }],
+    });
+    const { user } = await open(`${URL20}&router=a`);
+    const one = within(screen.getByRole("complementary", { name: "Router a" }));
+    expect(await one.findByText(/It shares traffic over 2 paths/)).toBeInTheDocument();
+    const all = one.getByRole("region", { name: "Also in use" });
+    await user.click(within(all).getByText(/Path 2, next hop 10\.7\.7\.7/));
+    expect(within(all).getByRole("region", { name: "Attributes" })).toBeInTheDocument();
+  });
+  test("does not claim to know what a router with ADD-PATH uses", async () => {
+    const v = view();
+    const r = some(v.selected[0]);
+    const c = (id: string, selected: boolean) => ({
+      route: { ...r, id, next_hop: `10.7.7.${id}` },
+      selected,
+      verdict: { best: selected, reason: "Longer AS path" },
+    });
+    on("GET /routes/routers", small());
+    on("GET /routes/router", {
+      ...v,
+      router: "a",
+      basis: "estimated",
+      offers: 2,
+      candidates: [c("1", true), c("2", false)] as never,
+    });
+    await open(`${URL20}&router=a`);
+    const one = within(screen.getByRole("complementary", { name: "Router a" }));
+    expect(
+      await one.findByText(/It offers 2 paths and does not say which it uses, or whether it shares traffic/),
+    ).toBeInTheDocument();
+    expect(one.getByText("Likely in use")).toBeInTheDocument();
+    expect(one.getByText("Offered")).toBeInTheDocument();
+    expect(one.queryByText("Not used")).toBeNull();
+    expect(one.getByText("10.7.7.2")).toBeInTheDocument();
   });
 });

@@ -1997,6 +1997,11 @@ components:
           format: int64
           minimum: 0
           type: integer
+        used_paths:
+          description: Distinct paths that routers say they use, whatever their next hop. 0 when they only report what they received, or offer with ADD-PATH
+          format: int64
+          minimum: 0
+          type: integer
         vrf_count:
           description: How many import it. Left out when the route does not say, as for a withdrawal
           format: int64
@@ -2014,6 +2019,7 @@ components:
         - as_paths
         - as_path_count
         - next_hop_count
+        - used_paths
         - origin_asns
         - route_targets
         - global
@@ -3866,6 +3872,7 @@ components:
           $ref: "#/components/schemas/Route"
           description: The path as one of the routers has it
         routers:
+          description: Routers that use it, also besides others
           format: int64
           type: integer
       required:
@@ -4920,6 +4927,11 @@ components:
     Summary:
       additionalProperties: false
       properties:
+        also:
+          description: The other paths in use, when the router shares traffic over several. Via and exit follow the first
+          items:
+            $ref: "#/components/schemas/Use"
+          type: array
         basis:
           enum:
             - loc-rib
@@ -4937,6 +4949,13 @@ components:
         location:
           description: Empty when nobody said where it stands
           type: string
+        next_hop:
+          description: Next hop of its path, which routers with the same path need not share
+          type: string
+        offers:
+          description: How many paths the router offers with ADD-PATH, without saying which of them it uses. Path is then the likely one
+          format: int64
+          type: integer
         path:
           description: Index into paths, or -1
           format: int64
@@ -5168,6 +5187,19 @@ components:
       required:
         - items
         - marks
+      type: object
+    Use:
+      additionalProperties: false
+      properties:
+        next_hop:
+          type: string
+        path:
+          description: Index into paths
+          format: int64
+          type: integer
+      required:
+        - path
+        - next_hop
       type: object
     User:
       additionalProperties: false
@@ -5424,6 +5456,10 @@ components:
           type: array
         location:
           type: string
+        offers:
+          description: How many paths the router offers with ADD-PATH, without saying which of them it uses
+          format: int64
+          type: integer
         prefix:
           description: Most specific route this router has
           type: string

@@ -19,10 +19,19 @@ type Summary struct {
 	Prefix    string    `json:"prefix,omitempty"`
 	Exit      int       `json:"exit" doc:"Index into exits"`
 	Path      int       `json:"path" doc:"Index into paths, or -1"`
+	NextHop   string    `json:"next_hop,omitempty" doc:"Next hop of its path, which routers with the same path need not share"`
 	Via       []string  `json:"via" doc:"Routers passed on the way to the exit, which comes last"`
 	Paths     int       `json:"paths" doc:"Paths in use. More than one means multipath"`
+	Also      []Use     `json:"also,omitempty" doc:"The other paths in use, when the router shares traffic over several. Via and exit follow the first"`
+	Offers    int       `json:"offers,omitempty" doc:"How many paths the router offers with ADD-PATH, without saying which of them it uses. Path is then the likely one"`
 	ChangedAt time.Time `json:"changed_at"`
 	Trouble   string    `json:"trouble,omitempty" doc:"What is wrong at this router, when something is"`
+}
+
+// Use is a path that a router uses besides its first.
+type Use struct {
+	Path    int    `json:"path" doc:"Index into paths"`
+	NextHop string `json:"next_hop"`
 }
 
 // Place is where traffic leaves, and how much of the fleet uses it.
@@ -34,7 +43,7 @@ type Place struct {
 // PathUse is one distinct path and how many routers use it.
 type PathUse struct {
 	Route   routestore.Route `json:"route" doc:"The path as one of the routers has it"`
-	Routers int              `json:"routers"`
+	Routers int              `json:"routers" doc:"Routers that use it, also besides others"`
 	Exits   []int            `json:"exits" doc:"Indexes into exits"`
 }
 
@@ -80,7 +89,7 @@ func (r *Result) Fleet() Fleet {
 	paths := map[string]int{}
 	for i := range r.Routers {
 		v := &r.Routers[i]
-		s := Summary{Router: v.Router, Location: v.Location, Up: v.Up, Basis: v.Basis, Prefix: v.Prefix, Exit: exits[v.Exit], Path: -1, Via: []string{}, Paths: len(v.Selected)}
+		s := Summary{Router: v.Router, Location: v.Location, Up: v.Up, Basis: v.Basis, Prefix: v.Prefix, Exit: exits[v.Exit], Path: -1, Via: []string{}, Paths: len(v.Selected), Offers: v.Offers}
 		for _, h := range v.Trail[min(1, len(v.Trail)):] {
 			s.Via = append(s.Via, h.Router)
 		}
@@ -89,16 +98,24 @@ func (r *Result) Fleet() Fleet {
 				s.ChangedAt = t
 			}
 		}
-		if len(v.Selected) > 0 {
-			k := pathKey(&v.Selected[0])
+		counted := map[int]bool{}
+		for j := range v.Selected {
+			k := pathKey(&v.Selected[j])
 			n, ok := paths[k]
 			if !ok {
 				n = len(f.Paths)
 				paths[k] = n
-				f.Paths = append(f.Paths, PathUse{Route: v.Selected[0], Exits: []int{}})
+				f.Paths = append(f.Paths, PathUse{Route: v.Selected[j], Exits: []int{}})
 			}
-			s.Path = n
-			f.Paths[n].Routers++
+			if !counted[n] {
+				counted[n] = true
+				f.Paths[n].Routers++
+			}
+			if j > 0 {
+				s.Also = append(s.Also, Use{n, v.Selected[j].NextHop})
+				continue
+			}
+			s.Path, s.NextHop = n, v.Selected[0].NextHop
 			if !slices.Contains(f.Paths[n].Exits, s.Exit) {
 				f.Paths[n].Exits = append(f.Paths[n].Exits, s.Exit)
 			}
@@ -124,6 +141,9 @@ func (f *Fleet) sortPaths() {
 	for i := range f.Routers {
 		if p := f.Routers[i].Path; p >= 0 {
 			f.Routers[i].Path = at[p]
+		}
+		for j := range f.Routers[i].Also {
+			f.Routers[i].Also[j].Path = at[f.Routers[i].Also[j].Path]
 		}
 	}
 }

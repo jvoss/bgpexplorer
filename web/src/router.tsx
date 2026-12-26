@@ -83,7 +83,12 @@ const changes = createRoute({
   validateSearch: (r: Raw) => texts(r, "q", "from", "to"),
 });
 const vrfs = createRoute({ ...at, path: "/vrfs", component: VRFs, validateSearch: (r: Raw) => texts(r, "find") });
-const vrf = createRoute({ ...at, path: "/vrfs/$id", component: VRFDetail });
+const vrf = createRoute({
+  ...at,
+  path: "/vrfs/$id",
+  component: VRFDetail,
+  validateSearch: (r: Raw) => texts(r, "pick"),
+});
 const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
 const network = createRoute({ ...at, path: "/network", component: Network });
 const collectors = createRoute({ ...at, path: "/collectors", component: Collectors });

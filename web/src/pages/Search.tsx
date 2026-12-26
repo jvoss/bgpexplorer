@@ -3,19 +3,21 @@ import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-route
 import { type ReactNode, useState } from "react";
 import { call, client, type Found as Destination, type ListedRoute, query } from "../lib/api";
 import { routeName, viewName } from "../lib/bgp";
-import { count, plural } from "../lib/format";
+import { plural } from "../lib/format";
 import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
 import { PHONE, useMedia } from "../lib/media";
 import { type PageOf, type Pages, useServerPages } from "../lib/rows";
-import { leading } from "../lib/scope";
+import { leading, routerOf } from "../lib/scope";
 import { HELP } from "../lib/terms";
 import { Filters } from "../ui/Filters";
 import { PathCell } from "../ui/PathCell";
-import { RoutePanel } from "../ui/RoutePanel";
+import { RoutePanel, WIDE } from "../ui/RoutePanel";
 import { Changed, RouteLink } from "../ui/route";
 import { Choice, type Column, ColumnMenu, Empty, Load, Table } from "../ui/base";
+import { Icon } from "../ui/Icon";
 import { TableTag } from "../ui/TableTag";
+import { carried } from "../ui/Ways";
 import { type Listed, MOST, Tray } from "../ui/Tray";
 
 export function SearchHelp() {
@@ -38,9 +40,6 @@ export function SearchHelp() {
     </details>
   );
 }
-
-/** Wide enough for the chosen route beside the list. */
-const WIDE = "(min-width: 1280px)";
 
 export function Search() {
   const { q = "", by = "destination", at } = useSearch({ from: "/search" });
@@ -129,13 +128,14 @@ function Found<T>({
   );
 }
 
-/** The list, and beside it the row that the address of the page names. Other pages show the list alone. */
+/** The list, and beside it the row that the address of the page names. Only the search compares rows. */
 function List<T extends Listed>({
   label,
   rows,
   pages,
   id,
   at,
+  router,
   columns,
 }: {
   label: string;
@@ -143,13 +143,14 @@ function List<T extends Listed>({
   pages: Pages;
   id: (row: T) => string;
   at: string | undefined;
-  columns: Column<T>[];
+  router?: string | undefined;
+  columns: (choose: (row: T) => void) => Column<T>[];
 }) {
   const { pick } = useSearch({ strict: false });
   const navigate = useNavigate();
   const path = useLocation({ select: (l) => l.pathname });
   const here = path === "/search";
-  const wide = useMedia(WIDE) && here;
+  const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
   // Rows of another moment are other rows.
   const [ticked, setTicked] = useState<{ at: string | undefined; rows: T[] }>({ at, rows: [] });
@@ -158,8 +159,14 @@ function List<T extends Listed>({
   const keep = (rows: T[]) => setTicked({ at, rows });
   const drop = (gone: string) => keep(some.filter((r) => id(r) !== gone));
   const choose = (to: string | undefined) =>
-    void navigate({ to: "/search", search: (s) => query({ ...s, pick: to }), replace: true, resetScroll: false });
-  const chosen = wide && pick !== undefined ? rows.find((r) => id(r) === pick) : undefined;
+    void navigate({
+      to: ".",
+      search: (s) => query({ ...s, pick: to }),
+      // Over the page, the way back closes it.
+      replace: wide || to === undefined,
+      resetScroll: false,
+    });
+  const chosen = pick !== undefined ? rows.find((r) => id(r) === pick) : undefined;
   return (
     <>
       <Table<T>
@@ -167,10 +174,10 @@ function List<T extends Listed>({
         rows={rows}
         pages={pages}
         id={id}
-        columns={columns}
+        columns={columns((r) => choose(id(r)))}
         cards
         selected={(r) => r === chosen}
-        onPick={wide ? (r) => choose(id(r)) : undefined}
+        onPick={(r) => choose(id(r))}
         tick={
           here && !phone
             ? {
@@ -183,21 +190,32 @@ function List<T extends Listed>({
         }
       />
       {!phone && <Tray rows={some} ids={some.map(id)} onDrop={drop} onClear={() => keep([])} />}
-      {chosen !== undefined && <RoutePanel row={chosen} at={at} onClose={() => choose(undefined)} />}
+      {chosen !== undefined && <RoutePanel row={chosen} at={at} router={router} onClose={() => choose(undefined)} />}
     </>
   );
 }
 
 const destinationId = (d: Destination) => `${d.family}|${d.rd ?? ""}|${d.nlri}`;
-const destinationColumns = (at?: string): Column<Destination>[] => [
+const destinationColumns = (at?: string, router?: string, choose?: (d: Destination) => void): Column<Destination>[] => [
   { head: "Destination", cell: (d) => <RouteLink route={d} at={at} /> },
   { head: "Routing table", cell: (d) => <TableTag of={d} /> },
   {
     head: "AS path",
-    cell: (d) => d.as_paths[0] !== undefined && <PathCell path={d.as_paths[0]} more={d.as_path_count - 1} />,
+    cell: (d) =>
+      d.as_paths[0] !== undefined && (
+        // Where nobody says what is in use, at least say that there are others.
+        <PathCell path={d.as_paths[0]} more={d.used_paths === 0 ? d.as_path_count - 1 : 0} />
+      ),
   },
-  { head: "Next hops", num: true, cell: (d) => count(d.next_hop_count) },
-  { head: "Routers", num: true, cell: (d) => count(d.routers) },
+  {
+    head: "Routers",
+    cell: (d) => (
+      <button type="button" className="opens" title="Show the paths and attributes" onClick={() => choose?.(d)}>
+        {router ?? carried(d.routers, d.used_paths)}
+        <Icon name="right" />
+      </button>
+    ),
+  },
   { head: "Changed", cell: (d) => <Changed at={d.changed_at} /> },
 ];
 const DESTINATIONS = ["Destinations", destinationColumns] as const;
@@ -233,7 +251,8 @@ export function ByDestination({ q, at }: ListProps) {
           pages={pages}
           id={destinationId}
           at={at}
-          columns={destinationColumns(at)}
+          router={routerOf(q)}
+          columns={(choose) => destinationColumns(at, routerOf(q), choose)}
         />
       )}
     </Found>
@@ -251,7 +270,9 @@ function ByPath({ q, at }: ListProps) {
   );
   return (
     <Found<ListedRoute> of={of} at={at}>
-      {(rows) => <List label={PATHS[0]} rows={rows} pages={pages} id={(r) => r.id} at={at} columns={pathColumns(at)} />}
+      {(rows) => (
+        <List label={PATHS[0]} rows={rows} pages={pages} id={(r) => r.id} at={at} columns={() => pathColumns(at)} />
+      )}
     </Found>
   );
 }

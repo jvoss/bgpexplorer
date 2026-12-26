@@ -50,6 +50,7 @@ func TestFleet(t *testing.T) {
 	assert.Equal(t, map[string]string{"sg-edge3": "No route, while 399 of 400 routers have one"}, trouble)
 	r := f.Routers[1]
 	assert.Equal(t, "sa", r.Location)
+	assert.Equal(t, "10.0.0.1", r.NextHop)
 	assert.Equal(t, []string{"sa-edge0"}, r.Via)
 	assert.Equal(t, time.Unix(1, 0), r.ChangedAt)
 }
@@ -97,6 +98,30 @@ func TestCopiesAreNotMultipath(t *testing.T) {
 	assert.Len(t, res.Routers[0].Selected, 1)
 	assert.Len(t, res.Routers[0].Candidates, 1)
 	assert.Equal(t, []string{"c1", "c2"}, res.Routers[0].Collectors)
+}
+
+// A router that shares traffic uses all these paths. With ADD-PATH it only offers them.
+func TestPathsThatShareTraffic(t *testing.T) {
+	loc := bmp("loc-rib", "", 0)
+	res := perspective.Build([]routestore.Route{
+		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.1", []uint32{1, 9}, loc),
+		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.2", []uint32{1, 9}, loc),
+		route("pe1", "10.0.0.1", "8.8.8.0/24", "192.0.2.3", []uint32{2, 9}, loc),
+		route("rr1", "10.0.0.2", "8.8.8.0/24", "192.0.2.1", []uint32{1, 9}),
+		route("rr1", "10.0.0.2", "8.8.8.0/24", "192.0.2.3", []uint32{2, 9}),
+	}, nil)
+	f := res.Fleet()
+	require.Len(t, f.Paths, 2)
+	assert.Equal(t, []int{2, 1}, []int{f.Paths[0].Routers, f.Paths[1].Routers}, "a router counts for each path it uses")
+	pe, rr := f.Routers[0], f.Routers[1]
+	assert.Equal(t, 3, pe.Paths)
+	assert.Equal(t, []perspective.Use{{Path: 0, NextHop: "192.0.2.2"}, {Path: 1, NextHop: "192.0.2.3"}}, pe.Also)
+	assert.Zero(t, pe.Offers)
+	assert.Equal(t, 1, rr.Paths)
+	assert.Empty(t, rr.Also)
+	assert.Equal(t, 2, rr.Offers)
+	assert.Equal(t, 2, res.Routers[1].Offers)
+	assert.Equal(t, perspective.Estimated, rr.Basis)
 }
 
 // Several upstreams at one site share the traffic on purpose.
