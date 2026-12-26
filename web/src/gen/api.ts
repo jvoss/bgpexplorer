@@ -2727,6 +2727,11 @@ export interface components {
             /** @description Whether the traffic of both leaves in the same place */
             same: boolean;
         };
+        Counted: {
+            /** Format: date-time */
+            at: string;
+            counts: components["schemas"]["RouterCount"][];
+        };
         CountedGroup: {
             items: components["schemas"]["Group"][];
             /**
@@ -4097,6 +4102,10 @@ export interface components {
             asn: number;
             bgp_id: string;
             collector: string;
+            /** @description What the router last counted itself, if it sends statistics over BMP. Only with router */
+            counted?: components["schemas"]["Counted"];
+            /** @description What the configuration of the router says about the neighbor, if the router reports it */
+            description?: string;
             down_reason?: string;
             families: string[];
             /**
@@ -4125,6 +4134,8 @@ export interface components {
             };
             /** Format: date-time */
             since: string;
+            /** @description What the router says it runs */
+            software?: string;
             /** @enum {string} */
             source: "bgp" | "bmp";
             /** @description Collector whose copy of this view is used. Another one than collector means that this copy is on standby */
@@ -4402,6 +4413,22 @@ export interface components {
         RoutePage: {
             items: components["schemas"]["ListedRoute"][];
             next_cursor?: string;
+        };
+        RouterCount: {
+            /** @description Empty for all together */
+            family?: string;
+            /**
+             * Format: int64
+             * @description For a table: how many routes the collector had when the router counted. Missing if the two cannot be compared
+             */
+            held?: number;
+            /**
+             * @description table: routes in this table. used: routes of the neighbor in the routing table. The others: updates or prefixes that the router dropped, and why
+             * @enum {string}
+             */
+            kind: "table" | "used" | "rejected" | "as-loop" | "originator-loop" | "cluster-loop" | "confederation-loop";
+            /** Format: int64 */
+            value: number;
         };
         RouterInfo: {
             address: string;

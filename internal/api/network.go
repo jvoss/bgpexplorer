@@ -35,7 +35,14 @@ func (s *Server) registerNetwork(api huma.API) {
 // PeerInfo is a peer with its live route counts.
 type PeerInfo struct {
 	metastore.Peer
-	Routes map[string]uint64 `json:"routes" doc:"Live routes by address family"`
+	Routes  map[string]uint64 `json:"routes" doc:"Live routes by address family"`
+	Counted *Counted          `json:"counted,omitempty" doc:"What the router last counted itself, if it sends statistics over BMP. Only with router"`
+}
+
+// Counted is what a router counted itself about one session.
+type Counted struct {
+	At     time.Time                `json:"at"`
+	Counts []routestore.RouterCount `json:"counts"`
 }
 
 func (s *Server) peers(ctx context.Context, in *struct {
@@ -60,7 +67,7 @@ func (s *Server) peers(ctx context.Context, in *struct {
 	infos := make([]PeerInfo, len(ps))
 	index := map[[2]string]int{}
 	for i := range ps {
-		infos[i] = PeerInfo{ps[i], map[string]uint64{}}
+		infos[i] = PeerInfo{Peer: ps[i], Routes: map[string]uint64{}}
 		index[[2]string{ps[i].Collector, ps[i].ID}] = i
 	}
 	for _, c := range counts {
@@ -68,7 +75,34 @@ func (s *Server) peers(ctx context.Context, in *struct {
 			infos[i].Routes[c.Family] = c.Routes
 		}
 	}
+	if in.Router != "" && !s.health.routesDown() {
+		s.addCounted(ctx, infos, index)
+	}
 	return items(infos), nil
+}
+
+// addCounted adds what the router counted in the sessions that are up now.
+func (s *Server) addCounted(ctx context.Context, infos []PeerInfo, index map[[2]string]int) {
+	views := make([]routestore.View, 0, len(infos))
+	for i := range infos {
+		if infos[i].Source == "bmp" && infos[i].Up {
+			views = append(views, routestore.View{Collector: infos[i].Collector, PeerID: infos[i].ID})
+		}
+	}
+	counts, err := s.routes.RouterCounts(ctx, views)
+	if err != nil {
+		s.log.Warn("could not read what a router counted", "error", err)
+	}
+	for _, c := range counts {
+		p := &infos[index[[2]string{c.Collector, c.PeerID}]]
+		if c.At.Before(p.Since) {
+			continue
+		}
+		if p.Counted == nil {
+			p.Counted = &Counted{At: c.At}
+		}
+		p.Counted.Counts = append(p.Counted.Counts, c)
+	}
 }
 
 type removed struct {

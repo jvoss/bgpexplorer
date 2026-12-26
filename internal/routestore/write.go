@@ -330,6 +330,49 @@ func (s *Store) SaveSizes(ctx context.Context, collector string, seq uint64, siz
 	return nil
 }
 
+// RouterCount is something that a router counted itself about one of its tables.
+type RouterCount struct {
+	Collector string    `ch:"collector" json:"-"`
+	PeerID    string    `ch:"peer_id" json:"-"`
+	At        time.Time `ch:"at" json:"-"`
+	Kind      string    `ch:"kind" json:"kind" enum:"table,used,rejected,as-loop,originator-loop,cluster-loop,confederation-loop" doc:"table: routes in this table. used: routes of the neighbor in the routing table. The others: updates or prefixes that the router dropped, and why"`
+	Family    string    `ch:"family" json:"family,omitempty" doc:"Empty for all together"`
+	Value     uint64    `ch:"value" json:"value"`
+	Held      *uint64   `ch:"held" json:"held,omitempty" doc:"For a table: how many routes the collector had when the router counted. Missing if the two cannot be compared"`
+}
+
+// SaveRouterCounts stores what routers counted, as told at a time.
+func (s *Store) SaveRouterCounts(ctx context.Context, collector string, seq uint64, counts []RouterCount) error {
+	if len(counts) == 0 {
+		return nil
+	}
+	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO router_counts (collector, peer_id, kind, family, value, held, seq)")
+	if err != nil {
+		return fmt.Errorf("prepare router counts: %w", err)
+	}
+	defer func() { _ = batch.Abort() }()
+	for _, x := range counts {
+		if err := batch.Append(collector, x.PeerID, x.Kind, x.Family, x.Value, x.Held, seq); err != nil {
+			return fmt.Errorf("store router counts: %w", err)
+		}
+	}
+	if err := batch.Send(); err != nil {
+		return fmt.Errorf("store router counts: %w", err)
+	}
+	return nil
+}
+
+// RouterCounts returns what routers last counted for these views.
+func (s *Store) RouterCounts(ctx context.Context, of []View) ([]RouterCount, error) {
+	if len(of) == 0 {
+		return nil, nil
+	}
+	q := newQuery()
+	return fetch[RouterCount](ctx, s, `SELECT collector, peer_id, kind, family, value, held, fromUnixTimestamp64Nano(toInt64(seq), 'UTC') AS at
+		FROM (SELECT *, max(seq) OVER (PARTITION BY collector, peer_id) AS newest FROM router_counts FINAL WHERE `+among(q, of)+`)
+		WHERE seq = newest ORDER BY collector, peer_id, kind, family`, q)
+}
+
 // SampleCounts records the current table sizes, as collectors report them.
 func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) error {
 	q, idle := newQuery(), "0"

@@ -510,6 +510,67 @@ describe("the network", () => {
     await press(user, "1 of 2 down");
     expect(await screen.findByRole("region", { name: "Sessions of part" })).toBeInTheDocument();
   });
+  test("shows what a router says about its sessions", async () => {
+    const at = new Date().toISOString();
+    const told = {
+      source: "bmp" as const,
+      rib: "adj-in-pre",
+      collector: "a",
+      speaker: "a",
+      up: true,
+      software: "FRRouting 10.4.1",
+    };
+    const table = (value: number, held?: number, family?: string) => ({
+      kind: "table" as const,
+      value,
+      ...(held !== undefined && { held }),
+      ...(family !== undefined && { family }),
+    });
+    on("GET /routers", page([router("r1", {})]));
+    on("GET /peers", {
+      items: [
+        {
+          ...p,
+          ...told,
+          id: "1",
+          address: "192.0.2.1",
+          description: "Transit",
+          counted: {
+            at,
+            counts: [
+              table(1000, 400),
+              { kind: "used", value: 900 },
+              { kind: "rejected", value: 1 },
+              { kind: "as-loop", value: 6 },
+            ],
+          },
+        },
+        {
+          ...p,
+          ...told,
+          id: "2",
+          address: "192.0.2.2",
+          counted: { at, counts: [table(1000, 995), { kind: "rejected", value: 0 }] },
+        },
+        { ...p, ...told, id: "3", address: "192.0.2.3", counted: { at, counts: [table(5000), table(50, 0, "vpnv4")] } },
+        { ...p, ...told, id: "4", address: "192.0.2.4" },
+      ],
+    });
+    const { user } = await open("/network");
+    await pressIn(user, /^r1/, "r1");
+    const sessions = await screen.findByRole("region", { name: "Sessions of r1" });
+    expect(screen.getByText("Runs FRRouting 10.4.1")).toBeInTheDocument();
+    const row = (address: string) =>
+      within(sessions).getByRole("row", { name: new RegExp(address.replaceAll(".", "\\.")) });
+    expect(row("192.0.2.1")).toHaveTextContent("Transit");
+    expect(row("192.0.2.1")).toHaveTextContent("The router has 1,000, we had 400");
+    expect(row("192.0.2.1")).toHaveTextContent("Router counts 1,000 routes, 900 in use, 1 rejected, 6 AS loops");
+    expect(row("192.0.2.2")).not.toHaveTextContent("we had");
+    expect(row("192.0.2.2")).toHaveTextContent("Router counts 1,000 routes");
+    expect(row("192.0.2.2")).not.toHaveTextContent("rejected");
+    expect(row("192.0.2.3")).toHaveTextContent("The router has 50 VPNv4, we had 0");
+    expect(row("192.0.2.4")).not.toHaveTextContent("Router counts");
+  });
   test("forgets sessions that are gone for good", async () => {
     let peers = [
       { ...p, id: "1", collector: "a", up: true },

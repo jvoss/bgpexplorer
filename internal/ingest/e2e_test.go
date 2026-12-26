@@ -507,6 +507,34 @@ func TestRoutesTakeTheGivenName(t *testing.T) {
 	assert.Equal(t, "localhost", s.peer().Reported)
 }
 
+func TestWhatARouterSaysOfItself(t *testing.T) {
+	s := newStack(t)
+	st := s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err := answer(st)
+	require.NoError(t, err)
+	now := uint64(time.Now().UnixNano())
+	peer := &pb.Peer{Id: "p1", Source: "bmp", Router: "10.0.0.1", RouterName: "r1", SessionId: now, Rib: "adj-in-pre", Description: "Transit", Software: "FRRouting 10.4.1"}
+	held := uint64(7)
+	counts := &pb.TableSizes{Counts: []*pb.RouterCounts{{PeerId: "p1", Counts: []*pb.RouterCount{
+		{Kind: "table", Family: "ipv4-unicast", Value: 9, Held: &held}, {Kind: "rejected", Value: 3}}}}}
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1, Controls: []*pb.Control{
+		{Seq: now, Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: peer}}},
+		{Seq: now + 1, Body: &pb.Control_TableSizes{TableSizes: counts}},
+	}}}}))
+	_, err = answer(st)
+	require.NoError(t, err)
+	assert.Equal(t, "Transit", s.peer().Description)
+	assert.Equal(t, "FRRouting 10.4.1", s.peer().Software)
+	got, err := s.routes.RouterCounts(t.Context(), []routestore.View{{Collector: "edge-1", PeerID: "p1"}})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "rejected", got[0].Kind)
+	assert.Nil(t, got[0].Held)
+	assert.Equal(t, uint64(9), got[1].Value)
+	assert.Equal(t, &held, got[1].Held)
+}
+
 func TestClockAhead(t *testing.T) {
 	s := newStack(t)
 	refused := func() string {

@@ -206,11 +206,30 @@ router bgp 64500
  bmp targets COLLECTOR
   bmp connect 192.0.2.10 port 11019 min-retry 1000 max-retry 30000
   bmp monitor ipv4 unicast loc-rib
+  bmp stats interval 60000
 ```
 
 `bmp import-vrf-view NAME` under the targets adds the table of a VRF. FRRouting
 leaves out the next hop of IPv4 routes that it learned over IPv6 (RFC 8950), so
 none is shown. Its development version has that fixed.
+
+### What a router says about its sessions
+
+"Network" shows it with the sessions of a router, as far as the router tells:
+
+- **Why a session ended**, such as "maximum number of prefixes reached" or the
+  message that somebody left with a shutdown.
+- **The description of a neighbor** in the configuration of the router. FRRouting
+  sends it.
+- **The software** that the router runs.
+- **What the router counts:** routes in a table, routes in use, rejected prefixes
+  and loops. That needs statistics, which most routers send only when told to, on
+  FRRouting with `bmp stats interval`.
+
+When the router counts a table, the collector notes how many routes it has at the
+same moment. A difference of more than 1% is shown as a warning. The two are
+compared only for families whose whole table has arrived, so a router that sends
+just a part raises none.
 
 ### VRFs over BMP
 

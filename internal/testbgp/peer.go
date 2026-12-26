@@ -127,6 +127,13 @@ type Recorder struct {
 	reasons    []string
 	routes     []Recorded
 	eors       []string
+	counts     []Counted
+}
+
+// Counted is what a router counted for one of its tables.
+type Counted struct {
+	Peer   *pb.Peer
+	Counts []*pb.RouterCount
 }
 
 // PeerUp implements speaker.Handler.
@@ -162,6 +169,20 @@ func (r *Recorder) EndOfRib(_ *pb.Peer, family string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.eors = append(r.eors, family)
+}
+
+// Counts implements bmp.Counter.
+func (r *Recorder) Counts(p *pb.Peer, counts []*pb.RouterCount) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.counts = append(r.counts, Counted{p, counts})
+}
+
+// Counted returns what routers counted.
+func (r *Recorder) Counted() []Counted {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Counted(nil), r.counts...)
 }
 
 // Ups returns the peers that came up.

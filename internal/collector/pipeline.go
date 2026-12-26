@@ -19,6 +19,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/jvoss/bgpexplorer/internal/bmp"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
@@ -62,6 +63,8 @@ type ribState struct {
 	// Apart from the rest, because a session that waits for a full spool keeps mu.
 	sizesMu sync.Mutex
 	sizes   map[string]uint64 // Routes by family.
+	arrived map[string]bool   // Families whose table is complete.
+	counted []*pb.RouterCount // By the router, since the last report.
 
 	// A route that changes all the time would fill history by itself. After
 	// flapLimit changes in a minute only its latest state is recorded, every
@@ -103,7 +106,10 @@ type Pipeline struct {
 	muted   bool
 }
 
-var _ speaker.Handler = (*Pipeline)(nil)
+var (
+	_ speaker.Handler = (*Pipeline)(nil)
+	_ bmp.Counter     = (*Pipeline)(nil)
+)
 
 // NewPipeline returns a pipeline. maxPrefixes of zero means no limit.
 func NewPipeline(sink Sink, bootID uint64, maxPrefixes int, m *Metrics, log *slog.Logger) *Pipeline {
@@ -168,6 +174,9 @@ func (p *Pipeline) ReportSizes() {
 	p.ribsMu.RLock()
 	for id, rib := range p.ribs {
 		all.Sizes = append(all.Sizes, rib.tables(id)...)
+		if counts := rib.takeCounts(); len(counts) > 0 {
+			all.Counts = append(all.Counts, &pb.RouterCounts{PeerId: id, Counts: counts})
+		}
 	}
 	p.ribsMu.RUnlock()
 	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: all}})
@@ -207,7 +216,7 @@ func (p *Pipeline) PeerUp(peer *pb.Peer) {
 		p.totals[router] = total
 	}
 	old := p.ribs[peer.GetId()]
-	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, sizes: map[string]uint64{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
+	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, sizes: map[string]uint64{}, arrived: map[string]bool{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
 	p.ribsMu.Unlock()
 	p.metrics.peers.Inc()
 	if old != nil { // Its connection has not noticed yet that it is dead.
@@ -237,6 +246,57 @@ func (p *Pipeline) PeerDown(peer *pb.Peer, reason string) {
 	p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: clean(reason)}}})
 }
 
+// Counts notes what a router counted for one of its tables, next to what is
+// here at the same moment. The next report has the latest.
+func (p *Pipeline) Counts(peer *pb.Peer, counts []*pb.RouterCount) {
+	rib := p.rib(peer)
+	if rib == nil {
+		return
+	}
+	rib.sizesMu.Lock()
+	defer rib.sizesMu.Unlock()
+	for _, c := range counts {
+		if c.GetKind() == "table" {
+			c.Held = rib.comparable(peer, c.GetFamily())
+		}
+	}
+	rib.counted = counts
+}
+
+// comparable returns how many routes of a family are here, or of all without
+// one. It returns nothing while they still arrive, or if the router does not
+// send all of them: then a difference means nothing.
+func (s *ribState) comparable(peer *pb.Peer, family string) *uint64 {
+	var n uint64
+	if family != "" {
+		n = s.sizes[family]
+		if !s.arrived[family] {
+			return nil
+		}
+		return &n
+	}
+	for _, f := range peer.GetFamilies() {
+		if !s.arrived[f] {
+			return nil
+		}
+	}
+	for _, x := range s.sizes {
+		n += x
+	}
+	if len(peer.GetFamilies()) == 0 {
+		return nil
+	}
+	return &n
+}
+
+func (s *ribState) takeCounts() []*pb.RouterCount {
+	s.sizesMu.Lock()
+	defer s.sizesMu.Unlock()
+	counts := s.counted
+	s.counted = nil
+	return counts
+}
+
 func (p *Pipeline) discard(rib *ribState) {
 	rib.mu.Lock()
 	defer rib.mu.Unlock()
@@ -262,6 +322,9 @@ func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
 	if rib == nil {
 		return
 	}
+	rib.sizesMu.Lock()
+	rib.arrived[family] = true
+	rib.sizesMu.Unlock()
 	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
 	// A new table shows its size at once.
 	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})

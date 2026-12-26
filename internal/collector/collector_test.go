@@ -430,3 +430,45 @@ func TestSizesOfTablesAreReported(t *testing.T) {
 	p.PeerDown(pr, "gone")
 	assert.Equal(t, map[string]uint64{"p2 ": 0}, report())
 }
+
+func TestCountsOfTheRouterAreCompared(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	pr := peer()
+	pr.Families = []string{"ipv4-unicast", "ipv6-unicast"}
+	p.PeerUp(pr)
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.0.0/24")))
+	report := func() []*pb.RouterCounts {
+		p.ReportSizes()
+		cs := s.batches[len(s.batches)-1].GetControls()
+		return cs[len(cs)-1].GetTableSizes().GetCounts()
+	}
+	count := func() map[string]string {
+		p.Counts(pr, []*pb.RouterCount{{Kind: "table", Value: 9}, {Kind: "table", Family: "ipv4-unicast", Value: 5}, {Kind: "table", Family: "ipv6-unicast"}, {Kind: "rejected", Value: 3}})
+		out := map[string]string{}
+		got := report()
+		require.Len(t, got, 1)
+		assert.Equal(t, "p1", got[0].GetPeerId())
+		for _, c := range got[0].GetCounts() {
+			held := "?"
+			if c.Held != nil {
+				held = strconv.FormatUint(c.GetHeld(), 10)
+			}
+			out[c.GetKind()+" "+c.GetFamily()] = strconv.FormatUint(c.GetValue(), 10) + "/" + held
+		}
+		return out
+	}
+	assert.Empty(t, report(), "it has not counted yet")
+	assert.Equal(t, map[string]string{"table ": "9/?", "table ipv4-unicast": "5/?", "table ipv6-unicast": "0/?", "rejected ": "3/?"}, count(),
+		"tables that still arrive are not compared")
+	assert.Empty(t, report(), "each count is told once")
+	p.EndOfRib(pr, "ipv4-unicast")
+	assert.Equal(t, map[string]string{"table ": "9/?", "table ipv4-unicast": "5/1", "table ipv6-unicast": "0/?", "rejected ": "3/?"}, count(),
+		"the router may send only some families")
+	p.EndOfRib(pr, "ipv6-unicast")
+	assert.Equal(t, map[string]string{"table ": "9/1", "table ipv4-unicast": "5/1", "table ipv6-unicast": "0/0", "rejected ": "3/?"}, count())
+
+	old := &pb.Peer{Id: "p1", SessionId: pr.GetSessionId() - 1}
+	p.Counts(old, []*pb.RouterCount{{Kind: "table", Value: 9}})
+	assert.Empty(t, report(), "of a session that is over")
+}

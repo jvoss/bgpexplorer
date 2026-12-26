@@ -479,7 +479,16 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		for i, x := range v.TableSizes.GetSizes() {
 			sizes[i] = routestore.Size{PeerID: x.GetPeerId(), Family: x.GetFamily(), Routes: x.GetRoutes()}
 		}
-		return s.routes.SaveSizes(ctx, id, c.GetSeq(), sizes)
+		if err := s.routes.SaveSizes(ctx, id, c.GetSeq(), sizes); err != nil {
+			return err
+		}
+		var counts []routestore.RouterCount
+		for _, r := range v.TableSizes.GetCounts() {
+			for _, x := range r.GetCounts() {
+				counts = append(counts, routestore.RouterCount{PeerID: r.GetPeerId(), Kind: x.GetKind(), Family: x.GetFamily(), Value: x.GetValue(), Held: x.Held})
+			}
+		}
+		return s.routes.SaveRouterCounts(ctx, id, c.GetSeq(), counts)
 	case *pb.Control_EndOfRib:
 		// The initial table of this family is complete, so anything left from
 		// an earlier session is gone. Other families wait for their own marker
@@ -588,7 +597,7 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 	return &metastore.Peer{
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
-		VRFRD: p.GetDistinguisher(), VRFName: p.GetVrfName(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: p.GetLocation(),
+		VRFRD: p.GetDistinguisher(), VRFName: p.GetVrfName(), Description: p.GetDescription(), Software: p.GetSoftware(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: p.GetLocation(),
 		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

@@ -115,6 +115,8 @@ message Peer {
   repeated string addresses = 13; // Other addresses of the router, such as loopbacks.
   string location = 14;           // Where the router stands, from the configuration.
   string vrf_name = 15;           // What the router calls the VRF behind distinguisher.
+  string description = 16;        // What the router's configuration says about the neighbor.
+  string software = 17;           // What the router says it runs (BMP sysDescr).
 }
 
 message Route {
@@ -200,6 +202,22 @@ message RouterInfo {
 // as well, so that an empty one is told too.
 message TableSizes {
   repeated TableSize sizes = 1;
+  repeated RouterCounts counts = 2;
+}
+
+// What a router last counted itself, if it did so since the report before.
+message RouterCounts {
+  string peer_id = 1;
+  repeated RouterCount counts = 2;
+}
+
+message RouterCount {
+  string kind = 1;   // "table", "used", "rejected", or why updates were dropped.
+  string family = 2; // Empty for all together.
+  uint64 value = 3;
+  // For "table": how many the collector had when the router counted. Absent if
+  // the two cannot be compared.
+  optional uint64 held = 4;
 }
 
 message TableSize {

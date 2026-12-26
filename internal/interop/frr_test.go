@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,6 +59,7 @@ router bgp 65000
  neighbor GATEWAY password interop-secret
  neighbor GATEWAY passive
  neighbor GATEWAY capability extended-nexthop
+ neighbor GATEWAY description Route collector
  address-family ipv4 unicast
   network 203.0.113.0/24
   network 198.51.100.0/24 route-map MARK
@@ -80,6 +82,8 @@ router bgp 65000
  bmp targets explorer
   bmp monitor ipv4 unicast loc-rib
   bmp monitor ipv6 unicast loc-rib
+  bmp monitor ipv4 unicast pre-policy
+  bmp stats interval 1000
   bmp import-vrf-view AS1050
   bmp connect BMPHOST port BMPPORT min-retry 100 max-retry 500
  exit
@@ -235,6 +239,18 @@ func TestFRR(t *testing.T) {
 	lite := find("bmp", "ipv4-unicast", "1.1.1.0/24")
 	assert.Regexp(t, `^0:\d+$`, lite.Peer.GetDistinguisher())
 	assert.Equal(t, "AS1050", lite.Peer.GetVrfName())
+
+	// What FRRouting says about itself, its neighbors and their tables.
+	testbgp.Eventually(t, "statistics", func() bool {
+		return slices.ContainsFunc(rec.Counted(), func(c testbgp.Counted) bool { return c.Peer.GetAddress() == gw6 })
+	})
+	for _, c := range rec.Counted() {
+		t.Logf("counted: %s %s %v", c.Peer.GetAddress(), c.Peer.GetRib(), c.Counts)
+		assert.Contains(t, c.Peer.GetSoftware(), "FRRouting")
+		if c.Peer.GetAddress() == gw6 {
+			assert.Equal(t, "Route collector", c.Peer.GetDescription())
+		}
+	}
 
 	docker(t, "exec", id, "vtysh", "-c", "configure terminal", "-c", "router bgp 65000", "-c", "address-family ipv4 unicast", "-c", "no network 203.0.113.0/24")
 	testbgp.Eventually(t, "withdrawal", func() bool { _, ok := rec.Find("ipv4-unicast", "", "203.0.113.0/24", true); return ok })
