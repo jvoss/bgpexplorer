@@ -16,6 +16,11 @@ const cases: [string, Tables, object[]][] = [
     [{ kind: "reported", name: "VRF", rd: "65000:9" }],
   ],
   [
+    "a VRF that a router names",
+    { family: "ipv4-unicast", nlri, peer_rd: "0:5", tables: ["AS1050"], vrfs: [], vrf_count: 0 },
+    [{ kind: "reported", name: "VRF", rd: "0:5", tables: ["AS1050"] }],
+  ],
+  [
     "the same, when the catalog knows it",
     { family: "ipv4-unicast", nlri, peer_rd: "65000:9", vrfs: ["a"], vrf_count: 1 },
     [{ kind: "vrf", name: "a", rd: "65000:9" }],
@@ -87,6 +92,19 @@ describe("the routing table of a route", () => {
     // The answer names a few of many, and the one that was asked for is among the rest.
     expect(within(some(second)).getByRole("link", { name: "other" })).toBeInTheDocument();
     expect(within(some(second)).getByText("+29 more")).toHaveAttribute("title", "ACME, BLUE, CORP and 26 more");
+  });
+  test("leads to a VRF that only routers know", async () => {
+    list({
+      family: "ipv4-unicast",
+      nlri: "1.1.1.0/24",
+      global: false,
+      peer_rds: ["0:5"],
+      tables: ["AS1050"],
+      vrfs: [],
+      vrf_count: 0,
+    });
+    await open("/search?q=1.1.1.1 table:vpn");
+    expect(screen.getByRole("link", { name: "AS1050" })).toHaveAttribute("href", "/search?q=vrf%3AAS1050");
   });
   test("has no link for people who may not search", async () => {
     as("limited", { vrfs: ["RED"] });

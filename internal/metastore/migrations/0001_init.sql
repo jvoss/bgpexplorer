@@ -214,6 +214,8 @@ CREATE TABLE peers (
     local_asn   bigint NOT NULL,
     bgp_id      text NOT NULL,
     vrf_rd      text NOT NULL,
+    -- What the router calls the VRF. Only its Loc-RIB has to say so.
+    vrf_name    text NOT NULL DEFAULT '',
     rib         text NOT NULL,
     families    text[] NOT NULL,
     addresses   text[] NOT NULL DEFAULT '{}',
@@ -238,6 +240,7 @@ CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
 
 CREATE INDEX peers_view ON peers (view);
 CREATE INDEX peers_router ON peers (router_name);
+CREATE INDEX peers_vrf ON peers (router_name, vrf_rd) WHERE vrf_rd != '';
 -- Who has an address: one for each way to have it.
 CREATE INDEX peers_router_address ON peers (router);
 CREATE INDEX peers_address ON peers (address);

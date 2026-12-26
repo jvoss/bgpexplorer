@@ -61,7 +61,7 @@ func (s *Server) labels(ctx context.Context, asns ...uint32) (perspective.Label,
 
 // answer adds what goes on with a destination, in words. Limited callers get
 // only what follows from the routes they see.
-func (s *Server) answer(ctx context.Context, in *ViewsInput, f *perspective.Fleet) error {
+func (s *Server) answer(ctx context.Context, in *ViewsInput, at *whichTable, f *perspective.Fleet) error {
 	var asns []uint32
 	for i := range f.Exits {
 		asns = append(asns, f.Exits[i].NeighborAS)
@@ -85,7 +85,7 @@ func (s *Server) answer(ctx context.Context, in *ViewsInput, f *perspective.Flee
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() (err error) { parts[1], err = s.provenance(gctx, f, origins, as); return })
 	if v := scoped(ctx); v == nil || v.rule.History {
-		g.Go(func() (err error) { parts[2], err = s.recent(gctx, in, f); return })
+		g.Go(func() (err error) { parts[2], err = s.recent(gctx, in, at, f); return })
 	}
 	if scoped(ctx) == nil {
 		g.Go(func() (err error) { parts[3], err = s.owners(gctx, f); return })
@@ -199,7 +199,7 @@ func (s *Server) provenance(ctx context.Context, f *perspective.Fleet, origins [
 }
 
 // recent tells what the route did lately.
-func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Fleet) ([]perspective.Point, error) {
+func (s *Server) recent(ctx context.Context, in *ViewsInput, at *whichTable, f *perspective.Fleet) ([]perspective.Point, error) {
 	filter := &routestore.Filter{}
 	switch {
 	case in.NLRI != "":
@@ -207,12 +207,15 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 	case len(f.Paths) > 0:
 		r := &f.Paths[0].Route
 		filter.Families, filter.NLRI, filter.RD = []string{r.Family}, r.NLRI, r.RD
+		if filter.Global = r.RD == "" && r.PeerRD == ""; r.PeerRD != "" {
+			filter.VRFs = []routestore.VRF{at.vrf()}
+		}
 	default: // It may have been here until a moment ago, as exactly this prefix.
 		p, err := netip.ParsePrefix(in.Address)
 		if err != nil || in.VRF != "" {
 			return nil, nil //nolint:nilerr // an address is no route of its own
 		}
-		filter.Families, filter.NLRI = globalTables, p.Masked().String()
+		filter.Families, filter.NLRI, filter.Global = globalTables, p.Masked().String(), true
 	}
 	if in.Location != "" { // What happens elsewhere says nothing about the routers here.
 		var err error

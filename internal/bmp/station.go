@@ -17,9 +17,12 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	gobmp "github.com/osrg/gobgp/v4/pkg/packet/bmp"
@@ -301,7 +304,9 @@ type monitor struct {
 	ribs map[ribKey]*rib
 	// refused holds views that went over a limit. They stay closed until the
 	// router announces the peer again.
-	refused  map[ribKey]bool
+	refused map[ribKey]bool
+	// vrfs holds the names of VRFs by distinguisher.
+	vrfs     map[uint64]string
 	inARow   int // Messages in a row that made no sense.
 	problems uint
 }
@@ -314,7 +319,7 @@ func newMonitor(r Router, addr netip.Addr, h speaker.Handler, log *slog.Logger) 
 	m := &monitor{
 		entry:   r,
 		handler: h, log: log.With("router", addr.String()), router: addr, name: name, named: named,
-		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{}, refused: map[ribKey]bool{},
+		up: map[ribKey]*rib{}, ribs: map[ribKey]*rib{}, refused: map[ribKey]bool{}, vrfs: map[uint64]string{},
 	}
 	m.about.Store(r.about())
 	return m
@@ -496,6 +501,7 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	if !ok1 || !ok2 {
 		return errors.New("BMP Peer Up does not carry two OPEN messages")
 	}
+	m.learnVRF(key, up.Info)
 	r := &rib{opt: bgp.MarshallingOption{AddPath: addPath(sent, recv, ph.IsAdjRIBOut())}, sent: sent, recv: recv}
 	r.peer = m.describe(key, ph)
 	r.peer.LocalAsn = openASN(sent)
@@ -512,6 +518,36 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	m.up[key] = r
 	m.open(key, r)
 	return nil
+}
+
+// maxVRFName is as long as the name of a VRF in a search can be.
+const maxVRFName = 100
+
+// learnVRF notes what the router calls a VRF. It says so with the Loc-RIB of
+// the VRF (RFC 9069), and not again with the tables of the neighbors there.
+func (m *monitor) learnVRF(key ribKey, info []gobmp.BMPInfoTLVInterface) {
+	if key.dist == 0 {
+		return
+	}
+	for _, x := range info {
+		v, ok := x.(*gobmp.BMPInfoTLVString)
+		if !ok || v.Type != gobmp.BMP_INIT_TLV_TYPE_VRF_TABLE_NAME {
+			continue
+		}
+		name := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r == '"' || r == utf8.RuneError || !unicode.IsPrint(r) {
+				return -1 // Quotation marks hold a search together.
+			}
+			return r
+		}, v.Value))
+		for len(name) > maxVRFName {
+			_, n := utf8.DecodeLastRuneInString(name)
+			name = name[:len(name)-n]
+		}
+		if _, known := m.vrfs[key.dist]; known || len(m.vrfs) < maxViews {
+			m.vrfs[key.dist] = name
+		}
+	}
 }
 
 func (m *monitor) full() {
@@ -544,6 +580,7 @@ func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
 	if key.dist != 0 {
 		b := binary.BigEndian.AppendUint64(nil, key.dist)
 		p.Distinguisher = bgpdecode.FormatRD(bgp.GetRouteDistinguisher(b))
+		p.VrfName = m.vrfs[key.dist]
 	}
 	peerid.Assign(p)
 	return p

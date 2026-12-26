@@ -76,6 +76,9 @@ export function Reach() {
           )}
         </Load>
       )}
+      {address !== undefined && reach.data !== undefined && !reach.isPlaceholderData && (
+        <InTables of={reach.data} address={address} at={at} />
+      )}
       {address !== undefined && !access.global && vrf === undefined && (
         <section>
           <h2>Look it up in a VRF</h2>
@@ -349,9 +352,40 @@ function Nowhere({ of, onGuess }: { of: Group[] | undefined; onGuess: () => void
   );
 }
 
+/** VRFs that routers report over BMP and that have the address too. */
+function InTables({ of, address, at }: { of: Fleet; address: string; at: string | undefined }) {
+  const others = of.tables.filter((t) => t.name !== of.table);
+  if (others.length === 0) return null;
+  const choose = of.exits.every((e) => e.kind === "no-route");
+  return (
+    <section>
+      <h2>{choose ? "Choose a VRF" : "The same address in other VRFs"}</h2>
+      {choose && <p>The global table has no route to it, but these VRFs do.</p>}
+      <Table
+        label="In other VRFs"
+        rows={others}
+        id={(t) => t.name}
+        columns={[
+          {
+            head: "VRF",
+            cell: (t) => (
+              <Link to="/reach" search={query({ address, vrf: t.name, at })}>
+                {t.name}
+              </Link>
+            ),
+          },
+          { head: "Longest match", cell: (t) => <span className="addr">{t.prefix}</span> },
+          { head: "Routers", num: true, cell: (t) => t.routers },
+        ]}
+      />
+    </section>
+  );
+}
+
 /** The same address inside customer networks, where it can mean something else. */
 function InVPNs({ address, at }: { address: string; at: string | undefined }) {
-  const q = `table:vpn ${address}`;
+  // Not table:vpn, which has the VRFs that routers report as well.
+  const q = `family:vpnv4 family:vpnv6 family:l2vpn-evpn ${address}`;
   const found = useQuery({
     queryKey: ["vpns", q, at],
     queryFn: () => call(client.GET("/api/v1/routes/destinations", { params: { query: query({ q, at, limit: 8 }) } })),

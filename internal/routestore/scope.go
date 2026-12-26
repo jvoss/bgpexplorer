@@ -17,7 +17,8 @@ type Scope struct {
 
 var (
 	globalFamilies = []string{"ipv4-unicast", "ipv6-unicast", "ipv4-labeled", "ipv6-labeled"}
-	vpnFamilies    = []string{"vpnv4", "vpnv6", "l2vpn-evpn", "l2vpn-vpls"}
+	// The first three hold prefixes.
+	vpnFamilies = []string{"vpnv4", "vpnv6", "l2vpn-evpn", "l2vpn-vpls"}
 )
 
 // private are blocks that mean something only inside a network.

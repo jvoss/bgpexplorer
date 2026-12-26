@@ -300,7 +300,7 @@ func TestSlack(t *testing.T) {
 }
 
 func TestCheckRule(t *testing.T) {
-	vrf := func(string) ([]string, error) { return nil, search.ErrUnknownVRF }
+	vrf := func(string) (routestore.VRF, error) { return routestore.VRF{}, search.ErrUnknownVRF }
 	ok := metastore.AlertRule{Source: "route", Selector: metastore.Selector{Query: "AS65000", Events: []string{"withdraw"}}}
 	require.NoError(t, alert.CheckRule(&ok, search.Lookup{VRF: vrf}))
 	for _, r := range []metastore.AlertRule{{Source: "x"}, {Source: "session", Selector: metastore.Selector{Events: []string{"open"}}}} {

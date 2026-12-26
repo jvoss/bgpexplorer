@@ -114,6 +114,7 @@ message Peer {
   repeated string families = 12;
   repeated string addresses = 13; // Other addresses of the router, such as loopbacks.
   string location = 14;           // Where the router stands, from the configuration.
+  string vrf_name = 15;           // What the router calls the VRF behind distinguisher.
 }
 
 message Route {

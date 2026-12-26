@@ -13,18 +13,22 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/search"
 )
 
+var lite = []routestore.Table{{Router: "r1", RD: "0:5"}}
+
 var errBroken = errors.New("database is down")
 
-func vrfs(name string) ([]string, error) {
+func vrfs(name string) (routestore.VRF, error) {
 	switch name {
 	case "RED":
-		return []string{"65000:1", "65000:2"}, nil
+		return routestore.VRF{Targets: []string{"65000:1", "65000:2"}}, nil
+	case "LITE":
+		return routestore.VRF{Tables: lite}, nil
 	case "EMPTY":
-		return nil, nil
+		return routestore.VRF{}, nil
 	case "BROKEN":
-		return nil, errBroken
+		return routestore.VRF{}, errBroken
 	}
-	return nil, search.ErrUnknownVRF
+	return routestore.VRF{}, search.ErrUnknownVRF
 }
 
 var names = search.Lookup{VRF: vrfs, Location: func(name string) ([]string, error) {
@@ -51,9 +55,10 @@ func TestParse(t *testing.T) {
 		"covering:2001:db8::/48":               {Prefix: pfx("2001:db8::/48"), Match: routestore.MatchCovers},
 		"origin:AS65001":                       {OriginAS: p(uint32(65001))},
 		"vpnv4 family:vpnv6":                   {Families: []string{"vpnv4", "vpnv6"}},
-		"RT:target:65000:100 rd:10.0.0.1:5":    {RouteTargets: []string{"65000:100"}, RD: "10.0.0.1:5"},
+		"RT:target:65000:100 rd:10.0.0.1:5":    {RouteTargets: []string{"65000:100"}, AnyRD: "10.0.0.1:5"},
 		"vrf:RED rt:65000:7 rt:65000:8":        {RouteTargets: []string{"65000:1", "65000:2"}, MoreTargets: [][]string{{"65000:7"}, {"65000:8"}}},
 		"router:pe1 peer:192.0.2.1 router:pe1": {Router: "pe1", Peer: "192.0.2.1"},
+		"vrf:LITE 1.1.1.1":                     {VRFs: []routestore.VRF{{Tables: lite}}, Prefix: pfx("1.1.1.1/32"), Match: routestore.MatchLongest},
 		"vrf:RED":                              {RouteTargets: []string{"65000:1", "65000:2"}},
 		"00-50-56-AA-BB-CC type:2":             {MAC: "00:50:56:aa:bb:cc", EVPNType: 2},
 		"00:11:22:33:44:55:66:77:88:AA":        {ESI: "00:11:22:33:44:55:66:77:88:aa"},
@@ -101,6 +106,19 @@ func TestTables(t *testing.T) {
 	f, err = search.Parse("family:vpnv6 table:VPN family:ipv4-unicast", search.Lookup{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"vpnv6"}, f.Families)
+	f, err = search.Parse("table:global", search.Lookup{})
+	require.NoError(t, err)
+	assert.True(t, f.Global)
+	// Routers can report VRFs in the families of the global table.
+	some := search.Lookup{Reported: func() (bool, error) { return true, nil }}
+	f, err = search.Parse("table:vpn", some)
+	require.NoError(t, err)
+	assert.Equal(t, routestore.Filter{InVRF: true}, *f)
+	f, err = search.Parse("table:vpn family:ipv4-unicast", some)
+	require.NoError(t, err)
+	assert.Equal(t, routestore.Filter{InVRF: true, Families: []string{"ipv4-unicast"}}, *f)
+	_, err = search.Parse("table:vpn", search.Lookup{Reported: func() (bool, error) { return false, errBroken }})
+	require.ErrorIs(t, err, errBroken)
 	_, err = search.Parse("family:vpnv6 table:global", search.Lookup{})
 	require.ErrorContains(t, err, "does not hold")
 	_, err = search.Parse("table:x", search.Lookup{})

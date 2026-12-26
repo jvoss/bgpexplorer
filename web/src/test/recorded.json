@@ -16,6 +16,7 @@
         "rd": "10.255.1.1:10010",
         "route_targets": ["64500:10010"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["BLUE-WEB"]
@@ -35,6 +36,7 @@
         "rd": "10.255.1.2:10010",
         "route_targets": ["64500:10010"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["BLUE-WEB"]
@@ -54,6 +56,7 @@
         "rd": "10.255.1.1:501",
         "route_targets": ["64500:50001"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["TENANT-BLUE"]
@@ -73,6 +76,7 @@
         "rd": "10.255.1.2:501",
         "route_targets": ["64500:50001"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["TENANT-BLUE"]
@@ -92,6 +96,7 @@
         "rd": "10.255.16.19:1000",
         "route_targets": ["64500:100000"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["C10000-CORP"]
@@ -111,6 +116,7 @@
         "rd": "10.255.16.1:1002",
         "route_targets": ["64500:100002"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["C10000-GUEST"]
@@ -1632,9 +1638,9 @@
       {
         "enabled": false,
         "kind": "location-outlier",
-        "updated_at": "2026-12-25T18:32:58.918539Z",
         "scope": "",
-        "scoped": false
+        "scoped": false,
+        "updated_at": "2026-12-25T18:32:58.918539Z"
       },
       {
         "enabled": true,
@@ -1715,6 +1721,21 @@
         "scoped": true
       }
     ]
+  },
+  "GET /anomalies/scope": {
+    "networks": [
+      {
+        "description": "Our own network",
+        "first": 64500,
+        "id": 1,
+        "last": 64500,
+        "name": "Lab backbone",
+        "ours": true,
+        "updated_at": "2026-12-26T17:26:34.625221Z"
+      }
+    ],
+    "prefixes": [],
+    "scope": "all"
   },
   "GET /api-keys": {
     "items": [],
@@ -2058,6 +2079,7 @@
         "router": "127.0.22.1",
         "router_name": "mil-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016807Z",
         "vrf_count": 0,
         "vrfs": []
@@ -2105,6 +2127,7 @@
         "router": "127.0.23.1",
         "router_name": "zrh-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016801Z",
         "vrf_count": 0,
         "vrfs": []
@@ -2151,6 +2174,7 @@
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
         "source": "bmp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016789Z",
         "vrf_count": 0,
         "vrfs": []
@@ -2198,6 +2222,7 @@
         "router": "127.0.21.1",
         "router_name": "mad-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016776Z",
         "vrf_count": 0,
         "vrfs": []
@@ -2245,6 +2270,7 @@
         "router": "127.0.38.1",
         "router_name": "lax-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016757Z",
         "vrf_count": 0,
         "vrfs": []
@@ -2292,6 +2318,7 @@
         "router": "127.0.31.1",
         "router_name": "ber-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:13:34.016729Z",
         "vrf_count": 0,
         "vrfs": []
@@ -3850,6 +3877,7 @@
         "router": "127.0.29.1",
         "router_name": "dub-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.171743Z",
         "vrf_count": 0,
         "vrfs": []
@@ -3889,6 +3917,7 @@
         "router": "127.0.22.1",
         "router_name": "mil-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.345924Z",
         "vrf_count": 0,
         "vrfs": []
@@ -3928,6 +3957,7 @@
         "router": "127.0.33.1",
         "router_name": "muc-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.300358Z",
         "vrf_count": 0,
         "vrfs": []
@@ -3967,6 +3997,7 @@
         "router": "127.0.24.1",
         "router_name": "vie-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.266321Z",
         "vrf_count": 0,
         "vrfs": []
@@ -4006,6 +4037,7 @@
         "router": "127.0.19.1",
         "router_name": "nyc-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.420885Z",
         "vrf_count": 0,
         "vrfs": []
@@ -4045,6 +4077,7 @@
         "router": "127.0.18.1",
         "router_name": "lon-pe1",
         "source": "bgp",
+        "tables": [],
         "time": "2026-12-26T02:09:02.31665Z",
         "vrf_count": 0,
         "vrfs": []
@@ -4319,6 +4352,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 3,
         "vrf_count": 0,
         "vrfs": []
@@ -4337,6 +4371,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 3,
         "vrf_count": 0,
         "vrfs": []
@@ -4355,6 +4390,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 3,
         "vrf_count": 0,
         "vrfs": []
@@ -4373,6 +4409,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 3,
         "vrf_count": 0,
         "vrfs": []
@@ -4391,6 +4428,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 2,
         "vrf_count": 0,
         "vrfs": []
@@ -4409,6 +4447,7 @@
         "peer_rds": [],
         "route_targets": [],
         "routers": 30,
+        "tables": [],
         "used_paths": 3,
         "vrf_count": 0,
         "vrfs": []
@@ -5424,6 +5463,7 @@
         "via": ["fra-edge1"]
       }
     ],
+    "tables": [],
     "vrf_count": 0,
     "vrfs": []
   },
@@ -5469,6 +5509,7 @@
           "router": "127.0.18.1",
           "router_name": "lon-pe1",
           "source": "bgp",
+          "tables": [],
           "time": "2026-12-26T03:39:48.730236Z",
           "vrf_count": 0,
           "vrfs": []
@@ -5517,6 +5558,7 @@
           "router": "127.0.38.1",
           "router_name": "lax-pe1",
           "source": "bgp",
+          "tables": [],
           "time": "2026-12-26T03:39:48.671116Z",
           "vrf_count": 0,
           "vrfs": []
@@ -5565,6 +5607,7 @@
           "router": "127.0.24.1",
           "router_name": "vie-pe1",
           "source": "bgp",
+          "tables": [],
           "time": "2026-12-26T03:39:48.568453Z",
           "vrf_count": 0,
           "vrfs": []
@@ -5612,6 +5655,7 @@
           "router": "127.0.1.1",
           "router_name": "ams-edge1",
           "source": "bgp",
+          "tables": [],
           "time": "2026-12-26T03:39:47.369574Z",
           "vrf_count": 0,
           "vrfs": []
@@ -5659,6 +5703,7 @@
           "router": "127.0.1.1",
           "router_name": "ams-edge1",
           "source": "bmp",
+          "tables": [],
           "time": "2026-12-26T03:39:47.317461Z",
           "vrf_count": 0,
           "vrfs": []
@@ -5706,6 +5751,7 @@
           "router": "127.0.1.2",
           "router_name": "fra-edge1",
           "source": "bmp",
+          "tables": [],
           "time": "2026-12-26T03:39:47.309122Z",
           "vrf_count": 0,
           "vrfs": []
@@ -6263,6 +6309,7 @@
         "rd": "10.255.1.1:10010",
         "route_targets": ["64500:10010"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["BLUE-WEB"]
@@ -6282,6 +6329,7 @@
         "rd": "10.255.1.2:10010",
         "route_targets": ["64500:10010"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["BLUE-WEB"]
@@ -6301,6 +6349,7 @@
         "rd": "10.255.1.1:501",
         "route_targets": ["64500:50001"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["TENANT-BLUE"]
@@ -6320,6 +6369,7 @@
         "rd": "10.255.1.2:501",
         "route_targets": ["64500:50001"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["TENANT-BLUE"]
@@ -6339,6 +6389,7 @@
         "rd": "10.255.16.19:1000",
         "route_targets": ["64500:100000"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["C10000-CORP"]
@@ -6358,26 +6409,12 @@
         "rd": "10.255.16.1:1002",
         "route_targets": ["64500:100002"],
         "routers": 1,
+        "tables": [],
         "used_paths": 1,
         "vrf_count": 1,
         "vrfs": ["C10000-GUEST"]
       }
     ],
     "next_cursor": "eyJmIjoibDJ2cG4tZXZwbiIsImEiOiI6OmZmZmY6MTAuMC42LjAiLCJsIjoyNCwibiI6Ils1XTpbMF06WzI0XTpbMTAuMC42LjBdIiwiciI6IjEwLjI1NS4xNi41OjEwMDYiLCJjIjoiIiwicCI6IiIsImkiOjB9"
-  },
-  "GET /anomalies/scope": {
-    "scope": "all",
-    "prefixes": [],
-    "networks": [
-      {
-        "description": "Our own network",
-        "first": 64500,
-        "id": 1,
-        "last": 64500,
-        "name": "Lab backbone",
-        "ours": true,
-        "updated_at": "2026-12-26T17:26:34.625221Z"
-      }
-    ]
   }
 }

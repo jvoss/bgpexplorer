@@ -130,6 +130,7 @@ type Peer struct {
 	LocalASN   int64     `db:"local_asn" json:"local_asn"`
 	BGPID      string    `db:"bgp_id" json:"bgp_id"`
 	VRFRD      string    `db:"vrf_rd" json:"vrf_rd,omitempty"`
+	VRFName    string    `db:"vrf_name" json:"vrf_name,omitempty" doc:"What the router calls the VRF, if it says so"`
 	RIB        string    `db:"rib" json:"rib"`
 	Families   []string  `db:"families" json:"families"`
 	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
@@ -271,7 +272,7 @@ func (p *Peer) view() string {
 	return string(b)
 }
 
-const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
+const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, vrf_name, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer, but not those of collectors whose access was
 // withdrawn: that they are down is no news about the network.
@@ -406,13 +407,13 @@ func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, up, since, session_id)
-			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, vrf_name, up, since, session_id)
+			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, $18, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, reported_name = excluded.reported_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, vrf_name = excluded.vrf_name, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view()); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view(), p.VRFName); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")
