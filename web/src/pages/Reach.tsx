@@ -7,6 +7,7 @@ import { kindsQuery } from "../lib/queries";
 import { exitHelp, exitName, familyName, RPKI, routeName, byEgress, neighbors } from "../lib/bgp";
 import { ago, count, plural, stamp } from "../lib/format";
 import { timed } from "../lib/live";
+import { useTellMoments } from "../lib/moments";
 import { useAccess } from "../lib/session";
 import { Choice, Copy, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
@@ -450,18 +451,12 @@ function History({ route, at }: { route: Fleet["paths"][number]["route"] | undef
       }),
     [navigate],
   );
+  useTellMoments(history.data?.moments);
   if (key === undefined) return null;
   const moments = history.data?.moments ?? [];
   return (
     <section aria-label="History">
-      <Timeline
-        marks={history.data?.marks ?? []}
-        moments={moments}
-        span={span}
-        onSpan={setSpan}
-        at={at}
-        onChange={go}
-      />
+      <Timeline marks={history.data?.marks ?? []} span={span} onSpan={setSpan} at={at} onChange={go} />
       {moments.length > 0 && (
         <details>
           <summary>List the changes</summary>

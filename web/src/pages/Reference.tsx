@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useAccess } from "../lib/session";
 import { Load } from "../ui/base";
 
 interface Operation {
+  operationId?: string;
   summary?: string;
   tags?: string[];
   parameters?: { name: string; in: string; required?: boolean; description?: string }[];
@@ -11,6 +13,7 @@ interface Spec {
 }
 
 export function Reference() {
+  const { guest, operations } = useAccess();
   const spec = useQuery({
     queryKey: ["spec"],
     queryFn: async () => {
@@ -28,14 +31,18 @@ export function Reference() {
           <a href="/api/v1/openapi.json">OpenAPI description</a>.
         </p>
       </div>
+      {guest && <p>You need no key. Guests share a limit on requests.</p>}
       <pre className="secret">
-        curl -H &quot;Authorization: Bearer $KEY&quot; {window.location.origin}/api/v1/routes/routers?address=1.1.1.1
+        curl {!guest && '-H "Authorization: Bearer $KEY" '}
+        {window.location.origin}/api/v1/routes/routers?address=1.1.1.1
       </pre>
       <Load of={spec}>
         {(s) => {
-          const all = Object.entries(s.paths).flatMap(([path, ops]) =>
-            Object.entries(ops).map(([method, op]) => ({ path, method, op, tag: op.tags?.[0] ?? "Other" })),
-          );
+          const all = Object.entries(s.paths)
+            .flatMap(([path, ops]) =>
+              Object.entries(ops).map(([method, op]) => ({ path, method, op, tag: op.tags?.[0] ?? "Other" })),
+            )
+            .filter(({ op }) => operations === undefined || operations.includes(op.operationId ?? ""));
           return [...new Set(all.map((o) => o.tag))].map((tag) => (
             <section key={tag}>
               <h2>{tag}</h2>

@@ -116,8 +116,6 @@ describe("how routers reach a route", () => {
     const changes = screen.getByRole("region", { name: "Changes" });
     await user.click(some(within(changes).getAllByRole("button")[0]));
     await waitFor(() => expect(url()).toContain("at="));
-    await press(user, /Later change|Back to now/);
-    await press(user, "Earlier change").catch(() => undefined);
     fireEvent.change(screen.getByLabelText("Point in time"), { target: { value: String(Date.now() - 600_000) } });
     await waitFor(() => expect(url()).toMatch(/at=/), { timeout: 2000 });
     fireEvent.change(screen.getByLabelText("Point in time"), { target: { value: String(Date.now() + 5000) } });

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
 import { ApiError, call, client } from "../lib/api";
 import { askToSignIn, useSignIn } from "../lib/session";
-import { Mascot } from "../ui/Mascot";
+import { Logo } from "../ui/Logo";
 import { errorText, Notice, TextField } from "../ui/base";
 
 /** Why single sign-on sent somebody back. */
@@ -41,7 +41,7 @@ export function Login() {
   return (
     <main className="login">
       <form onSubmit={submit}>
-        <Mascot size={72} />
+        <Logo size={56} />
         <h1>BGP Explorer</h1>
         <p>Sign in to see how your routers route.</p>
         {login.error !== null ? (

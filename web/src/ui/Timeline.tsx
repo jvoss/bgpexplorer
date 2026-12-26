@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import type { Mark, Moment } from "../lib/api";
+import type { Mark } from "../lib/api";
 import { clock, day, plural, stamp } from "../lib/format";
 import { Choice } from "./base";
-import { Icon } from "./Icon";
 
 export const SPANS = [
   ["3600000", "1 h"],
@@ -14,7 +13,6 @@ export type Span = (typeof SPANS)[number][0];
 
 interface TimelineProps {
   marks: Mark[];
-  moments: Moment[];
   span: Span;
   onSpan: (s: Span) => void;
   at: string | undefined;
@@ -22,7 +20,7 @@ interface TimelineProps {
 }
 
 /** The changes of a destination over time. Dragging the handle moves the whole page. */
-export function Timeline({ marks, moments, span, onSpan, at, onChange }: TimelineProps) {
+export function Timeline({ marks, span, onSpan, at, onChange }: TimelineProps) {
   const [now, setNow] = useState(() => Date.now());
   const [drag, setDrag] = useState<number>();
   useEffect(() => {
@@ -44,23 +42,11 @@ export function Timeline({ marks, moments, span, onSpan, at, onChange }: Timelin
   const place = (t: string) => (100 * (new Date(t).getTime() - from)) / (now - from);
   const visible = marks.filter((m) => place(m.time) >= 0);
   const peak = Math.max(1, ...visible.map((m) => m.changes));
-  const time = (m: Moment) => new Date(m.time).getTime();
-  const earlier = moments.find((m) => time(m) < current - 1);
-  const later = moments.findLast((m) => time(m) > current + 1);
   const total = visible.reduce((n, m) => n + m.changes, 0);
   const past = at !== undefined || drag !== undefined;
   return (
     <div className={past ? "timeline moved" : "timeline"}>
       <div className="timeline-bar">
-        <button
-          type="button"
-          aria-label="Earlier change"
-          title="Earlier change"
-          disabled={earlier === undefined}
-          onClick={() => earlier !== undefined && onChange(earlier.time)}
-        >
-          <Icon name="down" />
-        </button>
         <div className="track">
           <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
             {visible.map((m) => {
@@ -79,15 +65,6 @@ export function Timeline({ marks, moments, span, onSpan, at, onChange }: Timelin
             onChange={(e) => setDrag(Number(e.target.value))}
           />
         </div>
-        <button
-          type="button"
-          aria-label={later === undefined ? "Back to now" : "Later change"}
-          title={later === undefined ? "Back to now" : "Later change"}
-          disabled={!past}
-          onClick={() => onChange(later?.time)}
-        >
-          <Icon name="down" />
-        </button>
         <Choice label="Time span" value={span} options={SPANS} onChange={onSpan} />
       </div>
       <div className="timeline-scale">

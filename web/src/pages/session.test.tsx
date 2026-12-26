@@ -59,7 +59,8 @@ describe("signing in", () => {
     const { user } = await open("/network");
     nobody();
     on("POST /auth/logout", undefined);
-    await press(user, "Sign out");
+    await press(user, /, Administrator$/);
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByLabelText("Password")).toBeInTheDocument();
   });
 });
@@ -152,11 +153,7 @@ describe("the frame around every page", () => {
   test("goes back in time and returns", async () => {
     const { user, url } = await open("/search?q=AS174");
     await press(user, "Go back in time");
-    await press(user, "Cancel");
-    await press(user, "Go back in time");
-    const field = some(document.querySelector<HTMLInputElement>(".time input"));
-    await user.clear(field);
-    await user.type(field, "2026-12-24T10:00:00");
+    await fill(user, "Exact time, UTC", "2026-12-24T10:00:00");
     await press(user, "Go");
     await waitFor(() => expect(url()).toContain("at=2026-12-24"));
     await press(user, "Return to live");

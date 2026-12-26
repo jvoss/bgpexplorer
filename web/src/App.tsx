@@ -1,7 +1,9 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { ApiError } from "./lib/api";
 import { meQuery, useSignIn } from "./lib/session";
+import { themeQuery, wear } from "./lib/theme";
 import { Login } from "./pages/Login";
 import { makeRouter } from "./router";
 import { Load } from "./ui/base";
@@ -23,6 +25,15 @@ export function makeClient(): QueryClient {
   return client;
 }
 
+/** Keeps the page in the colors of the site, at sign-in too. */
+function Colors() {
+  const { data } = useQuery(themeQuery);
+  useEffect(() => {
+    if (data !== undefined) wear(data.colors);
+  }, [data]);
+  return null;
+}
+
 function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
   const me = useQuery(meQuery);
   const signIn = useSignIn();
@@ -34,6 +45,7 @@ function Gate({ router }: { router: ReturnType<typeof makeRouter> }) {
 export function App({ router, client }: { router: ReturnType<typeof makeRouter>; client: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
+      <Colors />
       <Gate router={router} />
     </QueryClientProvider>
   );

@@ -25,6 +25,11 @@ function useSettled(value: string, delay: number): string {
   return settled;
 }
 
+/** Whether a key belongs to what somebody is doing: typing, choosing, or answering a dialog. */
+const busy = (at: EventTarget | null): boolean =>
+  document.querySelector("dialog[open]") !== null ||
+  (at instanceof HTMLElement && (at.isContentEditable || at.closest("input, textarea, select, [role=menu]") !== null));
+
 interface SearchBoxProps {
   initial?: string;
   /** The box of the page itself, not the one in the top bar. */
@@ -63,7 +68,8 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
     if (e.target instanceof Node && form.current?.contains(e.target) === false) setOpen(false);
   });
   const focus = useEffectEvent((e: globalThis.KeyboardEvent) => {
-    if (e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey)) return;
+    const slash = e.key === "/" && !(e.metaKey || e.ctrlKey || e.altKey) && !busy(e.target);
+    if (!slash && (e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey))) return;
     e.preventDefault();
     input.current?.focus();
     input.current?.select();
@@ -119,7 +125,7 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
         aria-controls={id}
         aria-autocomplete="list"
         aria-activedescendant={listed && active >= 0 ? `${id}-${active}` : undefined}
-        aria-keyshortcuts="Meta+K Control+K"
+        aria-keyshortcuts="/ Meta+K Control+K"
         placeholder={large ? "Address, prefix, AS number or VRF" : "Search routes"}
         value={text}
         onChange={(e) => type(e.target.value, e.target.selectionStart ?? e.target.value.length)}
@@ -130,7 +136,8 @@ export function SearchBox({ initial = "", large = false }: SearchBoxProps) {
         autoCapitalize="off"
         autoComplete="off"
       />
-      <button type="submit" className="primary" aria-label="Search">
+      <kbd aria-hidden="true">/</kbd>
+      <button type="submit" className={large ? "primary" : "quiet"} aria-label="Search">
         <Icon name="search" />
         <span>Search</span>
       </button>

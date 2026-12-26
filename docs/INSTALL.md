@@ -17,6 +17,9 @@ Each release has images for amd64 and arm64, `ghcr.io/jvoss/bgpx-server` and
 and `collector`.
 They run as an unprivileged user without a shell.
 
+People need a browser from 2024 or later: Chrome or Edge 123, Safari 17.5,
+Firefox 120.
+
 ## Docker Compose
 
 A Linux machine with Docker. 4 processors and 8 GB of memory are a sensible start.

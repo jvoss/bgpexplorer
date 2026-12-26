@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Exit } from "../lib/api";
 import { exitKey } from "../lib/bgp";
 
-const SLOTS = 8;
+const SLOTS = 6;
 
 /** Keeps each exit's color while routes move, so that a change is seen as one. */
 export function useExitColors(exits: Exit[]): (e: Exit) => string {

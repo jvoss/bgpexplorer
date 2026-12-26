@@ -4,7 +4,12 @@ import "@fontsource-variable/mona-sans/wdth.css";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 import { App, makeClient } from "./App";
+import { startAppearance } from "./lib/appearance";
+import { apply, remembered } from "./lib/theme";
 import { makeRouter } from "./router";
+
+startAppearance();
+apply(remembered());
 
 const el = document.getElementById("root");
 if (el !== null) {

@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { resetMedia } from "./media";
 import { reset } from "./server";
 
 // What jsdom lacks and the pages use.
@@ -23,5 +24,8 @@ window.scrollTo = () => undefined;
 Element.prototype.scrollTo = () => undefined;
 Element.prototype.scrollIntoView = () => undefined;
 
-beforeEach(() => reset());
+beforeEach(() => {
+  reset();
+  resetMedia();
+});
 afterEach(() => cleanup());

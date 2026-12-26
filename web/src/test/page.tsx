@@ -10,13 +10,14 @@ import { on } from "./server";
 type User = ReturnType<typeof userEvent.setup>;
 
 /** Signs somebody in, instead of the administrator of the recording. */
-export function as(role: Me["role"], limits?: Partial<NonNullable<Me["limits"]>>): void {
+export function as(role: Me["role"], limits?: Partial<NonNullable<Me["limits"]>>, operations: string[] = []): void {
   on("GET /auth/me", {
     name: role === "guest" ? "" : "ada",
     role,
     via: role === "guest" ? "guest" : "session",
     ...(limits !== undefined && {
       limits: { global: false, vrfs: [], search: false, history: false, communities: false, ...limits },
+      operations,
     }),
   });
 }

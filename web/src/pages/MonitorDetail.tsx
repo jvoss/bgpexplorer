@@ -53,7 +53,7 @@ function Course({ of: m, hours }: { of: Monitor; hours: Range }) {
               times={times}
               series={subjects.map((s, i) => ({
                 name: s === "" ? "All together" : s,
-                color: `var(--strand-${i + 1})`,
+                color: `var(--strand-${i + 1}, var(--strand-other))`,
                 values: times.map((t) => Math.round(at.get(`${s}|${t}`) ?? 0)),
               }))}
             />

@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { type FeedState, follow } from "./feed";
 
 type Topic =
@@ -14,6 +14,7 @@ type Topic =
   | "names"
   | "lookups"
   | "public"
+  | "theme"
   | "health";
 
 /**
@@ -71,6 +72,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   "netbox-address": { lookups: 0 },
   "netbox-prefixes": { lookups: 0 },
   destinations: { alerts: 500 },
+  theme: { theme: 0 },
 };
 
 /** Reloads the queries on the page when what they show has changed. */
@@ -115,44 +117,58 @@ interface Live {
   state: FeedState;
   /** Route changes per second in the whole network, over the last ten seconds. */
   rate: number;
+  /** The rate as it was measured in the last minute, oldest first. Nothing is filled in. */
+  minute: number[];
 }
 
-const Context = createContext<Live>({ state: "live", rate: 0 });
+const Context = createContext<Live>({ state: "live", rate: 0, minute: [] });
 export const useLive = (): Live => useContext(Context);
 
 const WINDOW = 10_000;
+const EVERY = 2_000;
+/** How many measurements a minute has. */
+export const MINUTE = 60_000 / EVERY;
 
 /** Keeps everything below it current. `watch` is the destination on the page. */
 export function LiveProvider({ watch, children }: { watch: string; children: ReactNode }) {
   const client = useQueryClient();
   const [state, setState] = useState<FeedState>("live");
-  const [rate, setRate] = useState(0);
+  const [minute, setMinute] = useState<number[]>([]);
+  const seen = useRef<{ at: number; routes: number }[]>([]);
+  // Apart from the stream, which starts again whenever the page watches
+  // something else. Without a connection nothing is measured: silence there does
+  // not mean that nothing changes.
+  useEffect(() => {
+    if (state !== "live") return;
+    seen.current = [];
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      seen.current = seen.current.filter((s) => s.at > now - WINDOW);
+      const routes = seen.current.reduce((n, s) => n + s.routes, 0);
+      const rate = routes / (Math.min(WINDOW, now - start) / 1000);
+      setMinute((m) => [...m, rate].slice(-MINUTE));
+    }, EVERY);
+    return () => window.clearInterval(timer);
+  }, [state]);
   useEffect(() => {
     const refresh = new Refresher(client);
-    let seen: { at: number; routes: number }[] = [];
-    const measure = () => {
-      const from = Date.now() - WINDOW;
-      seen = seen.filter((s) => s.at > from);
-      setRate(seen.reduce((n, s) => n + s.routes, 0) / (WINDOW / 1000));
-    };
-    const timer = window.setInterval(measure, 2_000);
     const stop = follow(watch, {
       state: setState,
       open: (again) => (again ? refresh.all() : refresh.changed(["watched"])),
       refused: () => void client.invalidateQueries({ queryKey: ["me"] }),
       change: (c) => {
-        if (c.routes > 0) seen.push({ at: Date.now(), routes: c.routes });
+        if (c.routes > 0) seen.current.push({ at: Date.now(), routes: c.routes });
         if (c.topics.includes("resync")) refresh.all();
         else refresh.changed(c.watched ? [...c.topics, "watched"] : c.topics);
       },
     });
     return () => {
-      window.clearInterval(timer);
       stop();
       refresh.stop();
     };
   }, [client, watch]);
-  return <Context value={{ state, rate }}>{children}</Context>;
+  return <Context value={{ state, rate: minute.at(-1) ?? 0, minute }}>{children}</Context>;
 }
 
 /** Options for a query that can show the past: it stays as it was, and is not reloaded. */
