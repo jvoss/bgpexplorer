@@ -20,7 +20,7 @@ func (s *Store) Families(ctx context.Context, without []View) ([]FamilyCount, er
 	if len(without) > 0 {
 		cond = skip(q, without)
 	}
-	return fetch[FamilyCount](ctx, s, `SELECT family, count() AS paths, uniq(rd, nlri) AS destinations, uniq(collector, peer_id) AS peers
+	return fetch[FamilyCount](ctx, s, `SELECT family, count() AS paths, least(uniq(rd, nlri), paths) AS destinations, uniq(collector, peer_id) AS peers
 		FROM rib FINAL WHERE `+cond+` GROUP BY family ORDER BY paths DESC`, q)
 }
 

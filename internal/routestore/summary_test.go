@@ -2,6 +2,7 @@ package routestore_test
 
 import (
 	"fmt"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -200,4 +201,22 @@ func TestNumbersOfAPattern(t *testing.T) {
 	} {
 		assert.Equal(t, want, routestore.PathNumbers(pattern), pattern)
 	}
+}
+
+// Destinations are estimated, because an exact count of millions takes much
+// memory. There cannot be more of them than paths, though.
+func TestNoMoreDestinationsThanPaths(t *testing.T) {
+	s, _ := big(t)
+	for bits := 6; bits <= 9; bits++ {
+		for n := range 4 {
+			in := netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(20 + n)}), bits).Masked()
+			c, err := s.Count(t.Context(), &routestore.Filter{Prefix: in, Match: routestore.MatchLonger})
+			require.NoError(t, err)
+			assert.LessOrEqual(t, c.Destinations, c.Paths, in)
+			assert.InEpsilon(t, c.Paths, c.Destinations, 0.02, in)
+		}
+	}
+	fs, err := s.Families(t.Context(), nil)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, fs[0].Destinations, fs[0].Paths)
 }

@@ -186,7 +186,7 @@ func (s *Store) Count(ctx context.Context, f *Filter) (Totals, error) {
 		return Totals{}, err
 	}
 	var rows []Totals
-	if err := s.selectInto(ctx, &rows, "SELECT count() AS paths, uniq(family, rd, nlri) AS destinations FROM ("+sub+")", q); err != nil {
+	if err := s.selectInto(ctx, &rows, "SELECT count() AS paths, least(uniq(family, rd, nlri), paths) AS destinations FROM ("+sub+")", q); err != nil {
 		return Totals{}, err
 	}
 	if len(rows) == 0 {
