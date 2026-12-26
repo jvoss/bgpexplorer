@@ -26,18 +26,11 @@ secrets:
 settings:
   BGPX_RETENTION_DAYS: 90
   # Where collectors outside of the cluster reach the "ingest" service, for the
-  # command that "Add collector" shows. Without it, the host of publicURL and 7443.
+  # command that the web interface shows. Without it, the host of publicURL and 7443.
   # BGPX_SERVER_ADDRESS: bgp.example.net:7443
   # Ranges of your ingress controller. Without them, limits count everybody
   # behind it as one person.
   # BGPX_TRUSTED_PROXIES: 10.0.0.0/8
-
-# Collectors that you add in the web interface need no certificates. Those in
-# "collectors" below do. Either make them with "bgpx-server pki" and put them into Secrets with ca.crt, tls.crt and tls.key,
-# or let cert-manager do it with a CA issuer that only bgpexplorer uses.
-certManager:
-  enabled: false
-  issuerRef: { name: "", kind: Issuer }
 
 # Web interface and API.
 web:
@@ -50,15 +43,13 @@ web:
 ingest:
   replicas: 2
   resources: { requests: { cpu: 500m, memory: 512Mi }, limits: { memory: 2Gi } }
-  # The certificate of the server. Empty means RELEASE-bgpexplorer-ingest-tls, if
-  # there are "collectors" or certManager is enabled, and none otherwise.
+  # Only for collectors with certificates of their own, see docs/INSTALL.md. A
+  # Secret with ca.crt, tls.crt and tls.key.
   tlsSecret: ""
   # LoadBalancer, for collectors outside of the cluster. It must pass TCP through
   # and not end TLS. "Local" keeps their addresses, which the web interface shows
   # and limits use. List them in networkPolicy.collectorCIDRs too.
   service: { type: ClusterIP, port: 7443, externalTrafficPolicy: Local, annotations: {} }
-  # Names besides those inside the cluster, for certificates from cert-manager.
-  hosts: []
 
 # Detection, monitors, alerts and clean-up. One replica works, the others wait.
 jobs:
@@ -77,17 +68,18 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
 
-# Collectors in this cluster, with certificates. Add those elsewhere in the web
-# interface, under Collectors.
+# Collectors in this cluster. An id is enough: they join by themselves, without an
+# approval. Connect those elsewhere as the web interface shows, under Collectors.
 collectors: []
-  # - id: fra-1               # The name in its certificate.
+  # - id: fra-1
+  #   # Optional. With an AS number, these values say what it does. Without one, the
+  #   # web interface does. Routers are set up there either way.
   #   location: Frankfurt
   #   asn: 64500
   #   routerID: 192.0.2.10
-  #   # All of these are optional and shown with their defaults from below.
-  #   tlsSecret: ""           # RELEASE-bgpexplorer-collector-fra-1-tls
-  #   service: { type: LoadBalancer, annotations: {} }
   #   config: {}              # Anything else that its file can hold.
+  #   # And everything from below, such as:
+  #   service: { type: LoadBalancer, annotations: {} }
 
 # Defaults of every collector. Each can override them.
 collectorDefaults:

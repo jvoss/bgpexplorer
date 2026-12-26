@@ -98,6 +98,14 @@ const (
 	protoH2  = "h2"
 )
 
+// First is the side of a collector that meets the server for the first time. It
+// takes any key, and has to remember it, as SSH does.
+func (i *Identity) First(protocols ...string) *tls.Config {
+	c := i.Client("", protocols...)
+	c.VerifyConnection = nil
+	return c
+}
+
 // Client is the side of a collector that knows the server by its key.
 func (i *Identity) Client(server string, protocols ...string) *tls.Config {
 	return &tls.Config{
@@ -114,7 +122,7 @@ func (i *Identity) Client(server string, protocols ...string) *tls.Config {
 }
 
 // ErrWrongServer means that whoever answered does not have the server's key.
-var ErrWrongServer = errors.New("the server has another key than the one this collector was given")
+var ErrWrongServer = errors.New("the server has another key than the one that this collector knows. Either this is not your server, or its key was replaced. In that case, set BGPX_SERVER_KEY to the new one")
 
 // Server takes collectors with keys besides those with certificates from an
 // authority. One of the two may be missing. Whether a key is accepted is for

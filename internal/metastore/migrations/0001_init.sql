@@ -78,6 +78,8 @@ CREATE TABLE collectors (
     -- What an administrator set here for a collector that joined with a key of
     -- its own. One with a certificate has a file for this.
     joined       boolean NOT NULL DEFAULT false,
+    -- Whether it does what a file of its own says instead.
+    own_settings boolean NOT NULL DEFAULT false,
     -- Whether one with a certificate ever had this name. That certificate may
     -- still exist, so the name must not be forgotten.
     certified    boolean NOT NULL DEFAULT false,
@@ -108,21 +110,10 @@ CREATE TABLE collector_keys (
     CHECK ((state = 'accepted') = (collector IS NOT NULL))
 );
 
--- Codes that accept one collector without asking.
-CREATE TABLE collector_codes (
-    id         bigserial PRIMARY KEY,
-    hash       bytea NOT NULL UNIQUE,
-    settings   jsonb NOT NULL, -- What the collector gets.
-    replace    boolean NOT NULL,
-    created_by text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL
-);
-
 -- How collectors may ask to join, and what the server proves itself with.
 CREATE TABLE collector_joining (
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
-    enabled boolean NOT NULL DEFAULT false,
+    enabled boolean NOT NULL DEFAULT true,
     ranges  text[] NOT NULL DEFAULT '{}', -- Empty means from anywhere.
     key     bytea,                        -- Encrypted.
     fingerprint text NOT NULL DEFAULT ''
@@ -514,7 +505,6 @@ END $$;
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live_settings AFTER DELETE OR UPDATE OF settings_at, revoked_at ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OF state OR DELETE ON collector_keys FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
-CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collector_codes FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER UPDATE ON collector_joining FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON peers FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');

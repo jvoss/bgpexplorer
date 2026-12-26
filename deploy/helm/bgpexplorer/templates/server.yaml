@@ -51,13 +51,13 @@ spec:
           readinessProbe: { httpGet: { path: {{ eq $role "web" | ternary "/healthz" "/readyz" }}, port: metrics }, periodSeconds: 5, timeoutSeconds: 5 }
           resources: {{- toYaml $v.resources | nindent 12 }}
           securityContext: {{ include "bgpx.containerSecurity" $ }}
-          {{- if and (eq $role "ingest") (include "bgpx.certificates" $) }}
+          {{- if and (eq $role "ingest") $.Values.ingest.tlsSecret }}
           volumeMounts: [{ name: tls, mountPath: /etc/bgpx, readOnly: true }]
           {{- end }}
-      {{- if and (eq $role "ingest") (include "bgpx.certificates" $) }}
+      {{- if and (eq $role "ingest") $.Values.ingest.tlsSecret }}
       volumes:
         - name: tls
-          secret: { secretName: {{ include "bgpx.ingestTLS" $ }} }
+          secret: { secretName: {{ $.Values.ingest.tlsSecret }} }
       {{- end }}
       {{- with $.Values.nodeSelector }}
       nodeSelector: {{ toJson . }}

@@ -28,6 +28,7 @@ type Collector struct {
 	Refused     string    `db:"refused" json:"refused,omitempty" doc:"Why the server refuses the collector"`
 	Stream      string    `db:"-" json:"-"`
 	Joined      bool      `db:"joined" json:"joined" doc:"It has a key of its own, and its settings come from here"`
+	OwnSettings bool      `db:"own_settings" json:"own_settings,omitempty" doc:"What it does stands in a file of its own, or in the values of the chart"`
 	Fingerprint string    `db:"fingerprint" json:"fingerprint,omitempty" doc:"Of its key"`
 	Certified   bool      `db:"certified" json:"-"` // One with a certificate had this name at some time.
 	Revoked     bool      `db:"revoked" json:"revoked" doc:"Its access was withdrawn"`
@@ -44,7 +45,7 @@ type Collector struct {
 func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 	return collect[Collector](ctx, s, `SELECT id, location, version, remote_addr, boot_id, connected_at, last_seen,
 		connected AND last_seen > now() - interval '90 seconds' AS connected, config_problem, refused,
-		joined, certified, revoked_at IS NOT NULL AS revoked, asn, router_id, listen, bgp_port, bmp_port, max_prefixes,
+		joined, own_settings, certified, revoked_at IS NOT NULL AS revoked, asn, router_id, listen, bgp_port, bmp_port, max_prefixes,
 		coalesce((SELECT fingerprint FROM collector_keys k WHERE k.collector = c.id), '') AS fingerprint,
 		CASE WHEN config_sent = config_applied THEN CASE WHEN config_problem = '' THEN 'applied' ELSE 'problem' END WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors c ORDER BY id`)
 }
@@ -68,7 +69,8 @@ func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
 		}
 		if c.Joined {
 			_, err = tx.Exec(ctx, `UPDATE collectors SET version = $2, remote_addr = $3, boot_id = greatest(boot_id, $4), connected_at = now(), last_seen = now(),
-				connected = true, stream = $5, refused = '' WHERE id = $1`, c.ID, c.Version, c.RemoteAddr, c.BootID, c.Stream)
+				connected = true, stream = $5, refused = '', own_settings = $6, location = CASE WHEN $6 THEN $7 ELSE location END WHERE id = $1`,
+				c.ID, c.Version, c.RemoteAddr, c.BootID, c.Stream, c.OwnSettings, c.Location)
 			return wrap("register collector", err)
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO collectors (id, location, version, remote_addr, boot_id, stream, certified) VALUES ($1, $2, $3, $4, $5, $6, true)

@@ -1781,7 +1781,6 @@
   "GET /collector-joining": {
     "address": "",
     "address_guessed": true,
-    "codes": [],
     "enabled": false,
     "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "image": "ghcr.io/jvoss/bgpx-collector:0.1.0",

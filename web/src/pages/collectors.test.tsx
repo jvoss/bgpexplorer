@@ -24,76 +24,61 @@ const collector = (more: Partial<Collector>): Collector => ({
 });
 
 describe("collectors", () => {
-  test("a command that asks to join", async () => {
-    on("PUT /collector-joining", {});
-    on("GET /collector-joining", joining({ address: "bgp.example.net:7443", address_guessed: false }));
+  test("a command with nothing but the address", async () => {
+    on("GET /collector-joining", joining({ enabled: true, address: "bgp.example.net:7443", address_guessed: false }));
     const { user } = await open("/collectors");
-    await press(user, "Add collector");
-    expect(screen.queryByRole("textbox", { name: "Address of this server" })).toBeNull();
-    expect(screen.getByText("bgp.example.net:7443")).toBeInTheDocument();
-    expect(screen.getByText(/^Set by BGPX_SERVER_ADDRESS/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show command" })).toBeDisabled();
-    await fill(user, "Name", "fra-1");
-    await press(user, "Show command");
+    await press(user, "Connect a collector");
+    expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull();
     const text = (await screen.findByLabelText("Command")).textContent;
     expect(text).toContain("-e BGPX_SERVER=bgp.example.net:7443");
-    expect(text).toContain(`-e BGPX_SERVER_KEY=SHA256:${"A".repeat(43)}`);
-    expect(text).toContain("-e BGPX_COLLECTOR_NAME=fra-1");
-    expect(text).not.toContain("CODE");
-    expect(last("PUT").body).toEqual({ enabled: true, ranges: [] });
+    expect(text).not.toContain("BGPX_SERVER_KEY");
+    expect(screen.getByText(/BGPX_SERVER_ADDRESS on the server sets it/)).toBeInTheDocument();
+    expect(screen.getByText(`-e BGPX_SERVER_KEY=SHA256:${"A".repeat(43)}`)).toBeInTheDocument();
     await press(user, "Done");
     await closed();
+    expect(sent.some((s) => s.method !== "GET")).toBe(false);
   });
 
-  test("says that the address is a guess", async () => {
-    on("GET /collector-joining", joining({ address: "", address_guessed: true }));
+  test("the page itself shows the command while there is none", async () => {
+    on("GET /collector-joining", joining({ enabled: true, address: "", address_guessed: true }));
+    on("GET /collectors", { items: [] });
+    await open("/collectors");
+    expect((await screen.findByLabelText("Command")).textContent).toContain(`BGPX_SERVER=${location.hostname}:7443`);
+    expect(screen.getByText(/need another one, set BGPX_SERVER_ADDRESS/)).toBeInTheDocument();
+  });
+
+  test("says when nobody may ask", async () => {
+    on("GET /collector-joining", joining({ enabled: false }));
     const { user } = await open("/collectors");
-    await press(user, "Add collector");
-    expect(screen.getByText(`${location.hostname}:7443`)).toBeInTheDocument();
-    expect(screen.getByText(/another one, set BGPX_SERVER_ADDRESS/)).toBeInTheDocument();
+    expect(await screen.findByText(/may not ask to join/)).toBeInTheDocument();
+    await press(user, "Change this…");
+    expect(await screen.findByRole("checkbox", { name: /New collectors may ask/ })).not.toBeChecked();
   });
 
-  test("a one-time code, also for a name that is taken", async () => {
-    on("GET /collector-joining", joining({ address: "bgp.example.net:7443" }));
-    on("POST /collector-joining/codes", { code: "ABCDEF", expires_at: now });
-    const { user } = await open("/collectors");
-    await press(user, "Add collector");
-    await press(user, "With a one-time code");
-    await fill(user, "Name", "edge-1");
-    await fill(user, "AS number", "64500");
-    await fill(user, "Router ID", "192.0.2.10");
-    await tick(user, "Receive BMP");
-    expect(screen.getByRole("button", { name: "Show command" })).toBeDisabled();
-    await tick(user, /Take the place/);
-    await press(user, "Show command");
-    expect((await screen.findByLabelText("Command")).textContent).toContain("-e BGPX_JOIN_CODE=ABCDEF");
-    expect(last("POST").body).toMatchObject({
-      id: "edge-1",
-      replace: true,
-      asn: 64500,
-      router_id: "192.0.2.10",
-      bmp_port: 11019,
-      bgp_port: 179,
-    });
-    expect(sent.some((s) => s.method === "PUT")).toBe(false);
+  test("one from the chart is not edited here", async () => {
+    on("GET /collectors", { items: [collector({ id: "kind-1", joined: true, own_settings: true, revoked: false })] });
+    await open("/collectors");
+    const row = within(some((await screen.findByText("Set in its own file")).closest("tr") ?? undefined));
+    expect(row.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
-  test("accepts one after its key was compared", async () => {
+  test("approves one after its key was compared", async () => {
     on("GET /collector-joining", joining({ enabled: true, requests: [asks] }));
     on(
       "POST /collector-joining/requests/" + encodeURIComponent(KEY) + "/accept",
       refuse(409, "There is a collector with this name already."),
     );
     const { user } = await open("/collectors");
-    await press(user, "Accept…");
+    await press(user, "Approve…");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(KEY)).toBeInTheDocument();
     await fill(user, "AS number", "64500");
     expect(screen.getByLabelText("Router ID")).toHaveValue("192.0.2.9");
-    await press(user, "Accept collector");
+    await press(user, "Approve collector");
     expect(await screen.findByText(/already\./)).toBeInTheDocument();
     on("POST /collector-joining/requests/" + encodeURIComponent(KEY) + "/accept", {});
-    await press(user, "Accept collector");
+    await press(user, "Approve collector");
     await closed();
     expect(last("POST").body).toMatchObject({ id: "fra-1", location: "Frankfurt", asn: 64500, replace: false });
   });
@@ -104,7 +89,7 @@ describe("collectors", () => {
       items: [collector({ id: "fra-1", joined: true, asn: 64999, router_id: "198.51.100.7", bmp_port: 5000 })],
     });
     const { user } = await open("/collectors");
-    await press(user, "Accept…");
+    await press(user, "Approve…");
     await tick(user, /Take the place/);
     expect(screen.getByLabelText("AS number")).toHaveValue(64999);
     expect(screen.getByLabelText("Router ID")).toHaveValue("198.51.100.7");
@@ -127,36 +112,17 @@ describe("collectors", () => {
     expect((await screen.findAllByRole("button", { name: "Replace key…" })).length).toBe(1);
   });
 
-  test("refuses one, and deletes a code", async () => {
-    const code = {
-      id: 7,
-      settings: {
-        ...collector({}),
-        id: "sin-1",
-        asn: 0,
-        router_id: "",
-        listen: [],
-        bgp_port: 179,
-        bmp_port: 0,
-        max_prefixes: 0,
-      },
-      replace: false,
-      created_by: "ada",
-      created_at: now,
-      expires_at: now,
-    };
+  test("denies one", async () => {
     on(
       "GET /collector-joining",
-      joining({ requests: [asks, { ...asks, fingerprint: "SHA256:x", name: "", state: "refused" }], codes: [code] }),
+      joining({ requests: [asks, { ...asks, fingerprint: "SHA256:x", name: "", state: "refused" }] }),
     );
     on("POST /collector-joining/requests/" + encodeURIComponent(KEY) + "/refuse", {});
-    on("DELETE /collector-joining/codes/{id}", {});
     const { user } = await open("/collectors");
-    await press(user, "Refuse");
+    await press(user, "Deny");
     await waitFor(() => expect(last("POST").path).toContain("/refuse"));
     expect(screen.getByText("No name")).toBeInTheDocument();
-    await press(user, "Delete code");
-    await waitFor(() => expect(last("DELETE").path).toContain("/codes/7"));
+    expect(screen.getByText("Denied")).toBeInTheDocument();
   });
 
   test("who may ask", async () => {
@@ -225,12 +191,12 @@ describe("collectors", () => {
     await closed();
   });
 
-  test("says why none can be added, and shows none to others", async () => {
+  test("says why none can join, and shows none to others", async () => {
     on("GET /collector-joining", joining({ problem: "Set BGPX_SECRET_KEY on the server first." }));
     on("GET /collectors", { items: [] });
     await open("/collectors");
     expect(await screen.findByText(/Set BGPX_SECRET_KEY/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add collector" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Connect a collector" })).toBeDisabled();
     expect(await screen.findByText("No collector yet")).toBeInTheDocument();
   });
 
@@ -238,7 +204,7 @@ describe("collectors", () => {
     as("operator");
     await open("/collectors");
     await screen.findByRole("heading", { name: "Collectors" });
-    expect(screen.queryByRole("button", { name: "Add collector" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect a collector" })).toBeNull();
     expect(sent.some((s) => s.path.includes("collector-joining"))).toBe(false);
   });
 

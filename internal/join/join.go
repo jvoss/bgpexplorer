@@ -6,7 +6,10 @@ package join
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +25,8 @@ import (
 
 const (
 	maxSize = 4 << 10
+	// ProtoProof keeps proofs from being good for anything else.
+	ProtoProof = "bgpx-proof/1"
 	// Timeout is how long a question and its answer may take.
 	Timeout = 15 * time.Second
 	// Denied is what the server says when it ends a connection because the
@@ -53,7 +58,8 @@ type Request struct {
 	Name     string `json:"name"`
 	Location string `json:"location"`
 	Version  string `json:"version"`
-	Code     string `json:"code,omitempty"`
+	// Proof shows that it has the pass for its name, without telling the pass.
+	Proof string `json:"proof,omitempty"`
 }
 
 // Answer is what the server says.
@@ -61,6 +67,24 @@ type Answer struct {
 	State   State  `json:"state"`
 	ID      string `json:"id,omitempty"` // Its name, once accepted.
 	Message string `json:"message,omitempty"`
+	// Server is the fingerprint of the key that the server proved to have.
+	Server string `json:"-"`
+}
+
+// Prove makes a proof from a pass. It holds for one collector and one server, so
+// that whoever sits in between cannot use it.
+func Prove(pass, name, collector, server string) string {
+	if pass == "" {
+		return ""
+	}
+	h := hmac.New(sha256.New, []byte(pass))
+	_, _ = h.Write([]byte(ProtoProof + "\x00" + name + "\x00" + collector + "\x00" + server))
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+}
+
+// Proven checks a proof.
+func Proven(proof, pass, name, collector, server string) bool {
+	return pass != "" && hmac.Equal([]byte(proof), []byte(Prove(pass, name, collector, server)))
 }
 
 // Clean removes what does not belong in a line of text.
@@ -86,7 +110,7 @@ func Read(c io.Reader) (*Request, error) {
 	if !IDPattern.MatchString(r.Name) {
 		r.Name = ""
 	}
-	r.Location, r.Version, r.Code = Clean(r.Location, 100), Clean(r.Version, 50), Clean(r.Code, 100)
+	r.Location, r.Version, r.Proof = Clean(r.Location, 100), Clean(r.Version, 50), Clean(r.Proof, 100)
 	return r, nil
 }
 
@@ -99,11 +123,16 @@ func Write(c io.Writer, a *Answer) error {
 }
 
 // Ask asks a server whether it accepts a key. An error means that there was no
-// answer, not that there was a bad one.
-func Ask(ctx context.Context, address string, id *pki.Identity, server string, r *Request) (*Answer, error) {
+// answer, not that there was a bad one. Without a key of the server, it takes
+// whichever the server has, and the answer tells it. The pass may be empty.
+func Ask(ctx context.Context, address string, id *pki.Identity, server, pass string, r *Request) (*Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	d := tls.Dialer{NetDialer: &net.Dialer{}, Config: id.Client(server, pki.ProtoJoin)}
+	conf := id.Client(server, pki.ProtoJoin)
+	if server == "" {
+		conf = id.First(pki.ProtoJoin)
+	}
+	d := tls.Dialer{NetDialer: &net.Dialer{}, Config: conf}
 	c, err := d.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("reach the server: %w", err)
@@ -111,7 +140,14 @@ func Ask(ctx context.Context, address string, id *pki.Identity, server string, r
 	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	if err := json.NewEncoder(c).Encode(r); err != nil {
+	tc, ok := c.(*tls.Conn)
+	if !ok || len(tc.ConnectionState().PeerCertificates) == 0 {
+		return nil, errors.New("the server showed no key")
+	}
+	seen := pki.Fingerprint(tc.ConnectionState().PeerCertificates[0])
+	q := *r
+	q.Proof = Prove(pass, r.Name, id.Fingerprint, seen)
+	if err := json.NewEncoder(c).Encode(&q); err != nil {
 		return nil, fmt.Errorf("ask the server: %w", err)
 	}
 	a := &Answer{}
@@ -121,6 +157,6 @@ func Ask(ctx context.Context, address string, id *pki.Identity, server string, r
 	if a.State == Accepted && !IDPattern.MatchString(a.ID) {
 		return nil, errors.New("the server's answer has no name")
 	}
-	a.Message = Clean(a.Message, 500)
+	a.Message, a.Server = Clean(a.Message, 500), seen
 	return a, nil
 }

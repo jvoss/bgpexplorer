@@ -702,7 +702,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How collectors join, who asks to, and which codes are open
+         * How collectors join, and who asks to
          * @description Requires the admin role.
          */
         get: operations["collector-joining"];
@@ -713,46 +713,6 @@ export interface paths {
         put: operations["set-collector-joining"];
         post?: never;
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/collector-joining/codes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Make a code that lets one collector in without asking
-         * @description Requires the admin role.
-         */
-        post: operations["create-collector-code"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/collector-joining/codes/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Make a code useless
-         * @description Requires the admin role.
-         */
-        delete: operations["delete-collector-code"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2460,12 +2420,6 @@ export interface components {
             /** Format: int64 */
             withdraws: number;
         };
-        CodeOut: {
-            /** @description Shown only now */
-            code: string;
-            /** Format: date-time */
-            expires_at: string;
-        };
         Collector: {
             /** Format: int64 */
             asn?: number;
@@ -2493,6 +2447,8 @@ export interface components {
             location: string;
             /** Format: int64 */
             max_prefixes?: number;
+            /** @description What it does stands in a file of its own, or in the values of the chart */
+            own_settings?: boolean;
             /** @description Why the server refuses the collector */
             refused?: string;
             remote_address: string;
@@ -2500,17 +2456,6 @@ export interface components {
             revoked: boolean;
             router_id?: string;
             version: string;
-        };
-        CollectorCode: {
-            /** Format: date-time */
-            created_at: string;
-            created_by: string;
-            /** Format: date-time */
-            expires_at: string;
-            /** Format: int64 */
-            id: number;
-            replace: boolean;
-            settings: components["schemas"]["CollectorSettings"];
         };
         CollectorInput: {
             /**
@@ -2553,30 +2498,6 @@ export interface components {
             /** @enum {string} */
             state: "waiting" | "refused";
             version: string;
-        };
-        CollectorSettings: {
-            /**
-             * Format: int64
-             * @description 0 speaks no BGP
-             */
-            asn: number;
-            /** Format: int64 */
-            bgp_port: number;
-            /**
-             * Format: int64
-             * @description 0 takes no BMP
-             */
-            bmp_port: number;
-            id: string;
-            /** @description Addresses that it listens on. Empty means all of them */
-            listen: string[];
-            location: string;
-            /**
-             * Format: int64
-             * @description Of one router, 0 for the default
-             */
-            max_prefixes: number;
-            router_id: string;
         };
         CommunityInput: {
             /** @description 65500:100, 65500:1:200, a range as in 65500:0-100, x for one digit, or nnn for any number */
@@ -2645,44 +2566,6 @@ export interface components {
             topic?: string;
             /** @description For webhooks. pagerduty needs none */
             url?: string;
-        };
-        "Create-collector-codeRequest": {
-            /**
-             * Format: int32
-             * @description 0 speaks no BGP
-             */
-            asn?: number;
-            /**
-             * Format: int64
-             * @description 0 means 179
-             */
-            bgp_port?: number;
-            /**
-             * Format: int64
-             * @description 0 takes no BMP
-             */
-            bmp_port?: number;
-            /**
-             * Format: int64
-             * @description How long the code works
-             * @default 24
-             */
-            hours: number;
-            /** @description Lowercase letters, digits, dots and dashes. It cannot change later */
-            id: string;
-            /** @description Addresses to listen on. Empty means all of them */
-            listen?: string[];
-            /** @description Where the collector stands */
-            location?: string;
-            /**
-             * Format: int64
-             * @description Of one router, 0 for the default
-             */
-            max_prefixes?: number;
-            /** @description Take the place of the collector that has this name. Its key or certificate stops working */
-            replace?: boolean;
-            /** @description Looks like an IPv4 address. Needed for BGP */
-            router_id?: string;
         };
         "Create-userRequest": {
             password: string;
@@ -2910,9 +2793,7 @@ export interface components {
             address: string;
             /** @description BGPX_SERVER_ADDRESS is not set */
             address_guessed?: boolean;
-            /** @description Codes that were not used yet */
-            codes: components["schemas"]["CollectorCode"][];
-            /** @description Whether a collector without a code may ask */
+            /** @description Whether new collectors may ask */
             enabled: boolean;
             fingerprint: string;
             /** @description The container image of the collector that fits this server */
@@ -7227,140 +7108,6 @@ export interface operations {
                 "application/json": components["schemas"]["Set-collector-joiningRequest"];
             };
         };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "create-collector-code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Create-collector-codeRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CodeOut"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ErrorModel"];
-                };
-            };
-        };
-    };
-    "delete-collector-code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description No Content */
             204: {

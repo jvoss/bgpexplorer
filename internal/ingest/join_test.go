@@ -38,13 +38,17 @@ func (s *stack) serverKey() string {
 	return id.Fingerprint
 }
 
-// joiner runs a collector that has nothing but the address and key of the server.
-func (s *stack) joiner(dir, name, code string) (*collector.Service, func()) {
+// joiner runs a collector that has nothing but the address of the server.
+func (s *stack) joiner(dir, name string) (*collector.Service, func()) {
 	s.t.Helper()
-	env := map[string]string{"BGPX_SERVER": s.addr, "BGPX_SERVER_KEY": s.serverKey(), "BGPX_COLLECTOR_NAME": name, "BGPX_JOIN_CODE": code,
-		"BGPX_DATA_DIR": dir, "BGPX_METRICS_LISTEN": "127.0.0.1:0"}
+	env := map[string]string{"BGPX_SERVER": s.addr, "BGPX_COLLECTOR_NAME": name, "BGPX_DATA_DIR": dir, "BGPX_METRICS_LISTEN": "127.0.0.1:0"}
 	cfg, err := collector.FromEnv(func(k string) string { return env[k] })
 	require.NoError(s.t, err)
+	return s.runs(cfg)
+}
+
+func (s *stack) runs(cfg *collector.Config) (*collector.Service, func()) {
+	s.t.Helper()
 	c, err := collector.NewService(cfg, slog.New(slog.DiscardHandler))
 	require.NoError(s.t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -56,11 +60,6 @@ func (s *stack) joiner(dir, name, code string) (*collector.Service, func()) {
 	})
 	s.t.Cleanup(stop)
 	return c, stop
-}
-
-func (s *stack) allow() {
-	s.t.Helper()
-	require.NoError(s.t, s.meta.SetJoining(s.t.Context(), &metastore.Joining{Enabled: true, Ranges: []string{}}))
 }
 
 func (s *stack) known(id string) *metastore.Collector {
@@ -85,10 +84,9 @@ func (s *stack) accepts() {
 func TestCollectorJoins(t *testing.T) {
 	s := newStack(t)
 	ctx := t.Context()
-	s.allow()
 	s.accepts()
 	dir := t.TempDir()
-	c, stop := s.joiner(dir, "fra-1", "")
+	c, stop := s.joiner(dir, "fra-1")
 
 	var asks []metastore.CollectorKey
 	testbgp.Eventually(t, "a request", func() bool { asks, _ = s.meta.CollectorRequests(ctx); return len(asks) == 1 })
@@ -134,13 +132,13 @@ func TestCollectorJoins(t *testing.T) {
 
 	// It comes back with everything after its access was given back.
 	require.NoError(t, s.meta.RestoreCollector(ctx, "fra-1"))
-	_, stop = s.joiner(dir, "fra-1", "")
+	_, stop = s.joiner(dir, "fra-1")
 	testbgp.Eventually(t, "the route again", func() bool { return len(s.live()) == 1 })
 
 	// While the server is away, it starts with what it knows.
 	stop()
 	s.srv.Stop()
-	_, stop = s.joiner(dir, "", "")
+	_, stop = s.joiner(dir, "")
 	testbgp.Eventually(t, "it listens", func() bool {
 		d := net.Dialer{Timeout: time.Second}
 		conn, err := d.DialContext(ctx, "tcp", addr.String())
@@ -160,44 +158,100 @@ func TestCollectorJoins(t *testing.T) {
 	stop()
 }
 
-func TestCodeLetsOneCollectorIn(t *testing.T) {
+// TestPassLetsACollectorIn runs a collector the way the chart does: with a pass
+// for its name, and with settings of its own.
+func TestPassLetsACollectorIn(t *testing.T) {
 	s := newStack(t)
 	ctx := t.Context()
-	set := metastore.CollectorSettings{ID: "nyc-1", Listen: []string{"127.0.0.1"}, BGPPort: 179, BMPPort: freePort(t)}
-	require.NoError(t, s.meta.AddCollectorCode(ctx, ingest.HashCode("SECRET"), &metastore.CollectorCode{Settings: set, CreatedBy: "ada", ExpiresAt: time.Now().Add(time.Hour)}))
-	c, _ := s.joiner(t.TempDir(), "whatever", "SECRET")
-	testbgp.Eventually(t, "it is in", func() bool { return s.known("nyc-1").Connected })
-	assert.Equal(t, c.Fingerprint(), s.known("nyc-1").Fingerprint)
+	require.NoError(t, s.meta.SetJoining(ctx, &metastore.Joining{Ranges: []string{}})) // Nobody else may ask.
+	passes, port := t.TempDir(), freePort(t)
+	chart := func(dir, id, pass string) *collector.Config {
+		t.Helper()
+		file, path := filepath.Join(passes, id), filepath.Join(t.TempDir(), "c.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(pass+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(path, []byte(strings.NewReplacer("ID", id, "ADDR", s.addr, "PASS", file, "DIR", dir, "PORT", strconv.Itoa(port)).Replace(`
+id: ID
+location: Cluster
+server: {address: "ADDR", pass_file: PASS}
+spool: {dir: DIR}
+bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
+`)), 0o600))
+		cfg, err := collector.LoadConfig(path)
+		require.NoError(t, err)
+		return cfg
+	}
+	dir := t.TempDir()
+	c, stop := s.runs(chart(dir, "kind-1", s.box.CollectorPass("kind-1")))
+	testbgp.Eventually(t, "it is in", func() bool { return s.known("kind-1").Connected })
+	x := s.known("kind-1")
+	assert.Equal(t, c.Fingerprint(), x.Fingerprint)
+	assert.True(t, x.OwnSettings)
+	assert.Equal(t, "Cluster", x.Location)
+	require.ErrorIs(t, s.meta.SaveSettings(ctx, &metastore.CollectorSettings{ID: "kind-1", Listen: []string{}}), metastore.ErrNotFound, "its file says what it does")
 	log, err := s.meta.AuditLog(ctx, "", "collector.accept", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, log, 1)
-	assert.Equal(t, "one-time code", log[0].Actor)
+	assert.Equal(t, "pass of the installation", log[0].Actor)
+	stop()
 
-	// Nobody may ask without a code, and this one is used.
-	ask := func(code string) *join.Answer {
+	// Its volume is gone, so it has another key.
+	c, stop = s.runs(chart(t.TempDir(), "kind-1", s.box.CollectorPass("kind-1")))
+	testbgp.Eventually(t, "it is back", func() bool { return s.known("kind-1").Fingerprint == c.Fingerprint() })
+	stop()
+
+	ask := func(name, pass string) join.State {
+		t.Helper()
 		id, err := pki.NewIdentity()
 		require.NoError(t, err)
-		a, err := join.Ask(ctx, s.addr, id, s.serverKey(), &join.Request{Name: "x", Code: code})
+		a, err := join.Ask(ctx, s.addr, id, "", pass, &join.Request{Name: name})
 		require.NoError(t, err)
-		return a
+		assert.Equal(t, s.serverKey(), a.Server)
+		return a.State
 	}
-	a := ask("SECRET")
-	assert.Equal(t, join.Closed, a.State)
-	assert.Contains(t, a.Message, "was used")
-	s.allow()
-	assert.Equal(t, join.Waiting, ask("SECRET").State)
-	// The name was taken in the meantime.
-	require.NoError(t, s.meta.AddCollectorCode(ctx, ingest.HashCode("LATE"), &metastore.CollectorCode{Settings: metastore.CollectorSettings{ID: "sin-1", Listen: []string{}}, ExpiresAt: time.Now().Add(time.Hour)}))
-	require.NoError(t, s.meta.CollectorOnline(ctx, &metastore.Collector{ID: "sin-1"}))
-	a = ask("LATE")
-	assert.Equal(t, join.Waiting, a.State)
-	assert.Contains(t, a.Message, "another collector")
+	assert.Equal(t, join.Closed, ask("other-1", s.box.CollectorPass("kind-1")), "it holds for one name")
+	assert.Equal(t, join.Closed, ask("kind-1", ""))
+	require.NoError(t, s.meta.RevokeCollector(ctx, "kind-1"))
+	assert.Equal(t, join.Revoked, ask("kind-1", s.box.CollectorPass("kind-1")), "the administrator has the last word")
+	require.NoError(t, s.meta.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
+	assert.Equal(t, join.Waiting, ask("other-1", "wrong"))
+}
+
+// TestCollectorKeepsToItsServer replaces the key of the server behind the back
+// of a collector that knows it.
+func TestCollectorKeepsToItsServer(t *testing.T) {
+	s := newStack(t)
+	dir := t.TempDir()
+	s.letIn(dir, local("fra-1", freePort(t)))
+	_, stop := s.joiner(dir, "")
+	testbgp.Eventually(t, "it is in", func() bool { return s.known("fra-1").Connected })
+	stop()
+	b, err := os.ReadFile(filepath.Join(dir, "server.key.pub"))
+	require.NoError(t, err)
+	assert.Equal(t, s.serverKey(), strings.TrimSpace(string(b)))
+	testbgp.Eventually(t, "it is gone", func() bool { return !s.known("fra-1").Connected })
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "server.key.pub"), []byte("SHA256:"+strings.Repeat("A", 43)), 0o600))
+	_, stop = s.joiner(dir, "")
+	time.Sleep(time.Second)
+	assert.False(t, s.known("fra-1").Connected, "this is another server")
+	stop()
+
+	// Told the new key, it goes on, and remembers it.
+	cfg, err := collector.FromEnv(func(k string) string {
+		return map[string]string{"BGPX_SERVER": s.addr, "BGPX_SERVER_KEY": s.serverKey(), "BGPX_DATA_DIR": dir, "BGPX_METRICS_LISTEN": "off"}[k]
+	})
+	require.NoError(t, err)
+	_, stop = s.runs(cfg)
+	testbgp.Eventually(t, "it is back", func() bool { return s.known("fra-1").Connected })
+	stop()
+	b, err = os.ReadFile(filepath.Join(dir, "server.key.pub"))
+	require.NoError(t, err)
+	assert.Equal(t, s.serverKey(), strings.TrimSpace(string(b)))
 }
 
 // TestStrangersStayOutside checks what somebody can do who was not accepted.
 func TestStrangersStayOutside(t *testing.T) {
 	s := newStack(t)
-	s.allow()
 	id, err := pki.NewIdentity()
 	require.NoError(t, err)
 	stream := func(creds credentials.TransportCredentials, name string) error {
@@ -214,7 +268,7 @@ func TestStrangersStayOutside(t *testing.T) {
 		return err
 	}
 	testbgp.Eventually(t, "the server has its key", func() bool {
-		_, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), &join.Request{Name: "fra-1"})
+		_, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), "", &join.Request{Name: "fra-1"})
 		return err == nil
 	})
 	mine := credentials.NewTLS(id.Client(s.serverKey(), pki.ProtoKey))
@@ -280,8 +334,9 @@ func TestTakenPort(t *testing.T) {
 	require.NoError(t, err)
 	port := taken.Addr().(*net.TCPAddr).Port
 	set := metastore.CollectorSettings{ID: "nyc-1", ASN: 65000, RouterID: "10.0.0.254", Listen: []string{"127.0.0.1"}, BGPPort: port, BMPPort: port}
-	require.NoError(t, s.meta.AddCollectorCode(ctx, ingest.HashCode("C"), &metastore.CollectorCode{Settings: set, ExpiresAt: time.Now().Add(time.Hour)}))
-	s.joiner(t.TempDir(), "", "C")
+	dir := t.TempDir()
+	s.letIn(dir, &set)
+	s.joiner(dir, "")
 	testbgp.Eventually(t, "the problem", func() bool {
 		x := s.known("nyc-1")
 		return x.ConfigState == "problem" && strings.Contains(x.Problem, "keeps trying")
@@ -299,11 +354,10 @@ func TestTakenPort(t *testing.T) {
 // collector that was accepted wants to come back.
 func TestStrangersCannotLockOthersOut(t *testing.T) {
 	s := newStack(t)
-	s.allow()
 	mine, err := pki.NewIdentity()
 	require.NoError(t, err)
 	ask := func() join.State {
-		a, err := join.Ask(t.Context(), s.addr, mine, s.serverKey(), &join.Request{Name: "fra-1"})
+		a, err := join.Ask(t.Context(), s.addr, mine, s.serverKey(), "", &join.Request{Name: "fra-1"})
 		if err != nil {
 			return ""
 		}

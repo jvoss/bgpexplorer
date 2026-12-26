@@ -2,7 +2,6 @@ package api_test
 
 import (
 	"encoding/json"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,14 +22,13 @@ func TestCollectorsJoin(t *testing.T) {
 		return w.Body.String()
 	}
 	type joining struct {
-		Enabled     bool                      `json:"enabled"`
-		Address     string                    `json:"address"`
-		Ranges      []string                  `json:"ranges"`
-		Fingerprint string                    `json:"fingerprint"`
-		Image       string                    `json:"image"`
-		Problem     string                    `json:"problem"`
-		Requests    []metastore.CollectorKey  `json:"requests"`
-		Codes       []metastore.CollectorCode `json:"codes"`
+		Enabled     bool                     `json:"enabled"`
+		Address     string                   `json:"address"`
+		Ranges      []string                 `json:"ranges"`
+		Fingerprint string                   `json:"fingerprint"`
+		Image       string                   `json:"image"`
+		Problem     string                   `json:"problem"`
+		Requests    []metastore.CollectorKey `json:"requests"`
 	}
 	state := func() (j joining) {
 		t.Helper()
@@ -38,7 +36,7 @@ func TestCollectorsJoin(t *testing.T) {
 		return j
 	}
 	j := state()
-	assert.False(t, j.Enabled, "off until somebody turns it on")
+	assert.True(t, j.Enabled, "pointing a collector here is enough")
 	assert.Contains(t, j.Fingerprint, "SHA256:")
 	assert.Empty(t, j.Problem)
 	assert.NotEmpty(t, j.Image)
@@ -55,7 +53,7 @@ func TestCollectorsJoin(t *testing.T) {
 
 	ask := func(key string) {
 		t.Helper()
-		_, _, err := e.meta.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: key, Name: "fra-1", RemoteAddr: "192.0.2.1:9"}, nil)
+		_, err := e.meta.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: key, Name: "fra-1", RemoteAddr: "192.0.2.1:9"})
 		require.NoError(t, err)
 	}
 	ask("SHA256:one")
@@ -108,20 +106,6 @@ func TestCollectorsJoin(t *testing.T) {
 	assert.Equal(t, 403, e.as(auth.Operator, "POST", "/collector-joining/server-key", nil).Code)
 	admin(204, "POST", "/collector-joining/server-key", nil)
 	assert.NotEqual(t, before, state().Fingerprint)
-
-	var code struct {
-		Code string `json:"code"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(admin(200, "POST", "/collector-joining/codes", m{"id": "sin-1", "hours": 2})), &code))
-	assert.Len(t, code.Code, 26)
-	admin(409, "POST", "/collector-joining/codes", m{"id": "old-1"})
-	admin(422, "POST", "/collector-joining/codes", m{"id": "sin-2", "hours": 169})
-	admin(422, "POST", "/collector-joining/codes", m{"id": "ok", "asn": 1})
-	raw := admin(200, "GET", "/collector-joining", nil)
-	assert.NotContains(t, raw, code.Code, "shown once")
-	admin(204, "DELETE", "/collector-joining/codes/"+strconv.FormatInt(state().Codes[0].ID, 10), nil)
-	assert.Empty(t, state().Codes)
-	assert.NotContains(t, admin(200, "GET", "/audit?limit=100", nil), code.Code)
 }
 
 func TestJoiningWithoutSecretKey(t *testing.T) {

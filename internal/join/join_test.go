@@ -36,7 +36,7 @@ func TestAsk(t *testing.T) {
 	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = l.Close() }()
-	answers := make(chan string, 1)
+	answers, proofs := make(chan string, 1), make(chan string, 10)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -45,6 +45,7 @@ func TestAsk(t *testing.T) {
 			}
 			tc := tls.Server(c, pki.Server(func() *pki.Identity { return server }, nil))
 			if r, err := join.Read(tc); err == nil && r.Name == "fra-1" {
+				proofs <- r.Proof
 				_, _ = tc.Write([]byte(<-answers))
 			}
 			_ = tc.Close()
@@ -58,11 +59,15 @@ func TestAsk(t *testing.T) {
 			default:
 			}
 		}()
-		return join.Ask(t.Context(), l.Addr().String(), me, key, &join.Request{Name: "fra-1"})
+		return join.Ask(t.Context(), l.Addr().String(), me, key, "a pass", &join.Request{Name: "fra-1"})
 	}
 	a, err := ask(`{"state":"accepted","id":"fra-1"}`, server.Fingerprint)
 	require.NoError(t, err)
 	assert.Equal(t, "fra-1", a.ID)
+	assert.Equal(t, join.Prove("a pass", "fra-1", me.Fingerprint, server.Fingerprint), <-proofs)
+	a, err = ask(`{"state":"waiting"}`, "")
+	require.NoError(t, err, "a server that it does not know yet")
+	assert.Equal(t, server.Fingerprint, a.Server)
 	_, err = ask(`{"state":"accepted","id":"../x"}`, server.Fingerprint)
 	require.ErrorContains(t, err, "no name")
 	_, err = ask(`nonsense`, server.Fingerprint)
@@ -71,9 +76,18 @@ func TestAsk(t *testing.T) {
 	require.ErrorIs(t, err, pki.ErrWrongServer)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = join.Ask(ctx, l.Addr().String(), me, server.Fingerprint, &join.Request{})
+	_, err = join.Ask(ctx, l.Addr().String(), me, server.Fingerprint, "", &join.Request{})
 	require.Error(t, err)
 	var b bytes.Buffer
 	require.NoError(t, join.Write(&b, &join.Answer{State: join.Waiting}))
 	assert.JSONEq(t, `{"state":"waiting"}`, b.String())
+}
+
+func TestProof(t *testing.T) {
+	proof := join.Prove("pass", "a", "me", "server")
+	assert.True(t, join.Proven(proof, "pass", "a", "me", "server"))
+	for _, other := range [][4]string{{"x", "a", "me", "server"}, {"pass", "b", "me", "server"}, {"pass", "a", "you", "server"}, {"pass", "a", "me", "another"}, {"", "a", "me", "server"}} {
+		assert.False(t, join.Proven(proof, other[0], other[1], other[2], other[3]), other)
+	}
+	assert.False(t, join.Proven("", "", "a", "me", "server"), "no pass is no proof")
 }

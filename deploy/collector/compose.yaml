@@ -1,13 +1,10 @@
 # One collector, for people who prefer a compose file over the command that the web
-# interface shows under Collectors, "Add collector". Take the values from there, write
-# them into .env, and start it:
+# interface shows under Collectors. Write the address of the server into .env, start
+# it, and approve it in the web interface:
 #
-#   BGPX_SERVER=bgp.example.net:7443
-#   BGPX_SERVER_KEY=SHA256:...
-#   BGPX_COLLECTOR_NAME=fra-1
-#
+#   echo BGPX_SERVER=bgp.example.net:7443 > .env
 #   docker compose up -d
-#   docker compose logs          # shows the key to compare, before you accept it
+#   docker compose logs          # shows the key to compare, before you approve it
 #
 # With a certificate or peers in a file instead, see collector.example.yaml.
 #
@@ -27,9 +24,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       BGPX_SERVER: "${BGPX_SERVER:?}"
-      BGPX_SERVER_KEY: "${BGPX_SERVER_KEY:?}"
+      # Optional: the key of the server, and a name other than that of the host.
+      BGPX_SERVER_KEY: "${BGPX_SERVER_KEY:-}"
       BGPX_COLLECTOR_NAME: "${BGPX_COLLECTOR_NAME:-}"
-      BGPX_JOIN_CODE: "${BGPX_JOIN_CODE:-}"
     volumes:
       # Holds its private key, and what it could not send yet.
       - spool:/var/lib/bgpx

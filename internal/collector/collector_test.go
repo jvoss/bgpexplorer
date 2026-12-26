@@ -184,7 +184,8 @@ func TestConfig(t *testing.T) {
 	for old, change := range map[string][2]string{
 		"id must":        {"id: edge-1", "id: Edge_1"},
 		"server.address": {`address: "127.0.0.1:1", insecure`, `insecure`},
-		"server.ca":      {", insecure: true", ""},
+		"server.ca":      {", insecure: true", ", ca: x"},
+		"without cert":   {", insecure: true", ", insecure: true, pass_file: x"},
 		"spool.dir":      {"spool: {dir: DIR}", ""},
 		"field asnn":     {"asn: 65000", "asnn: 65000"},
 		"router_id":      {"router_id: 10.0.0.1", ""},
@@ -229,7 +230,7 @@ func TestAssembly(t *testing.T) {
 	require.NoError(t, <-done)
 
 	broken = *cfg
-	broken.Server.Insecure = false
+	broken.Server.Insecure, broken.Server.CA = false, "/none"
 	_, err = collector.New(t.Context(), &broken, quiet)
 	require.ErrorContains(t, err, "TLS")
 	broken = *cfg

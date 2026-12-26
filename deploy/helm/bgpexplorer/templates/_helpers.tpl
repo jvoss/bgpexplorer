@@ -23,15 +23,6 @@ helm.sh/chart: {{ printf "%s-%s" $.Chart.Name $.Chart.Version | replace "+" "_" 
 {{- else }}{{ fail "Set secrets.existingSecret, or secrets.values. See values.yaml." }}{{ end }}
 {{- end }}
 
-{{- /* "yes" if anything uses certificates. Collectors that join with a key need none. */}}
-{{- define "bgpx.certificates" -}}
-{{- if or .Values.collectors .Values.certManager.enabled .Values.ingest.tlsSecret }}yes{{ end }}
-{{- end }}
-
-{{- define "bgpx.ingestTLS" -}}
-{{ .Values.ingest.tlsSecret | default (printf "%s-ingest-tls" (include "bgpx.fullname" .)) }}
-{{- end }}
-
 {{- define "bgpx.containerSecurity" -}}
 { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
 {{- end }}

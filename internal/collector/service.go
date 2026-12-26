@@ -24,6 +24,7 @@ import (
 
 const (
 	identityFile = "identity.key"
+	serverFile   = "server.key.pub" // The key of the server that approved this collector.
 	askEvery     = 5 * time.Second
 	askSlowly    = time.Minute // After an administrator said no.
 	settle       = time.Second
@@ -36,21 +37,31 @@ type Service struct {
 	log *slog.Logger
 	id  *pki.Identity // Nil with certificates.
 
-	mu   sync.Mutex
-	file *Config
-	now  *Collector
+	mu     sync.Mutex
+	file   *Config
+	now    *Collector
+	server string // Fingerprint of its key, once known.
 }
 
 // NewService returns a service for a validated configuration. It makes the
 // collector's key on the first run.
 func NewService(cfg *Config, log *slog.Logger) (*Service, error) {
 	s := &Service{file: cfg, log: log}
-	if !cfg.pinned() {
+	if !cfg.joins() {
 		return s, nil
 	}
 	var err error
-	s.id, err = loadIdentity(cfg.Spool.Dir)
-	return s, err
+	if s.id, err = loadIdentity(cfg.Spool.Dir); err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(cfg.Spool.Dir, serverFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the server's key: %w", err)
+	}
+	if fp := strings.TrimSpace(string(b)); pki.IsFingerprint(fp) {
+		s.server = fp
+	}
+	return s, nil
 }
 
 func loadIdentity(dir string) (*pki.Identity, error) {
@@ -73,13 +84,32 @@ func loadIdentity(dir string) (*pki.Identity, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	if err := writeSync(path+".tmp", id.PEM()); err != nil {
-		return nil, fmt.Errorf("keep the key of the collector, for which %s must be writable: %w", dir, err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := keep(path, id.PEM()); err != nil {
 		return nil, fmt.Errorf("keep the key of the collector, for which %s must be writable: %w", dir, err)
 	}
 	return id, nil
+}
+
+func keep(path string, data []byte) error {
+	if err := writeSync(path+".tmp", data); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path) //nolint:wrapcheck // the callers say what it is about
+}
+
+// trust remembers the key of a server that approved this collector. From then on
+// it talks to no other.
+func (s *Service) trust(dir, server string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.server == server {
+		return nil
+	}
+	if err := keep(filepath.Join(dir, serverFile), []byte(server+"\n")); err != nil {
+		return fmt.Errorf("keep the key of the server: %w", err)
+	}
+	s.server = server
+	return nil
 }
 
 // Fingerprint is that of the collector's key, or empty.
@@ -110,16 +140,15 @@ func (s *Service) Reload(file *Config) error {
 func (s *Service) Run(ctx context.Context) error {
 	denied := false
 	for ctx.Err() == nil {
-		s.mu.Lock()
-		cfg := *s.file
-		s.mu.Unlock()
+		cfg := s.config()
 		if s.id != nil {
 			// One that was accepted before works on while the server is away.
 			m, err := stored(cfg.Spool.Dir)
-			if cfg.ID = m.GetSettings().GetCollectorId(); denied || err != nil || cfg.ID == "" {
-				if cfg.ID, err = s.join(ctx, &cfg); err != nil {
+			if cfg.ID = m.GetSettings().GetCollectorId(); denied || err != nil || cfg.ID == "" || cfg.Server.Fingerprint == "" {
+				if cfg.ID, err = s.join(ctx); err != nil {
 					return nil //nolint:nilerr // the context ended
 				}
+				cfg.Server.Fingerprint = s.config().Server.Fingerprint
 			}
 		} else if denied {
 			if err := s.probe(ctx, &cfg); err != nil {
@@ -185,14 +214,31 @@ func pause(ctx context.Context, d time.Duration) bool {
 }
 
 func (s *Service) ask(ctx context.Context, cfg *Config) (*join.Answer, error) {
-	return join.Ask(ctx, cfg.Server.Address, s.id, cfg.Server.Fingerprint,
-		&join.Request{Name: cfg.ID, Location: cfg.Location, Version: version.Version, Code: cfg.Server.JoinCode})
+	pass := ""
+	if cfg.Server.PassFile != "" {
+		b, err := os.ReadFile(cfg.Server.PassFile)
+		if err != nil {
+			return nil, fmt.Errorf("read the pass: %w", err)
+		}
+		pass = strings.TrimSpace(string(b))
+	}
+	a, err := join.Ask(ctx, cfg.Server.Address, s.id, cfg.Server.Fingerprint, pass, &join.Request{Name: cfg.ID, Location: cfg.Location, Version: version.Version})
+	if err == nil && a.State == join.Accepted {
+		err = s.trust(cfg.Spool.Dir, a.Server)
+	}
+	return a, err
 }
 
+// config is the file, with the key of the server if this collector knows it. One
+// in the file wins, because that is how somebody tells it a new one.
 func (s *Service) config() Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return *s.file
+	cfg := *s.file
+	if s.id != nil && cfg.Server.Fingerprint == "" {
+		cfg.Server.Fingerprint = s.server
+	}
+	return cfg
 }
 
 // check asks before each connection whether the collector is still accepted.
@@ -248,7 +294,7 @@ func (s *Service) probe(ctx context.Context, cfg *Config) error {
 }
 
 // join waits until the server accepts the collector, and returns its name.
-func (s *Service) join(ctx context.Context, _ *Config) (string, error) {
+func (s *Service) join(ctx context.Context) (string, error) {
 	var told join.State
 	var at time.Time
 	for {
@@ -262,7 +308,7 @@ func (s *Service) join(ctx context.Context, _ *Config) (string, error) {
 			s.log.Error("cannot ask the server to join", "server", cfg.Server.Address, "error", err)
 			wait = 2 * askEvery
 		case a.State == join.Accepted:
-			s.log.Info("the server accepted this collector", "id", a.ID, "key", s.id.Fingerprint)
+			s.log.Info("the server accepted this collector", "id", a.ID, "key", s.id.Fingerprint, "server_key", a.Server)
 			return a.ID, nil
 		default:
 			if a.State != join.Waiting && a.State != join.Busy {
@@ -270,7 +316,7 @@ func (s *Service) join(ctx context.Context, _ *Config) (string, error) {
 			}
 			if a.State != told || time.Since(at) > askSlowly {
 				told, at = a.State, time.Now()
-				s.log.Warn("this collector is not accepted yet", "state", a.State, "message", a.Message, "key", s.id.Fingerprint)
+				s.log.Warn("this collector is not approved yet", "state", a.State, "message", a.Message, "key", s.id.Fingerprint, "server_key", a.Server)
 			}
 		}
 		if !pause(ctx, wait) {

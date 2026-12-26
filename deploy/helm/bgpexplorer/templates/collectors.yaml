@@ -4,11 +4,14 @@
 {{- $full := printf "%s-collector-%s" $name $c.id }}
 {{- $labels := printf "%s\nbgpexplorer/collector: %s" (include "bgpx.labels" (list $ "collector")) $c.id }}
 {{- $selector := dict "app.kubernetes.io/instance" $.Release.Name "bgpexplorer/collector" $c.id }}
-{{- $bgp := dict "asn" (int64 $c.asn) "router_id" $c.routerID }}
-{{- $config := dict "id" $c.id "location" ($c.location | default "") "bgp" $bgp
-      "server" (dict "address" (printf "%s-ingest.%s.svc:%v" $name $.Release.Namespace $.Values.ingest.service.port) "ca" "/etc/bgpx-tls/ca.crt" "cert" "/etc/bgpx-tls/tls.crt" "key" "/etc/bgpx-tls/tls.key")
+{{- $config := dict "id" $c.id "location" ($c.location | default "")
+      "server" (dict "address" (printf "%s-ingest.%s.svc:%v" $name $.Release.Namespace $.Values.ingest.service.port) "pass_file" "/run/bgpx/pass")
       "spool" (dict "dir" "/var/lib/bgpx" "max_bytes" (int64 $c.spool.maxBytes)) "metrics" (dict "listen" "0.0.0.0:9101") }}
+{{- /* Without an AS number, what it does is set in the web interface. */}}
+{{- if $c.asn }}
+{{- $_ := set $config "bgp" (dict "asn" (int64 $c.asn) "router_id" (required (printf "collector %s has an asn, so it needs a routerID" $c.id) $c.routerID)) }}
 {{- if $c.bmp }}{{ $_ := set $config "bmp" (dict "listen" "0.0.0.0:11019") }}{{ end }}
+{{- end }}
 {{- $file := toYaml (mergeOverwrite $config ($c.config | default dict)) }}
 ---
 apiVersion: v1
@@ -53,6 +56,17 @@ spec:
         {{- if not $c.hostNetwork }}
         sysctls: [{ name: net.ipv4.ip_unprivileged_port_start, value: "179" }] # Port 179 without root.
         {{- end }}
+      initContainers:
+        # Works out what lets this collector in without an approval. The collector
+        # itself never sees the secret key.
+        - name: pass
+          image: "{{ $.Values.image.registry }}/bgpx-server:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [collector-pass, {{ $c.id | quote }}, /run/bgpx/pass]
+          env: [{ name: BGPX_SECRET_KEY, valueFrom: { secretKeyRef: { name: {{ include "bgpx.secret" $ }}, key: BGPX_SECRET_KEY } } }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+          securityContext: {{ include "bgpx.containerSecurity" $ }}
+          volumeMounts: [{ name: pass, mountPath: /run/bgpx }]
       containers:
         - name: collector
           image: "{{ $.Values.image.registry }}/bgpx-collector:{{ $.Values.image.tag | default $.Chart.AppVersion }}"
@@ -70,13 +84,13 @@ spec:
           securityContext: {{ include "bgpx.containerSecurity" $ }}
           volumeMounts:
             - { name: config, mountPath: /etc/bgpx, readOnly: true }
-            - { name: tls, mountPath: /etc/bgpx-tls, readOnly: true }
+            - { name: pass, mountPath: /run/bgpx, readOnly: true }
             - { name: spool, mountPath: /var/lib/bgpx }
       volumes:
         - name: config
           configMap: { name: {{ $full }} }
-        - name: tls
-          secret: { secretName: {{ $c.tlsSecret | default (printf "%s-tls" $full) }} }
+        - name: pass
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
       {{- with $c.nodeSelector }}
       nodeSelector: {{ toJson . }}
       {{- end }}

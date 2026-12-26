@@ -2,12 +2,10 @@ package ingest
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"net"
 	"net/netip"
-	"strings"
 	"time"
 
 	"google.golang.org/grpc/credentials"
@@ -193,12 +191,21 @@ func (s *Server) collectorOf(ctx context.Context, fp string) (string, error) {
 	return s.meta.CollectorOf(ctx, fp)
 }
 
-func (s *Server) askToJoin(ctx context.Context, k *metastore.CollectorKey, hash []byte) (string, bool, error) {
+func (s *Server) askToJoin(ctx context.Context, k *metastore.CollectorKey, proven bool) (refused bool, err error) {
 	if !enter(ctx, s.requests) {
-		return "", false, metastore.ErrUnavailable
+		return false, metastore.ErrUnavailable
 	}
 	defer func() { <-s.requests }()
-	return s.meta.AskToJoin(ctx, k, hash)
+	if proven {
+		return false, s.meta.AdmitCollector(ctx, k)
+	}
+	return s.meta.AskToJoin(ctx, k)
+}
+
+// proven tells whether a collector has the pass for its name.
+func (s *Server) proven(r *join.Request, fp string) bool {
+	id := s.identity.Load()
+	return r.Proof != "" && r.Name != "" && id != nil && join.Proven(r.Proof, s.box.CollectorPass(r.Name), r.Name, fp, id.Fingerprint)
 }
 
 // enter waits for a free place.
@@ -228,35 +235,30 @@ func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote strin
 		return failed(err)
 	}
 	k := &metastore.CollectorKey{Fingerprint: fp, Name: r.Name, Location: r.Location, Version: r.Version, RemoteAddr: remote}
-	var hash []byte
-	note := ""
-	if r.Code != "" {
-		hash = HashCode(r.Code)
-		note = " The code was not accepted: it is wrong, was used, or is too old."
-	}
-	id, refused, err := s.askToJoin(ctx, k, hash)
-	if errors.Is(err, metastore.ErrConflict) {
-		note = " The code was not accepted: another collector has that name."
-		id, refused, err = s.askToJoin(ctx, k, nil)
-	}
+	proven := s.proven(r, fp)
+	refused, err := s.askToJoin(ctx, k, proven)
 	switch {
+	case errors.Is(err, metastore.ErrRevoked):
+		return &join.Answer{State: join.Revoked, Message: "An administrator withdrew the access of this name."}
 	case errors.Is(err, metastore.ErrClosed):
-		return &join.Answer{State: join.Closed, Message: "The server takes no requests from this address." + note}
+		return &join.Answer{State: join.Closed, Message: "The server takes no requests from this address."}
 	case errors.Is(err, metastore.ErrTooMany):
 		log.Warn("refused a request to join, because too many wait already")
 		return &join.Answer{State: join.Busy, Message: "Too many collectors wait for approval."}
 	case err != nil:
 		return failed(err)
-	case id != "":
-		log.Info("accepted a collector by its code", "collector", id)
-		if err := s.meta.Audit(ctx, "one-time code", "collector.accept", id, host(remote), map[string]any{"key": fp}); err != nil {
+	case proven:
+		log.Info("approved a collector by its pass", "collector", r.Name)
+		if err := s.meta.Audit(ctx, "pass of the installation", "collector.accept", r.Name, host(remote), map[string]any{"key": fp}); err != nil {
 			log.Error("could not write the audit log", "error", err)
 		}
-		return &join.Answer{State: join.Accepted, ID: id}
+		return &join.Answer{State: join.Accepted, ID: r.Name}
 	case refused:
-		return &join.Answer{State: join.Refused, Message: "An administrator refused it." + note}
+		return &join.Answer{State: join.Refused, Message: "An administrator denied it."}
+	case r.Proof != "":
+		return &join.Answer{State: join.Waiting, Message: "Its pass is wrong, so an administrator has to approve it."}
 	}
-	return &join.Answer{State: join.Waiting, Message: "An administrator has to accept it." + note}
+	return &join.Answer{State: join.Waiting, Message: "An administrator has to approve it, under Collectors in the web interface."}
 }
 
 func host(remote string) string {
@@ -265,11 +267,4 @@ func host(remote string) string {
 		return remote
 	}
 	return h
-}
-
-// HashCode is how codes are stored. They are long and random, so that a plain
-// hash is enough.
-func HashCode(code string) []byte {
-	h := sha256.Sum256([]byte("collector code\x00" + strings.TrimSpace(code)))
-	return h[:]
 }

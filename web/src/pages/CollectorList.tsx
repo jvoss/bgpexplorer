@@ -2,27 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, type SubmitEvent, useState } from "react";
 import { call, client, type Collector, type CollectorInput, type CollectorKey, type Joining } from "../lib/api";
-import { ago, stamp } from "../lib/format";
+import { ago } from "../lib/format";
 import { collectorsQuery, joiningQuery } from "../lib/queries";
 import { useCan } from "../lib/session";
-import {
-  Choice,
-  Confirm,
-  Copy,
-  Dialog,
-  Empty,
-  errorText,
-  Field,
-  Load,
-  Notice,
-  Status,
-  Table,
-  TextField,
-} from "../ui/base";
+import { Confirm, Copy, Dialog, Empty, errorText, Load, Notice, Status, Table, TextField } from "../ui/base";
 
 const words = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean);
 const digits = (n: number | undefined): string => (n === undefined || n === 0 ? "" : String(n));
-const NAME = /^[a-z0-9][a-z0-9.-]{0,62}$/;
 
 export function CollectorState({ of }: { of: Collector }) {
   if (of.revoked) return <Status tone="warning">Access revoked</Status>;
@@ -159,7 +145,15 @@ function Replace({ name, on, onChange }: { name: string; on: boolean; onChange: 
 function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; onClose: () => void }) {
   const [name, setName] = useState(of.name);
   const [replace, setReplace] = useState(false);
-  const [d, setDraft] = useState({ ...draft(), location: of.location, routerID: v4(of.remote_address) });
+  // Most networks use one AS number for all of them.
+  const asn = digits(taken.find((c) => c.asn !== undefined)?.asn);
+  const [d, setDraft] = useState({
+    ...draft(),
+    asn,
+    bmp: true,
+    location: of.location,
+    routerID: v4(of.remote_address),
+  });
   const queries = useQueryClient();
   const old = taken.find((c) => c.id === name);
   const exists = old !== undefined;
@@ -181,7 +175,7 @@ function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; 
     save.mutate();
   };
   return (
-    <Dialog title="Accept a collector" onClose={onClose}>
+    <Dialog title="Approve a collector" onClose={onClose}>
       <form onSubmit={submit}>
         {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
         <Notice tone="info">
@@ -219,7 +213,7 @@ function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; 
             Cancel
           </button>
           <button type="submit" className="primary" disabled={save.isPending || (exists && !replace)}>
-            Accept collector
+            Approve collector
           </button>
         </div>
       </form>
@@ -227,152 +221,56 @@ function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; 
   );
 }
 
-export function command(j: Joining, address: string, name: string, code?: string): string {
+export function command(j: Joining, address: string): string {
   return [
     "docker run -d --name bgpx-collector --network host",
     "--restart unless-stopped --stop-timeout 30 --ulimit nofile=65536",
     "--read-only --cap-drop ALL --security-opt no-new-privileges",
     "-v bgpx-collector:/var/lib/bgpx",
     `-e BGPX_SERVER=${address}`,
-    `-e BGPX_SERVER_KEY=${j.fingerprint}`,
-    ...(name === "" ? [] : [`-e BGPX_COLLECTOR_NAME=${name}`]),
-    ...(code === undefined ? [] : [`-e BGPX_JOIN_CODE=${code}`]),
     j.image,
   ].join(" \\\n  ");
 }
 
-type Way = "ask" | "code";
-
-function Add({ joining, taken, onClose }: { joining: Joining; taken: Collector[]; onClose: () => void }) {
-  const [name, setName] = useState("");
+/** How a collector gets here. There is nothing to fill in: it asks by itself. */
+function Connect({ joining }: { joining: Joining }) {
   const address = joining.address === "" ? `${location.hostname}:7443` : joining.address;
-  const [way, setWay] = useState<Way>("ask");
-  const [replace, setReplace] = useState(false);
-  const [d, setDraft] = useState(draft());
-  const queries = useQueryClient();
-  const old = way === "code" ? taken.find((c) => c.id === name) : undefined;
-  const exists = old !== undefined;
-  const make = useMutation({
-    mutationFn: async () => {
-      if (way === "ask" && !joining.enabled) {
-        await call(client.PUT("/api/v1/collector-joining", { body: { enabled: true, ranges: joining.ranges } }));
-      }
-      if (way === "ask") return command(joining, address, name);
-      const body = { id: name, hours: 24, replace: exists && replace, ...input(d) };
-      const made = await call(client.POST("/api/v1/collector-joining/codes", { body }));
-      return command(joining, address, name, made.code);
-    },
-    onSuccess: () => queries.invalidateQueries(),
-  });
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    make.mutate();
-  };
-  if (make.data !== undefined) {
-    return (
-      <Dialog title="Start the collector" onClose={onClose}>
-        <p>Run this on the machine that your routers will connect to. It needs Docker.</p>
-        <pre className="command" aria-label="Command">
-          {make.data}
-        </pre>
-        <p>
-          <Copy text={make.data}>Copy command</Copy>
-        </p>
-        <p>
-          {way === "ask"
-            ? "It then waits for you to accept it, and appears here within seconds."
-            : "It is let in at once. The code works for one collector, within 24 hours, and is not shown again."}
-        </p>
-        <p className="hint">
-          The collector opens the connection, so only the server has to be reachable, at {address}.
-        </p>
-        <details>
-          <summary>For BGP on port 179, the machine has to allow it first</summary>
-          <pre className="command">
-            {
-              "echo net.ipv4.ip_unprivileged_port_start=179 |\n  sudo tee /etc/sysctl.d/50-bgpx.conf\nsudo sysctl --system"
-            }
-          </pre>
-        </details>
-        <div className="actions">
-          <button type="button" className="primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </Dialog>
-    );
-  }
+  const text = command(joining, address);
   return (
-    <Dialog title="Add a collector" onClose={onClose}>
-      <form onSubmit={submit}>
-        {make.error !== null && <Notice tone="critical">{errorText(make.error)}</Notice>}
-        <Choice
-          label="How it gets in"
-          value={way}
-          options={[
-            ["ask", "I accept it here"],
-            ["code", "With a one-time code"],
-          ]}
-          onChange={setWay}
-        />
-        <p className="hint">
-          {way === "ask"
-            ? "The collector asks to join, and you accept it after you compared its key."
-            : "For setups without anybody at the screen. Whoever has the code can use it, once."}
-        </p>
-        <TextField
-          label="Name"
-          value={name}
-          onChange={setName}
-          required
-          pattern="[a-z0-9][a-z0-9.\-]*"
-          autoComplete="off"
-          hint="Such as fra-1. Lowercase letters, digits, dots and dashes"
-        />
-        {exists && (
-          <Replace
-            name={name}
-            on={replace}
-            onChange={(on) => {
-              setReplace(on);
-              if (on && old.joined) setDraft(draft(old)); // It goes on with what the other one did.
-            }}
-          />
-        )}
-        <Field
-          label="Address of this server"
-          hint={
-            joining.address_guessed === true
-              ? "Worked out from the address of this site. If collectors reach it at another one, set BGPX_SERVER_ADDRESS on the server"
-              : "Set by BGPX_SERVER_ADDRESS on the server"
+    <>
+      <p>
+        Run this on a machine near your routers. The collector then appears on this page, and you approve or deny it.
+      </p>
+      <pre className="command" aria-label="Command">
+        {text}
+      </pre>
+      <p>
+        <Copy text={text}>Copy command</Copy>
+      </p>
+      <p className="hint">
+        The collector opens the connection, so only this server has to be reachable, at{" "}
+        <span className="addr">{address}</span>.{" "}
+        {joining.address_guessed === true
+          ? "That is worked out from the address of this site. If collectors need another one, set BGPX_SERVER_ADDRESS on the server."
+          : "BGPX_SERVER_ADDRESS on the server sets it."}
+      </p>
+      <details>
+        <summary>For BGP on port 179, the machine has to allow it first</summary>
+        <pre className="command">
+          {
+            "echo net.ipv4.ip_unprivileged_port_start=179 |\n  sudo tee /etc/sysctl.d/50-bgpx.conf\nsudo sysctl --system"
           }
-        >
-          {(id) => (
-            <output id={id} className="addr">
-              {address}
-            </output>
-          )}
-        </Field>
-        {way === "code" && <Settings of={d} onChange={setDraft} />}
-        {way === "ask" && !joining.enabled && (
-          <Notice tone="info">
-            This also turns requests on. Anybody who reaches the port can then ask, but not join.
-          </Notice>
-        )}
-        <div className="actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={make.isPending || !NAME.test(name) || (exists && !replace)}
-          >
-            Show command
-          </button>
-        </div>
-      </form>
-    </Dialog>
+        </pre>
+      </details>
+      <details>
+        <summary>If you do not trust the network in between</summary>
+        <p>
+          A collector remembers the key of the server that approves it. To make it accept only this server from the
+          start, add:
+        </p>
+        <pre className="command">{`-e BGPX_SERVER_KEY=${joining.fingerprint}`}</pre>
+      </details>
+    </>
   );
 }
 
@@ -400,7 +298,7 @@ function Rules({ of, onKey, onClose }: { of: Joining; onKey: () => void; onClose
           ask to join
         </label>
         <p className="hint">
-          Turned off, only one-time codes let new collectors in. Collectors that you accepted stay connected.
+          Asking gives a collector no access until you approve it. Collectors that you approved stay connected.
         </p>
         <TextField
           label="From these addresses"
@@ -413,7 +311,9 @@ function Rules({ of, onKey, onClose }: { of: Joining; onKey: () => void; onClose
           <p>
             <code className="fingerprint">{of.fingerprint}</code>
           </p>
-          <p className="hint">Collectors talk to no server without it. Replace it if somebody else may have it.</p>
+          <p className="hint">
+            Collectors that you approved talk to no server without it. Replace it if somebody else may have it.
+          </p>
           <button type="button" onClick={onKey}>
             Replace key…
           </button>
@@ -438,15 +338,9 @@ function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) =
       call(client.POST("/api/v1/collector-joining/requests/{key}/refuse", { params: { path: { key } } })),
     onSuccess: () => queries.invalidateQueries(),
   });
-  const forget = useMutation({
-    mutationFn: (id: number) =>
-      call(client.DELETE("/api/v1/collector-joining/codes/{id}", { params: { path: { id } } })),
-    onSuccess: () => queries.invalidateQueries(),
-  });
-  const failed = refuse.error ?? forget.error;
   return (
     <>
-      {failed !== null && <Notice tone="critical">{errorText(failed)}</Notice>}
+      {refuse.error !== null && <Notice tone="critical">{errorText(refuse.error)}</Notice>}
       {of.requests.length > 0 && (
         <Table
           label="Requests to join"
@@ -460,7 +354,7 @@ function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) =
                 k.state === "waiting" ? (
                   <Status tone="warning">Waiting for approval</Status>
                 ) : (
-                  <Status tone="neutral">Refused</Status>
+                  <Status tone="neutral">Denied</Status>
                 ),
             },
             { head: "From", cell: (k) => <span className="addr">{k.remote_address}</span> },
@@ -471,7 +365,7 @@ function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) =
               cell: (k) => (
                 <span className="row-actions">
                   <button type="button" className="link" onClick={() => onAccept(k)}>
-                    Accept…
+                    Approve…
                   </button>
                   {k.state === "waiting" && (
                     <button
@@ -480,30 +374,10 @@ function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) =
                       disabled={refuse.isPending}
                       onClick={() => refuse.mutate(k.fingerprint)}
                     >
-                      Refuse
+                      Deny
                     </button>
                   )}
                 </span>
-              ),
-            },
-          ]}
-        />
-      )}
-      {of.codes.length > 0 && (
-        <Table
-          label="Codes that were not used yet"
-          rows={of.codes}
-          id={(c) => c.id}
-          columns={[
-            { head: "Code for", cell: (c) => c.settings.id },
-            { head: "Made by", cell: (c) => c.created_by },
-            { head: "Works until", cell: (c) => stamp(c.expires_at) },
-            {
-              head: "Action",
-              cell: (c) => (
-                <button type="button" className="link" disabled={forget.isPending} onClick={() => forget.mutate(c.id)}>
-                  Delete code
-                </button>
               ),
             },
           ]}
@@ -514,7 +388,7 @@ function Requests({ of, onAccept }: { of: Joining; onAccept: (k: CollectorKey) =
 }
 
 const does = (c: Collector) => {
-  if (!c.joined) return <span className="quiet">Set in its own file</span>;
+  if (!c.joined || c.own_settings === true) return <span className="quiet">Set in its own file</span>;
   const parts = [
     ...(c.asn === undefined ? [] : [`BGP as AS${c.asn}`]),
     ...(c.bmp_port === undefined ? [] : [`BMP on port ${c.bmp_port}`]),
@@ -523,7 +397,7 @@ const does = (c: Collector) => {
 };
 
 type Open =
-  | { do: "add" | "rules" | "key" }
+  | { do: "connect" | "rules" | "key" }
   | { do: "accept"; key: CollectorKey }
   | { do: "edit" | "revoke" | "remove"; of: Collector };
 
@@ -576,9 +450,9 @@ export function CollectorList({ children }: { children: ReactNode }) {
               type="button"
               className="primary"
               disabled={j.problem !== undefined}
-              onClick={() => show({ do: "add" })}
+              onClick={() => show({ do: "connect" })}
             >
-              Add collector
+              Connect a collector
             </button>
           </>
         )}
@@ -587,7 +461,7 @@ export function CollectorList({ children }: { children: ReactNode }) {
       {admin && joining.error !== null && <Notice tone="critical">{errorText(joining.error)}</Notice>}
       {j?.problem !== undefined && (
         <Notice tone="warning">
-          Collectors cannot be added here. {j.problem}{" "}
+          New collectors cannot join. {j.problem}{" "}
           {j.unreadable === true && (
             <button type="button" className="link" onClick={() => show({ do: "key" })}>
               Replace key…
@@ -604,11 +478,29 @@ export function CollectorList({ children }: { children: ReactNode }) {
           onConfirm={() => renew.mutate()}
           onClose={close}
         >
-          Every collector that you added here refuses the server until you start it again with the new BGPX_SERVER_KEY,
-          which Add collector shows. It keeps its own key and settings, and need not be accepted again.
+          Every collector that you approved refuses the server until you start it once with BGPX_SERVER_KEY set to the
+          new key, which this page then shows under Who may ask. It keeps its own key and settings, and need not be
+          approved again.
         </Confirm>
       )}
-      {j !== undefined && open?.do === "add" && <Add joining={j} taken={taken} onClose={close} />}
+      {j !== undefined && j.problem === undefined && !j.enabled && (
+        <Notice tone="info">
+          New collectors may not ask to join.{" "}
+          <button type="button" className="link" onClick={() => show({ do: "rules" })}>
+            Change this…
+          </button>
+        </Notice>
+      )}
+      {j !== undefined && open?.do === "connect" && (
+        <Dialog title="Connect a collector" onClose={close}>
+          <Connect joining={j} />
+          <div className="actions">
+            <button type="button" className="primary" onClick={close}>
+              Done
+            </button>
+          </div>
+        </Dialog>
+      )}
       {j !== undefined && open?.do === "rules" && <Rules of={j} onKey={() => show({ do: "key" })} onClose={close} />}
       {open?.do === "accept" && <Accept of={open.key} taken={taken} onClose={close} />}
       {open?.do === "edit" && <Edit of={open.of} onClose={close} />}
@@ -646,7 +538,11 @@ export function CollectorList({ children }: { children: ReactNode }) {
         {(l) =>
           l.items.length === 0 ? (
             <Empty title="No collector yet">
-              <p>Add the first one. It can run on this machine or close to your routers.</p>
+              {j !== undefined && j.problem === undefined ? (
+                <Connect joining={j} />
+              ) : (
+                <p>An administrator can connect the first one.</p>
+              )}
             </Empty>
           ) : (
             <Table
@@ -666,7 +562,7 @@ export function CollectorList({ children }: { children: ReactNode }) {
                         head: "Actions",
                         cell: (c: Collector) => (
                           <span className="row-actions">
-                            {c.joined && (
+                            {c.joined && c.own_settings !== true && (
                               <button type="button" className="link" onClick={() => show({ do: "edit", of: c })}>
                                 Edit
                               </button>

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/server"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
@@ -72,6 +73,24 @@ func TestCommands(t *testing.T) {
 	require.NoError(t, err)
 	_, err = run(t, "", "pki", "issue", dir, "server", "127.0.0.1")
 	require.NoError(t, err)
+	t.Setenv("BGPX_SECRET_KEY", "")
+	pass := filepath.Join(dir, "pass")
+	_, err = run(t, "", "collector-pass", "kind-1", pass)
+	require.ErrorContains(t, err, "BGPX_SECRET_KEY")
+	secret := strings.Repeat("k", 32)
+	t.Setenv("BGPX_SECRET_KEY", secret)
+	_, err = run(t, "", "collector-pass", "Not A Name", pass)
+	require.Error(t, err)
+	for range 2 {
+		_, err = run(t, "", "collector-pass", "kind-1", pass)
+		require.NoError(t, err)
+	}
+	b, err := os.ReadFile(pass)
+	require.NoError(t, err)
+	box, err := alert.NewBox(secret)
+	require.NoError(t, err)
+	assert.Equal(t, box.CollectorPass("kind-1")+"\n", string(b))
+	assert.NotEqual(t, box.CollectorPass("kind-1"), box.CollectorPass("kind-2"))
 	out, err := run(t, "", "openapi")
 	require.NoError(t, err)
 	assert.Contains(t, out, "/api/v1/routes/routers")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,8 +17,10 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
+	"github.com/jvoss/bgpexplorer/internal/join"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/version"
@@ -32,6 +35,8 @@ Commands:
                                reads the password from standard input
   pki init DIR                 create a certificate authority for collectors
   pki issue DIR NAME [HOST...] issue a certificate; NAME is the collector ID
+  collector-pass NAME FILE     write what lets one collector in without an
+                               approval; needs only BGPX_SECRET_KEY
   health                       ask the running server whether it is ready
   openapi                      print the API description
   version                      print the version
@@ -43,6 +48,9 @@ The server reads its settings from BGPX_* environment variables. See README.md.
 func Main(ctx context.Context, args []string, in io.Reader, stdout io.Writer, log *slog.Logger) error {
 	if len(args) == 0 {
 		args = []string{"serve"}
+	}
+	if args[0] == "collector-pass" && len(args) == 3 {
+		return collectorPass(os.Getenv, args[1], args[2])
 	}
 	switch strings.Join(args[:min(2, len(args))], " ") {
 	case "pki init":
@@ -76,6 +84,34 @@ func Main(ctx context.Context, args []string, in io.Reader, stdout io.Writer, lo
 	}
 	_ = say(stdout, usage)
 	return errors.New("unknown command or wrong arguments")
+}
+
+// collectorPass is for whoever starts a collector together with the server, such
+// as the chart. The collector gets the pass and never sees the secret key.
+func collectorPass(get func(string) string, name, path string) error {
+	if !join.IDPattern.MatchString(name) {
+		return errors.New("the name of a collector is 1 to 63 lowercase letters, digits, dots or dashes")
+	}
+	r := &reader{get: get}
+	secret := r.str("SECRET_KEY", "")
+	if err := errors.Join(r.errs...); err != nil {
+		return err
+	}
+	if secret == "" {
+		return errors.New("BGPX_SECRET_KEY is not set")
+	}
+	box, err := alert.NewBox(secret)
+	if err != nil {
+		return err
+	}
+	// A restart may find the one from before, which nobody can write to.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("replace the pass: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(box.CollectorPass(name)+"\n"), 0o400); err != nil {
+		return fmt.Errorf("write the pass: %w", err)
+	}
+	return nil
 }
 
 // health lets a container check itself without a shell or curl.

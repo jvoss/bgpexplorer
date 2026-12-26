@@ -2,9 +2,7 @@ package metastore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"time"
 
@@ -26,7 +24,7 @@ type CollectorSettings struct {
 
 // Joining is how collectors may ask to join.
 type Joining struct {
-	Enabled bool     `db:"enabled" json:"enabled" doc:"Whether a collector without a code may ask"`
+	Enabled bool     `db:"enabled" json:"enabled" doc:"Whether new collectors may ask"`
 	Ranges  []string `db:"ranges" json:"ranges" doc:"Where they may ask from. Empty means anywhere"`
 	Key     []byte   `db:"key" json:"-"`
 	// Fingerprint is that of the server's own key.
@@ -44,16 +42,6 @@ type CollectorKey struct {
 	RemoteAddr  string    `db:"remote_addr" json:"remote_address"`
 	FirstSeen   time.Time `db:"first_seen" json:"first_seen"`
 	LastSeen    time.Time `db:"last_seen" json:"last_seen"`
-}
-
-// CollectorCode is a code that accepts one collector, without the code itself.
-type CollectorCode struct {
-	ID        int64             `db:"id" json:"id"`
-	Settings  CollectorSettings `db:"settings" json:"settings"`
-	Replace   bool              `db:"replace" json:"replace"`
-	CreatedBy string            `db:"created_by" json:"created_by"`
-	CreatedAt time.Time         `db:"created_at" json:"created_at"`
-	ExpiresAt time.Time         `db:"expires_at" json:"expires_at"`
 }
 
 const (
@@ -151,31 +139,42 @@ func (s *Store) Admitted(ctx context.Context, id, fingerprint string) (bool, err
 	return r.OK, err
 }
 
-// AskToJoin records that a collector would like to join, or lets it in if its
-// code is good. hash is empty without a code. It returns the name of an accepted
-// collector, and otherwise whether an administrator refused the key before.
-func (s *Store) AskToJoin(ctx context.Context, k *CollectorKey, hash []byte) (id string, refused bool, err error) {
-	err = s.tx(ctx, func(tx pgx.Tx) error {
+// AdmitCollector lets a key in under the name that it proved to have the pass
+// for. A collector that lost its volume goes on with the settings it had, but one
+// whose access was revoked does not come back this way.
+func (s *Store) AdmitCollector(ctx context.Context, k *CollectorKey) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
 			return wrap("lock joining", err)
 		}
-		if len(hash) > 0 {
-			var c CollectorCode
-			var settings []byte
-			err := tx.QueryRow(ctx, "DELETE FROM collector_codes WHERE hash = $1 AND expires_at > now() RETURNING settings, replace", hash).Scan(&settings, &c.Replace)
-			if err == nil {
-				if err := json.Unmarshal(settings, &c.Settings); err != nil {
-					return fmt.Errorf("read code: %w", err)
-				}
-				id = c.Settings.ID
-				if err := insertKey(ctx, tx, k); err != nil {
-					return err
-				}
-				return acceptKey(ctx, tx, k.Fingerprint, &c.Settings, c.Replace)
+		c := CollectorSettings{ID: k.Name, Location: k.Location, Listen: []string{}, BGPPort: 179}
+		var revoked, joined bool
+		err := tx.QueryRow(ctx, `SELECT revoked_at IS NOT NULL, joined FROM collectors WHERE id = $1`, k.Name).Scan(&revoked, &joined)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return wrap("find collector", err)
+		case revoked:
+			return ErrRevoked
+		case joined:
+			if err := tx.QueryRow(ctx, "SELECT location, asn, router_id, listen, bgp_port, bmp_port, max_prefixes FROM collectors WHERE id = $1", k.Name).
+				Scan(&c.Location, &c.ASN, &c.RouterID, &c.Listen, &c.BGPPort, &c.BMPPort, &c.MaxPrefixes); err != nil {
+				return wrap("find settings", err)
 			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return wrap("use code", err)
-			}
+		}
+		if err := insertKey(ctx, tx, k); err != nil {
+			return err
+		}
+		return acceptKey(ctx, tx, k.Fingerprint, &c, true)
+	})
+}
+
+// AskToJoin records that a collector would like to join. It returns whether an
+// administrator refused the key before.
+func (s *Store) AskToJoin(ctx context.Context, k *CollectorKey) (refused bool, err error) {
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
+			return wrap("lock joining", err)
 		}
 		// Asking again must not wake up every page each time.
 		tag, err := tx.Exec(ctx, `UPDATE collector_keys SET last_seen = now(), remote_addr = $2, name = $3, location = $4, version = $5
@@ -193,7 +192,7 @@ func (s *Store) AskToJoin(ctx context.Context, k *CollectorKey, hash []byte) (id
 		}
 		return s.firstRequest(ctx, tx, k)
 	})
-	return id, refused, err
+	return refused, err
 }
 
 func (s *Store) firstRequest(ctx context.Context, tx pgx.Tx, k *CollectorKey) error {
@@ -300,42 +299,6 @@ func (s *Store) RefuseCollector(ctx context.Context, fingerprint string) error {
 	return wrap("forget requests", err)
 }
 
-// AddCollectorCode stores the hash of a code and what it is good for.
-func (s *Store) AddCollectorCode(ctx context.Context, hash []byte, c *CollectorCode) error {
-	b, err := json.Marshal(c.Settings)
-	if err != nil {
-		return fmt.Errorf("encode settings: %w", err)
-	}
-	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
-			return wrap("lock joining", err)
-		}
-		var taken bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM collectors WHERE id = $1)", c.Settings.ID).Scan(&taken); err != nil {
-			return wrap("find collector", err)
-		}
-		if taken && !c.Replace {
-			return ErrConflict
-		}
-		// A new code for a name replaces the one before it.
-		if _, err := tx.Exec(ctx, "DELETE FROM collector_codes WHERE expires_at < now() OR settings->>'id' = $1", c.Settings.ID); err != nil {
-			return wrap("forget codes", err)
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO collector_codes (hash, settings, replace, created_by, expires_at) VALUES ($1, $2, $3, $4, $5)", hash, b, c.Replace, c.CreatedBy, c.ExpiresAt)
-		return wrap("store code", err)
-	})
-}
-
-// CollectorCodes lists the codes that still work.
-func (s *Store) CollectorCodes(ctx context.Context) ([]CollectorCode, error) {
-	return collect[CollectorCode](ctx, s, "SELECT id, settings, replace, created_by, created_at, expires_at FROM collector_codes WHERE expires_at > now() ORDER BY id")
-}
-
-// DeleteCollectorCode makes a code useless.
-func (s *Store) DeleteCollectorCode(ctx context.Context, id int64) error {
-	return s.exec(ctx, "DELETE FROM collector_codes WHERE id = $1", id)
-}
-
 // SettingsOf returns the settings of a collector that joined, and when they
 // changed. ErrNotFound means that it has a file of its own.
 func (s *Store) SettingsOf(ctx context.Context, id string) (CollectorSettings, time.Time, error) {
@@ -350,5 +313,5 @@ func (s *Store) SettingsOf(ctx context.Context, id string) (CollectorSettings, t
 // SaveSettings changes them.
 func (s *Store) SaveSettings(ctx context.Context, c *CollectorSettings) error {
 	return s.exec(ctx, `UPDATE collectors SET location = $2, asn = $3, router_id = $4, listen = $5, bgp_port = $6, bmp_port = $7, max_prefixes = $8,
-		settings_at = clock_timestamp() WHERE id = $1 AND joined`, c.ID, c.Location, c.ASN, c.RouterID, c.Listen, c.BGPPort, c.BMPPort, c.MaxPrefixes)
+		settings_at = clock_timestamp() WHERE id = $1 AND joined AND NOT own_settings`, c.ID, c.Location, c.ASN, c.RouterID, c.Listen, c.BGPPort, c.BMPPort, c.MaxPrefixes)
 }

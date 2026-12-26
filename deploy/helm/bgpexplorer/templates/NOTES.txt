@@ -13,18 +13,15 @@ Then look at it without an ingress:
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $name }}-web 8080:{{ .Values.web.service.port }}
 {{- end }}
-{{- if and (include "bgpx.certificates" .) (not .Values.certManager.enabled) }}
-
-These Secrets must hold ca.crt, tls.crt and tls.key from "bgpx-server pki":
-
-  {{ include "bgpx.ingestTLS" . }}  (server name {{ $name }}-ingest.{{ .Release.Namespace }}.svc)
 {{- range .Values.collectors }}
-  {{ .tlsSecret | default (printf "%s-collector-%s-tls" $name .id) }}  (collector {{ .id }})
+
+The collector {{ .id }} joins by itself.
+{{- if not .asn }} Under Collectors, edit it to set its AS number.
 {{- end }}
 {{- end }}
 {{- if not .Values.collectors }}
 
-Then add collectors in the web interface, under Collectors.
+Then connect collectors. The web interface shows how, under Collectors.
 {{- end }}
 {{- if and (ne .Values.ingest.service.type "ClusterIP") .Values.networkPolicy.enabled (not .Values.networkPolicy.collectorCIDRs) }}
 
@@ -34,7 +31,7 @@ connect. List where they are, or "0.0.0.0/0".
 {{- if and (ne .Values.ingest.service.type "ClusterIP") (not .Values.settings.BGPX_SERVER_ADDRESS) }}
 
 Set settings.BGPX_SERVER_ADDRESS to the address and port of the service
-{{ $name }}-ingest, as collectors reach it. "Add collector" shows it.
+{{ $name }}-ingest, as collectors reach it. The web interface shows it to people who connect one.
 {{- end }}
 {{- if and .Values.ingress.enabled (not .Values.settings.BGPX_TRUSTED_PROXIES) }}
 

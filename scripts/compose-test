@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sets up deploy/compose as its instructions say, in a throwaway folder, signs in
-# over HTTPS, adds a collector the way the web interface does, and accepts it.
+# over HTTPS, starts a collector the way the web interface shows, and approves it.
 # Needs docker, curl and jq. KEEP=1 leaves it running.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -47,11 +47,9 @@ site=https://localhost:18443/api/v1
 ask() { curl -fsS -k -b cookies -c cookies -H "Origin: https://localhost:18443" -H 'Content-Type: application/json' "$@"; }
 ask -o /dev/null -d '{"username":"ada","password":"a long password"}' "$site/auth/login"
 joining=$site/collector-joining
-ask -X PUT -d '{"enabled":true}' "$joining"
 [ "$(ask "$joining" | jq -r .address)" = localhost:17443 ]
-key=$(ask "$joining" | jq -r .fingerprint)
 docker run -d --name "$box" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v "$box:/var/lib/bgpx" -e BGPX_SERVER=127.0.0.1:17443 -e BGPX_SERVER_KEY="$key" -e BGPX_COLLECTOR_NAME=fra-1 \
+  -v "$box:/var/lib/bgpx" -e BGPX_SERVER=127.0.0.1:17443 -e BGPX_COLLECTOR_NAME=fra-1 \
   -e BGPX_METRICS_LISTEN=127.0.0.1:19101 "${image/bgpx-server/bgpx-collector}" >/dev/null
 
 # until SECONDS WHAT COMMAND... waits until the command succeeds.

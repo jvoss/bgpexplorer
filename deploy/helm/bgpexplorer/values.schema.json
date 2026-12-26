@@ -53,18 +53,6 @@
         ]
       }
     },
-    "certManager": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "issuerRef": {
-          "type": "object"
-        }
-      }
-    },
     "web": {
       "type": "object",
       "additionalProperties": false,
@@ -158,12 +146,6 @@
               "minimum": 0
             }
           }
-        },
-        "hosts": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       }
     },
@@ -220,9 +202,6 @@
             "maximum": 4294967295
           },
           "routerID": {
-            "type": "string"
-          },
-          "tlsSecret": {
             "type": "string"
           },
           "config": {
@@ -283,9 +262,7 @@
           }
         },
         "required": [
-          "id",
-          "asn",
-          "routerID"
+          "id"
         ]
       }
     },

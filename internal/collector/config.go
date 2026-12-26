@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -44,11 +45,12 @@ type Config struct {
 		Key      string `yaml:"key"`
 		Name     string `yaml:"name"`
 		Insecure bool   `yaml:"insecure"`
-		// Fingerprint is that of the server's key. With it, the collector uses a
-		// key of its own and no certificates, and an administrator accepts it.
+		// Without certificates, the collector makes a key of its own, and an
+		// administrator approves it. Fingerprint is that of the server's key. If it
+		// is empty, the collector remembers the key of the server that approved it.
 		Fingerprint string `yaml:"fingerprint"`
-		// JoinCode lets it in without asking, once.
-		JoinCode string `yaml:"join_code"`
+		// PassFile holds what lets it in without an administrator.
+		PassFile string `yaml:"pass_file"`
 	} `yaml:"server"`
 
 	Spool struct {
@@ -127,24 +129,23 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) validate() error {
-	if c.Server.Fingerprint != "" {
-		if _, _, err := net.SplitHostPort(c.Server.Address); err != nil {
-			return errors.New("the address of the server needs a port, such as bgp.example.net:7443")
-		}
-		if !pki.IsFingerprint(c.Server.Fingerprint) {
-			return errors.New("the server's key must look like SHA256:… as shown under Collectors, Add collector")
-		}
-		if c.Server.CA != "" || c.Server.Cert != "" || c.Server.Key != "" || c.Server.Insecure {
-			return errors.New("server.fingerprint replaces server.ca, server.cert and server.key")
-		}
-	}
-	if !join.IDPattern.MatchString(c.ID) && (c.ID != "" || !c.pinned()) {
-		return errors.New("id must be 1 to 63 lowercase letters, digits, dots or dashes")
-	}
 	if c.Server.Address == "" {
 		return errors.New("server.address is required")
 	}
-	if !c.pinned() && !c.Server.Insecure && (c.Server.CA == "" || c.Server.Cert == "" || c.Server.Key == "") {
+	if c.joins() {
+		if _, _, err := net.SplitHostPort(c.Server.Address); err != nil {
+			return errors.New("the address of the server needs a port, such as bgp.example.net:7443")
+		}
+		if c.Server.Fingerprint != "" && !pki.IsFingerprint(c.Server.Fingerprint) {
+			return errors.New("the server's key must look like SHA256:… as shown under Collectors")
+		}
+	} else if c.Server.Fingerprint != "" || c.Server.PassFile != "" {
+		return errors.New("server.fingerprint and server.pass_file are for collectors without certificates")
+	}
+	if !join.IDPattern.MatchString(c.ID) && (c.ID != "" || !c.joins() || c.Server.PassFile != "") {
+		return errors.New("id must be 1 to 63 lowercase letters, digits, dots or dashes")
+	}
+	if !c.joins() && !c.Server.Insecure && (c.Server.CA == "" || c.Server.Cert == "" || c.Server.Key == "") {
 		return errors.New("server.ca, server.cert and server.key are required")
 	}
 	if c.Spool.Dir == "" {
@@ -159,7 +160,7 @@ func (c *Config) validate() error {
 	if c.BGP.FlapLimit == 0 {
 		c.BGP.FlapLimit = DefaultFlapLimit
 	}
-	if !c.speaks() && c.BMP.Listen == "" && !c.pinned() {
+	if !c.speaks() && c.BMP.Listen == "" && !c.joins() {
 		return errors.New("configure bgp.asn, bmp.listen, or both")
 	}
 	if c.speaks() {
@@ -175,8 +176,28 @@ func (c *Config) validate() error {
 	return err
 }
 
-// pinned tells whether the collector joins with a key of its own.
-func (c *Config) pinned() bool { return c.Server.Fingerprint != "" }
+// joins tells whether the collector joins with a key of its own.
+func (c *Config) joins() bool {
+	return c.Server.CA == "" && c.Server.Cert == "" && c.Server.Key == "" && !c.Server.Insecure
+}
+
+// madeUp is a host name that a container got from its own ID. Nobody would
+// recognize it.
+var madeUp = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// NameOf makes the name of a machine into one that a collector can ask for.
+func NameOf(host string) string {
+	name := strings.Trim(strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' {
+			return r
+		}
+		return '-'
+	}, strings.ToLower(host)), ".-")
+	if madeUp.MatchString(name) || !join.IDPattern.MatchString(name) {
+		return ""
+	}
+	return name
+}
 
 // alone tells whether the file says what the collector does. If not, the
 // server does.
@@ -185,14 +206,12 @@ func (c *Config) alone() bool { return c.speaks() || c.BMP.Listen != "" }
 // FromEnv makes a configuration for a collector without a file, that gets
 // everything else from the server. It returns nil if BGPX_SERVER is not set.
 func FromEnv(get func(string) string) (*Config, error) {
-	c := &Config{ID: get("BGPX_COLLECTOR_NAME")}
+	host, _ := os.Hostname()
+	c := &Config{ID: cmp.Or(get("BGPX_COLLECTOR_NAME"), NameOf(host))}
 	if c.Server.Address = get("BGPX_SERVER"); c.Server.Address == "" {
 		return nil, nil //nolint:nilnil // documented
 	}
-	c.Server.Fingerprint, c.Server.JoinCode = get("BGPX_SERVER_KEY"), get("BGPX_JOIN_CODE")
-	if c.Server.Fingerprint == "" {
-		return nil, errors.New("BGPX_SERVER_KEY is required, the fingerprint of the server's key")
-	}
+	c.Server.Fingerprint = get("BGPX_SERVER_KEY")
 	c.Spool.Dir = cmp.Or(get("BGPX_DATA_DIR"), "/var/lib/bgpx")
 	c.Metrics.Listen = cmp.Or(get("BGPX_METRICS_LISTEN"), "127.0.0.1:9101")
 	if c.Metrics.Listen == "off" {

@@ -79,7 +79,7 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 	}
 	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
-		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location},
+		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location, OwnSettings: c.file.alone()},
 		c.spool, m, log)
 	c.uplink.OnConfig(c.Manage)
 
@@ -118,7 +118,7 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 func secure(cfg *Config, id *pki.Identity, log *slog.Logger) (credentials.TransportCredentials, error) {
 	creds := insecure.NewCredentials()
 	switch {
-	case cfg.pinned():
+	case cfg.joins():
 		if id == nil {
 			return nil, errors.New("a collector that joins runs as a service")
 		}

@@ -3,13 +3,11 @@ package api
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -66,7 +64,7 @@ func (s *Server) registerCollectors(api huma.API) {
 	add(api, auth.Admin, http.MethodPost, "/collectors/{id}/restore", "restore-collector", "Let a collector in again", tag, func(ctx context.Context, in *byID) (*empty, error) {
 		return done(ctx, "collector.restore", in.ID, nil, s.meta.RestoreCollector(ctx, in.ID))
 	})
-	add(api, auth.Admin, http.MethodGet, "/collector-joining", "collector-joining", "How collectors join, who asks to, and which codes are open", tag, s.joining)
+	add(api, auth.Admin, http.MethodGet, "/collector-joining", "collector-joining", "How collectors join, and who asks to", tag, s.joining)
 	add(api, auth.Admin, http.MethodPut, "/collector-joining", "set-collector-joining", "Decide whether and from where collectors may ask to join", tag, s.setJoining)
 	add(api, auth.Admin, http.MethodPost, "/collector-joining/server-key", "replace-server-key", "Give the server a new key. Every collector that joined has to be told its fingerprint, and keeps its own key", tag, func(ctx context.Context, _ *empty) (*empty, error) {
 		fp, err := ingest.NewServerIdentity(ctx, s.meta, s.box)
@@ -90,10 +88,6 @@ func (s *Server) registerCollectors(api huma.API) {
 	})
 	add(api, auth.Admin, http.MethodPost, "/collector-joining/requests/{key}/refuse", "refuse-collector", "Turn a request down. The key cannot ask again", tag, func(ctx context.Context, in *byKey) (*empty, error) {
 		return done(ctx, "collector.refuse", in.Key, nil, s.meta.RefuseCollector(ctx, in.Key))
-	})
-	add(api, auth.Admin, http.MethodPost, "/collector-joining/codes", "create-collector-code", "Make a code that lets one collector in without asking", tag, s.createCode)
-	add(api, auth.Admin, http.MethodDelete, "/collector-joining/codes/{id}", "delete-collector-code", "Make a code useless", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
-		return done(ctx, "collector.code.delete", formatID(in.ID), nil, s.meta.DeleteCollectorCode(ctx, in.ID))
 	})
 }
 
@@ -159,13 +153,12 @@ func (s *Server) joinFailure(ctx context.Context, err error) error {
 
 type joiningOut struct {
 	metastore.Joining
-	Problem        string                    `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
-	Unreadable     bool                      `json:"unreadable,omitempty" doc:"A new server key would help"`
-	Address        string                    `json:"address" doc:"Where collectors reach this server, with the port. Empty if BGPX_SERVER_ADDRESS and BGPX_PUBLIC_URL are not set"`
-	AddressGuessed bool                      `json:"address_guessed,omitempty" doc:"BGPX_SERVER_ADDRESS is not set"`
-	Image          string                    `json:"image" doc:"The container image of the collector that fits this server"`
-	Requests       []metastore.CollectorKey  `json:"requests" doc:"Who asks, or was refused"`
-	Codes          []metastore.CollectorCode `json:"codes" doc:"Codes that were not used yet"`
+	Problem        string                   `json:"problem,omitempty" doc:"Why collectors cannot join with a key"`
+	Unreadable     bool                     `json:"unreadable,omitempty" doc:"A new server key would help"`
+	Address        string                   `json:"address" doc:"Where collectors reach this server, with the port. Empty if BGPX_SERVER_ADDRESS and BGPX_PUBLIC_URL are not set"`
+	AddressGuessed bool                     `json:"address_guessed,omitempty" doc:"BGPX_SERVER_ADDRESS is not set"`
+	Image          string                   `json:"image" doc:"The container image of the collector that fits this server"`
+	Requests       []metastore.CollectorKey `json:"requests" doc:"Who asks, or was refused"`
 }
 
 func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error) {
@@ -196,8 +189,7 @@ func (s *Server) joining(ctx context.Context, _ *empty) (*out[joiningOut], error
 	if o.Requests, err = s.meta.CollectorRequests(ctx); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	o.Codes, err = s.meta.CollectorCodes(ctx)
-	return &out[joiningOut]{o}, s.failure(ctx, err)
+	return &out[joiningOut]{o}, nil
 }
 
 func (s *Server) setJoining(ctx context.Context, in *struct {
@@ -222,28 +214,4 @@ func (s *Server) setJoining(ctx context.Context, in *struct {
 	}
 	s.audit(ctx, "collector.joining", "", map[string]any{"enabled": j.Enabled, "ranges": j.Ranges})
 	return &empty{}, nil
-}
-
-type codeOut struct {
-	Code      string    `json:"code" doc:"Shown only now"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-func (s *Server) createCode(ctx context.Context, in *struct {
-	Body struct {
-		NewCollector
-		Hours int `json:"hours,omitempty" minimum:"1" maximum:"168" default:"24" doc:"How long the code works"`
-	}
-}) (*out[codeOut], error) {
-	c, err := settings(in.Body.ID, &in.Body.CollectorInput)
-	if err != nil {
-		return nil, err
-	}
-	code := rand.Text()
-	x := &metastore.CollectorCode{Settings: *c, Replace: in.Body.Replace, CreatedBy: caller(ctx).Name, ExpiresAt: time.Now().Add(time.Duration(in.Body.Hours) * time.Hour)}
-	if err := s.meta.AddCollectorCode(ctx, ingest.HashCode(code), x); err != nil {
-		return nil, s.joinFailure(ctx, err)
-	}
-	s.audit(ctx, "collector.code.create", c.ID, map[string]any{"hours": in.Body.Hours, "replace": in.Body.Replace})
-	return &out[codeOut]{codeOut{Code: code, ExpiresAt: x.ExpiresAt}}, nil
 }

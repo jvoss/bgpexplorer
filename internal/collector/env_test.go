@@ -22,19 +22,27 @@ func TestFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/var/lib/bgpx", c.Spool.Dir)
 	assert.Equal(t, "127.0.0.1:9101", c.Metrics.Listen)
-	c, err = from("BGPX_METRICS_LISTEN", "off", "BGPX_SPOOL_MAX_GB", "2", "BGPX_COLLECTOR_NAME", "fra-1", "BGPX_JOIN_CODE", "X")
+	c, err = from("BGPX_METRICS_LISTEN", "off", "BGPX_SPOOL_MAX_GB", "2", "BGPX_COLLECTOR_NAME", "fra-1", "BGPX_SERVER_KEY", "")
 	require.NoError(t, err)
 	assert.Empty(t, c.Metrics.Listen)
 	assert.Equal(t, int64(2<<30), c.Spool.MaxBytes)
 	assert.Equal(t, "fra-1", c.ID)
-	assert.Equal(t, "X", c.Server.JoinCode)
+	assert.Empty(t, c.Server.Fingerprint, "the address is enough")
 
 	c, err = from("BGPX_SERVER", "")
 	require.NoError(t, err)
 	assert.Nil(t, c, "nothing is set, so a file is needed")
-	for _, bad := range [][]string{{"BGPX_SERVER_KEY", ""}, {"BGPX_SERVER_KEY", "SHA256:short"}, {"BGPX_SPOOL_MAX_GB", "0"},
+	for _, bad := range [][]string{{"BGPX_SERVER_KEY", "SHA256:short"}, {"BGPX_SPOOL_MAX_GB", "0"},
 		{"BGPX_SPOOL_MAX_GB", "much"}, {"BGPX_COLLECTOR_NAME", "Not A Name"}, {"BGPX_SERVER", "no-port"}} {
 		_, err := from(bad...)
 		assert.Error(t, err, bad)
+	}
+}
+
+func TestNameOfTheMachine(t *testing.T) {
+	for host, want := range map[string]string{
+		"fra-1": "fra-1", "FRA_1.Example.net": "fra-1.example.net", "-x-": "x", "": "", "3f2a9c01be77": "", "---": "",
+	} {
+		assert.Equal(t, want, collector.NameOf(host), host)
 	}
 }

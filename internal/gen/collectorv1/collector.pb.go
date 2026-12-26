@@ -619,6 +619,7 @@ type Hello struct {
 	BootId        uint64                 `protobuf:"varint,2,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"` // Unix nanoseconds at process start.
 	Version       string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Location      string                 `protobuf:"bytes,4,opt,name=location,proto3" json:"location,omitempty"`
+	OwnSettings   bool                   `protobuf:"varint,5,opt,name=own_settings,json=ownSettings,proto3" json:"own_settings,omitempty"` // What it does stands in a file of its own.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -679,6 +680,13 @@ func (x *Hello) GetLocation() string {
 		return x.Location
 	}
 	return ""
+}
+
+func (x *Hello) GetOwnSettings() bool {
+	if x != nil {
+		return x.OwnSettings
+	}
+	return false
 }
 
 // Within a batch, routes are applied before controls. The collector flushes
@@ -1748,12 +1756,13 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"\x06ranges\x18\x02 \x03(\tR\x06ranges\"D\n" +
 	"\fConfigStatus\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\tR\brevision\x12\x18\n" +
-	"\aproblem\x18\x02 \x01(\tR\aproblem\"y\n" +
+	"\aproblem\x18\x02 \x01(\tR\aproblem\"\x9c\x01\n" +
 	"\x05Hello\x12!\n" +
 	"\fcollector_id\x18\x01 \x01(\tR\vcollectorId\x12\x17\n" +
 	"\aboot_id\x18\x02 \x01(\x04R\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x1a\n" +
-	"\blocation\x18\x04 \x01(\tR\blocation\"\xf6\x01\n" +
+	"\blocation\x18\x04 \x01(\tR\blocation\x12!\n" +
+	"\fown_settings\x18\x05 \x01(\bR\vownSettings\"\xf6\x01\n" +
 	"\x05Batch\x12\x17\n" +
 	"\aboot_id\x18\x01 \x01(\x04R\x06bootId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12(\n" +

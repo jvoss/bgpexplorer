@@ -25,10 +25,27 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/testbgp"
 )
 
-// letIn makes a code for a collector.
-func (s *stack) letIn(code string, set *metastore.CollectorSettings) {
+// letIn approves the collector that keeps its data in a directory before it starts.
+func (s *stack) letIn(dir string, set *metastore.CollectorSettings) {
 	s.t.Helper()
-	require.NoError(s.t, s.meta.AddCollectorCode(s.t.Context(), ingest.HashCode(code), &metastore.CollectorCode{Settings: *set, ExpiresAt: time.Now().Add(time.Hour)}))
+	path := filepath.Join(dir, "identity.key")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		id, err := pki.NewIdentity()
+		require.NoError(s.t, err)
+		b = id.PEM()
+		require.NoError(s.t, os.WriteFile(path, b, 0o600))
+	}
+	id, err := pki.ParseIdentity(b)
+	require.NoError(s.t, err)
+	s.approve(id.Fingerprint, set)
+}
+
+func (s *stack) approve(key string, set *metastore.CollectorSettings) {
+	s.t.Helper()
+	_, err := s.meta.AskToJoin(s.t.Context(), &metastore.CollectorKey{Fingerprint: key, RemoteAddr: "127.0.0.1:1"})
+	require.NoError(s.t, err)
+	require.NoError(s.t, s.meta.AcceptCollector(s.t.Context(), key, set, false))
 }
 
 func local(id string, port int) *metastore.CollectorSettings {
@@ -49,9 +66,9 @@ func listens(addr string) bool {
 func TestNewPortWithActiveNeighbor(t *testing.T) {
 	s := newStack(t)
 	set := local("fra-1", freePort(t))
-	s.letIn("C", set)
 	dir := t.TempDir()
-	s.joiner(dir, "", "C")
+	s.letIn(dir, set)
+	s.joiner(dir, "")
 	testbgp.Eventually(t, "it is in", func() bool { return s.known("fra-1").Connected })
 	_, err := s.meta.SaveNeighbors(t.Context(), []metastore.Neighbor{{Protocol: "bgp", Name: "rr1", Address: "127.0.0.77", ASN: 65000, Enabled: true, Connect: true,
 		Port: freePort(t), Password: s.sealed("secret"), Collectors: []string{}, Families: []string{}, Addresses: []string{}}}, false)
@@ -83,8 +100,9 @@ func TestRestoredWhileAway(t *testing.T) {
 	s := newStack(t)
 	s.accepts()
 	port := freePort(t)
-	s.letIn("C", local("fra-1", port))
-	s.joiner(t.TempDir(), "", "C")
+	dir := t.TempDir()
+	s.letIn(dir, local("fra-1", port))
+	s.joiner(dir, "")
 	testbgp.Eventually(t, "it is in", func() bool { return s.known("fra-1").Connected })
 	r := s.router(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	r.Announce(bgp.RF_IPv4_UC, v4("10.1.0.0/16"), "10.0.0.1", testbgp.Path(65001)...)
@@ -105,15 +123,15 @@ func TestNothingStays(t *testing.T) {
 	s := newStack(t)
 	testbgp.Eventually(t, "the server has its key", func() bool {
 		id, _ := pki.NewIdentity()
-		_, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), &join.Request{})
+		_, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), "", &join.Request{})
 		return err == nil
 	})
 	for i, end := range []func(context.Context, string) error{s.meta.RevokeCollector, s.meta.DeleteCollector} {
 		id, err := pki.NewIdentity()
 		require.NoError(t, err)
-		name, code := "fra-"+strconv.Itoa(i), "CODE"+strconv.Itoa(i)
-		s.letIn(code, local(name, 179))
-		a, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), &join.Request{Code: code})
+		name := "fra-" + strconv.Itoa(i)
+		s.approve(id.Fingerprint, local(name, 179))
+		a, err := join.Ask(t.Context(), s.addr, id, s.serverKey(), "", &join.Request{})
 		require.NoError(t, err)
 		require.Equal(t, join.Accepted, a.State)
 		conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(credentials.NewTLS(id.Client(s.serverKey(), pki.ProtoKey))))
@@ -166,13 +184,13 @@ func TestRouteFromTheFuture(t *testing.T) {
 func TestNewNameOnOldVolume(t *testing.T) {
 	s := newStack(t)
 	dir := t.TempDir()
-	s.letIn("A", local("old", freePort(t)))
-	_, stop := s.joiner(dir, "", "A")
+	s.letIn(dir, local("old", freePort(t)))
+	_, stop := s.joiner(dir, "")
 	testbgp.Eventually(t, "it is in", func() bool { return s.known("old").ConfigState == "applied" })
 	stop()
 	require.NoError(t, s.meta.DeleteCollector(t.Context(), "old"))
-	s.letIn("B", local("new", freePort(t)))
-	s.joiner(dir, "", "B")
+	s.letIn(dir, local("new", freePort(t)))
+	s.joiner(dir, "")
 	testbgp.Eventually(t, "the new name", func() bool { return s.known("new").Connected })
 }
 

@@ -136,7 +136,7 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	}
 	stream := rand.Text()
 	if err := s.meta.CollectorOnline(ctx, &metastore.Collector{
-		Stream: stream, Joined: who.key != "",
+		Stream: stream, Joined: who.key != "", OwnSettings: hello.GetOwnSettings(),
 		ID: id, Location: join.Clean(hello.GetLocation(), 100), Version: join.Clean(hello.GetVersion(), 50), RemoteAddr: remote,
 		BootID: int64(hello.GetBootId()), //nolint:gosec // nanoseconds fit until 2262
 	}); err != nil {

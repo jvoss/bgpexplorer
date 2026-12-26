@@ -8,8 +8,10 @@ package alert
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,7 +80,10 @@ func (t *Target) Check(kind string) (string, error) {
 }
 
 // Box encrypts targets at rest.
-type Box struct{ aead cipher.AEAD }
+type Box struct {
+	aead   cipher.AEAD
+	passes []byte
+}
 
 // ErrNoKey reports that encryption is not set up.
 var ErrNoKey = errors.New("no secret key is configured")
@@ -101,7 +106,21 @@ func NewBox(secret string) (*Box, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create cipher: %w", err)
 	}
-	return &Box{g}, nil
+	p := sha256.Sum256([]byte("bgpexplorer collector passes\x00" + secret))
+	return &Box{aead: g, passes: p[:]}, nil
+}
+
+// CollectorPass lets one collector in without an administrator. Whoever knows the
+// secret key can work it out, such as the chart for the collectors that it runs.
+// Nobody can get from a pass to the key or to another pass. It is empty without
+// a secret key.
+func (b *Box) CollectorPass(name string) string {
+	if b.passes == nil {
+		return ""
+	}
+	h := hmac.New(sha256.New, b.passes)
+	_, _ = h.Write([]byte(name))
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
 // Seal encrypts a target. The name is bound to it, so that swapping rows in

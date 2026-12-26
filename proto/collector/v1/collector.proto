@@ -85,6 +85,7 @@ message Hello {
   uint64 boot_id = 2; // Unix nanoseconds at process start.
   string version = 3;
   string location = 4;
+  bool own_settings = 5; // What it does stands in a file of its own.
 }
 
 // Within a batch, routes are applied before controls. The collector flushes

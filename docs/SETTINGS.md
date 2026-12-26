@@ -28,8 +28,8 @@ settings. Secrets are not shown there.
 | `BGPX_INGEST_ALLOW_INSECURE` | `false` | Take collectors without certificates. For tests only |
 | `BGPX_METRICS_LISTEN` | `127.0.0.1:9100`, in the image `0.0.0.0:9100` | Prometheus metrics, `/healthz` and `/readyz` |
 | `BGPX_INGEST_CA`, `BGPX_INGEST_CERT`, `BGPX_INGEST_KEY` | | Certificates, for collectors that use them instead of joining with a key |
-| `BGPX_SERVER_ADDRESS` | the host of `BGPX_PUBLIC_URL`, with the port of `BGPX_INGEST_LISTEN` | Where collectors reach the server, such as `bgp.example.net:7443`. "Add collector" puts it into its command. Set it if they use another name or port than people do, such as that of a load balancer |
-| `BGPX_COLLECTOR_IMAGE` | the one of this release | The image that "Add collector" tells people to run, if you have a registry of your own |
+| `BGPX_SERVER_ADDRESS` | the host of `BGPX_PUBLIC_URL`, with the port of `BGPX_INGEST_LISTEN` | Where collectors reach the server, such as `bgp.example.net:7443`. The web interface shows it under Collectors. Set it if they use another name or port than people do, such as that of a load balancer |
+| `BGPX_COLLECTOR_IMAGE` | the one of this release | The image that the web interface tells people to run, if you have a registry of your own |
 
 ### History
 
@@ -89,15 +89,14 @@ What to look for is not set here but in the web interface, under Anomalies.
 
 ## Collector
 
-A collector that you [add in the web interface](INSTALL.md#collectors) is managed there,
-and needs only these variables, which the command holds:
+A collector that you [approve in the web interface](INSTALL.md#collectors) is managed
+there, and needs only the first of these variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `BGPX_SERVER` | needed | Host and port of the server |
-| `BGPX_SERVER_KEY` | needed | The key that the server has to show, `SHA256:…` |
-| `BGPX_COLLECTOR_NAME` | | The name that it asks for. The administrator decides |
-| `BGPX_JOIN_CODE` | | A one-time code that lets it in at once |
+| `BGPX_SERVER_KEY` | the one of the server that approves it | The key that the server has to show, `SHA256:…` |
+| `BGPX_COLLECTOR_NAME` | the name of the machine | The name that it asks for. The administrator decides |
 | `BGPX_DATA_DIR` | `/var/lib/bgpx` | For its private key, its settings, and changes that wait for the server |
 | `BGPX_SPOOL_MAX_GB` | 10 | How much may wait. Once full, the sessions wait too |
 | `BGPX_METRICS_LISTEN` | `127.0.0.1:9101` | Prometheus metrics. `off` for none |
@@ -107,12 +106,13 @@ Otherwise it reads one YAML file. A key that it does not know is an error.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `id` | needed | Name of the collector, the same as in its certificate. Not needed with `server.fingerprint` |
+| `id` | needed | Name of the collector, the same as in its certificate. Without certificates, the name that it asks for |
 | `location` | | For routers without a location of their own |
 | `locations` | | Name of a location, and the source ranges of its routers |
 | `server.address` | needed | Host and port of the server |
-| `server.ca`, `server.cert`, `server.key` | needed, or `server.fingerprint` | Files with the certificates |
-| `server.fingerprint`, `server.join_code` | | Join with a key instead, like `BGPX_SERVER_KEY` and `BGPX_JOIN_CODE`. What the file does not set for BGP and BMP is managed in the web interface |
+| `server.ca`, `server.cert`, `server.key` | | Files with certificates. Without them, the collector joins with a key of its own and is approved in the web interface. What the file does not set for BGP and BMP is managed there |
+| `server.fingerprint` | | Like `BGPX_SERVER_KEY` |
+| `server.pass_file` | | A file that lets it in without an approval, from `bgpx-server collector-pass NAME FILE`. The Helm chart uses it |
 | `server.name` | from the address | Name to expect in the server's certificate |
 | `server.insecure` | `false` | No TLS. For tests only |
 | `spool.dir` | needed | Where changes wait until the server has them |

@@ -17,7 +17,7 @@ stored once. Routes that change more often than `bgp.flap_limit` are summed up,
 so one bad router cannot flood everybody else.
 
 A new collector makes a key of its own and asks to join. Until an administrator
-accepts that key, the connection ends in the TLS handshake with a short answer
+approves that key, the connection ends in the TLS handshake with a short answer
 (`internal/join`), and gRPC never sees it. Afterwards the key is checked at the start
 of each connection and whenever something about the collector changes, so revoking it
 works at once.

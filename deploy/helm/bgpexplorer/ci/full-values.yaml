@@ -1,8 +1,7 @@
 # Everything turned on, to check the templates.
 secrets: { existingSecret: mine }
-certManager: { enabled: true, issuerRef: { name: bgpx-ca, kind: Issuer } }
 web: { autoscaling: { enabled: true } }
-ingest: { service: { type: LoadBalancer }, hosts: [ingest.example.net] }
+ingest: { service: { type: LoadBalancer }, tlsSecret: ingest-tls }
 ingress: { enabled: true, className: nginx }
 settings: { BGPX_TRUSTED_PROXIES: 10.0.0.0/8, BGPX_HISTORY_MAX_GB: 1000000, BGPX_DISABLE_MCP: true }
 networkPolicy:
@@ -12,5 +11,6 @@ networkPolicy:
   routerCIDRs: [192.0.2.0/24, "2001:db8::/32"]
 monitoring: { podMonitor: { enabled: true, labels: { release: prometheus } }, rules: { enabled: true } }
 collectors:
+  - { id: lon-1 }
   - { id: fra-1, location: Frankfurt, asn: 64500, routerID: 192.0.2.10, service: { loadBalancerIP: 192.0.2.10 } }
   - { id: ams-1, asn: 4200000000, routerID: 192.0.2.11, hostNetwork: true, bmp: false, spool: { size: 50Gi, maxBytes: 48000000000 }, config: { bgp: { max_prefixes: 2000000 } } }

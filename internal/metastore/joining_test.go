@@ -14,18 +14,21 @@ import (
 
 func TestJoining(t *testing.T) {
 	m, ctx := testdb.Meta(t), t.Context()
-	ask := func(key, from string, hash []byte) (string, bool, error) {
-		return m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: key, Name: "fra-1", RemoteAddr: from}, hash)
+	ask := func(key, from string) (bool, error) {
+		return m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: key, Name: "fra-1", RemoteAddr: from})
 	}
-	_, _, err := ask("k1", "192.0.2.1:99", nil)
-	require.ErrorIs(t, err, metastore.ErrClosed, "nobody may ask until an administrator says so")
+	j, err := m.Joining(ctx)
+	require.NoError(t, err)
+	assert.True(t, j.Enabled, "asking gives nobody access")
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Ranges: []string{}}))
+	_, err = ask("k1", "192.0.2.1:99")
+	require.ErrorIs(t, err, metastore.ErrClosed)
 	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{"192.0.2.0/24", "2001:db8::/32"}}))
-	_, _, err = ask("k1", "198.51.100.1:99", nil)
+	_, err = ask("k1", "198.51.100.1:99")
 	require.ErrorIs(t, err, metastore.ErrClosed, "not from there")
 	for range 2 {
-		id, refused, err := ask("k1", "192.0.2.1:99", nil)
+		refused, err := ask("k1", "192.0.2.1:99")
 		require.NoError(t, err)
-		assert.Empty(t, id)
 		assert.False(t, refused)
 	}
 	rs, err := m.CollectorRequests(ctx)
@@ -36,7 +39,7 @@ func TestJoining(t *testing.T) {
 	require.ErrorIs(t, err, metastore.ErrNotFound)
 
 	require.NoError(t, m.RefuseCollector(ctx, "k1"))
-	_, refused, err := ask("k1", "192.0.2.1:99", nil)
+	refused, err := ask("k1", "192.0.2.1:99")
 	require.NoError(t, err)
 	assert.True(t, refused)
 
@@ -67,7 +70,7 @@ func TestJoining(t *testing.T) {
 	admitted("old-1", "k1", false)
 
 	// The machine was set up again: a new key takes the name over, on purpose.
-	_, _, err = ask("k2", "192.0.2.1:99", nil)
+	_, err = ask("k2", "192.0.2.1:99")
 	require.NoError(t, err)
 	require.ErrorIs(t, m.AcceptCollector(ctx, "k2", set, false), metastore.ErrConflict)
 	require.NoError(t, m.AcceptCollector(ctx, "k2", set, true))
@@ -90,47 +93,27 @@ func TestJoining(t *testing.T) {
 	require.ErrorIs(t, err, metastore.ErrNotFound, "its key goes with it")
 }
 
-func TestCodes(t *testing.T) {
+// TestAdmittedByPass lets keys in that proved a pass.
+func TestAdmittedByPass(t *testing.T) {
 	m, ctx := testdb.Meta(t), t.Context()
-	set := metastore.CollectorSettings{ID: "nyc-1", Listen: []string{}, BGPPort: 179}
-	code := func(hash string, replace bool, until time.Duration) error {
-		return m.AddCollectorCode(ctx, []byte(hash), &metastore.CollectorCode{Settings: set, Replace: replace, CreatedBy: "ada", ExpiresAt: time.Now().Add(until)})
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Ranges: []string{}}))
+	admit := func(key string) error {
+		return m.AdmitCollector(ctx, &metastore.CollectorKey{Fingerprint: key, Name: "kind-1", Location: "Here", RemoteAddr: "192.0.2.1:99"})
 	}
-	use := func(key, hash string) (string, error) {
-		id, _, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: key, RemoteAddr: "192.0.2.1:99"}, []byte(hash))
-		return id, err
-	}
-	require.NoError(t, code("old", false, -time.Minute))
-	_, err := use("k1", "old")
-	require.ErrorIs(t, err, metastore.ErrClosed, "too old, and nobody may ask without a code")
-	require.NoError(t, code("first", false, time.Hour))
-	require.NoError(t, code("second", false, time.Hour))
-	_, err = use("k1", "first")
-	require.ErrorIs(t, err, metastore.ErrClosed, "the second one replaced it")
-	cs, err := m.CollectorCodes(ctx)
+	require.NoError(t, admit("k1"))
+	id, err := m.CollectorOf(ctx, "k1")
 	require.NoError(t, err)
-	require.Len(t, cs, 1)
-	assert.Equal(t, "nyc-1", cs[0].Settings.ID)
-	id, err := use("k1", "second")
+	assert.Equal(t, "kind-1", id)
+	set := &metastore.CollectorSettings{ID: "kind-1", Location: "There", ASN: 64500, RouterID: "192.0.2.10", Listen: []string{}, BGPPort: 1179}
+	require.NoError(t, m.SaveSettings(ctx, set))
+	require.NoError(t, admit("k2"), "its volume was lost")
+	got, _, err := m.SettingsOf(ctx, "kind-1")
 	require.NoError(t, err)
-	assert.Equal(t, "nyc-1", id)
-	_, err = use("k2", "second")
-	require.ErrorIs(t, err, metastore.ErrClosed, "it works once")
-
-	require.ErrorIs(t, code("third", false, time.Hour), metastore.ErrConflict, "the name is taken")
-	require.NoError(t, code("third", true, time.Hour))
-	id, err = use("k2", "third")
-	require.NoError(t, err)
-	assert.Equal(t, "nyc-1", id)
-	ok, err := m.Admitted(ctx, "nyc-1", "k1")
-	require.NoError(t, err)
-	assert.False(t, ok)
-
-	require.NoError(t, code("fourth", true, time.Hour))
-	cs, err = m.CollectorCodes(ctx)
-	require.NoError(t, err)
-	require.NoError(t, m.DeleteCollectorCode(ctx, cs[0].ID))
-	require.ErrorIs(t, m.DeleteCollectorCode(ctx, cs[0].ID), metastore.ErrNotFound)
+	assert.Equal(t, *set, got, "it keeps its settings")
+	_, err = m.CollectorOf(ctx, "k1")
+	require.ErrorIs(t, err, metastore.ErrNotFound)
+	require.NoError(t, m.RevokeCollector(ctx, "kind-1"))
+	require.ErrorIs(t, admit("k3"), metastore.ErrRevoked)
 }
 
 func TestStrangersCannotFillTheList(t *testing.T) {
@@ -139,7 +122,7 @@ func TestStrangersCannotFillTheList(t *testing.T) {
 	n := 0
 	ask := func(from string) error {
 		n++
-		_, _, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: fmt.Sprint("k", n), RemoteAddr: from}, nil)
+		_, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: fmt.Sprint("k", n), RemoteAddr: from})
 		return err
 	}
 	for i := range 20 {
@@ -171,7 +154,7 @@ func TestRefusedAndWaiting(t *testing.T) {
 	m, ctx := testdb.Meta(t), t.Context()
 	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
 	ask := func(i int) error {
-		_, _, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: fmt.Sprint("k", i), RemoteAddr: "192.0.2.1:99"}, nil)
+		_, err := m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: fmt.Sprint("k", i), RemoteAddr: "192.0.2.1:99"})
 		return err
 	}
 	for i := range 210 {
@@ -239,7 +222,7 @@ func TestPurges(t *testing.T) {
 
 	// Whoever had a certificate is remembered, also with a key.
 	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
-	_, _, err = m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: "k", RemoteAddr: "192.0.2.1:9"}, nil)
+	_, err = m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: "k", RemoteAddr: "192.0.2.1:9"})
 	require.NoError(t, err)
 	require.NoError(t, m.AcceptCollector(ctx, "k", &metastore.CollectorSettings{ID: "a", Listen: []string{}, BGPPort: 179}, true))
 	require.ErrorIs(t, online("a", "s6", time.Now()), metastore.ErrRevoked, "its certificate does not count any more")
