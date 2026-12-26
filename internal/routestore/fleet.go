@@ -21,7 +21,12 @@ type DestinationSummary struct {
 	NextHops   uint64     `ch:"next_hops" json:"next_hop_count" doc:"Distinct next hops"`
 	OriginASNs []uint32   `ch:"origins" json:"origin_asns"`
 	RTs        []string   `ch:"rts" json:"route_targets"`
-	ChangedAt  time.Time  `ch:"last_change" json:"changed_at"`
+	// Targets are those that can put it into a VRF, not only the first ones.
+	Targets     []string  `ch:"vpn_rts" json:"-"`
+	Global      bool      `ch:"in_global" json:"global" doc:"Whether some router has it in the global table"`
+	PeerRDs     []string  `ch:"peer_rds" json:"peer_rds" doc:"Distinguishers of VRFs that routers report over BMP and that have it, at most three"`
+	NextHopList []string  `ch:"hops" json:"next_hops" doc:"The first next hops, at most three"`
+	ChangedAt   time.Time `ch:"last_change" json:"changed_at"`
 }
 
 const groupKey = "family, prefix_addr, prefix_len, nlri, rd"
@@ -41,7 +46,7 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	if err != nil {
 		return nil, "", err
 	}
-	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at")
+	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at, peer_rd")
 	if err != nil {
 		return nil, "", err
 	}
@@ -51,7 +56,10 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	}
 	sql := fmt.Sprintf(`SELECT %[1]s, uniqExact(router_name) AS routers, count() AS paths, topK(3)(as_path) AS as_paths, uniqExact(as_path) AS as_path_n,
 		uniqExact(next_hop) AS next_hops, arraySort(groupUniqArrayIf(5)(origin_as, origin_as != 0)) AS origins,
-		arraySort(groupUniqArrayArray(10)(route_targets)) AS rts, max(changed_at) AS last_change
+		arraySort(groupUniqArrayArray(10)(route_targets)) AS rts, max(changed_at) AS last_change,
+		arraySort(groupUniqArrayArrayIf(10000)(route_targets, rd != '' OR peer_rd != '')) AS vpn_rts,
+		countIf(rd = '' AND peer_rd = '') > 0 AS in_global,
+		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops
 		FROM (%[2]s) WHERE (%[1]s) IN (SELECT %[1]s FROM (SELECT DISTINCT %[1]s FROM (%[3]s) WHERE 1%[4]s%[5]s) ORDER BY %[1]s LIMIT %[6]d)
 		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, keys, page, best, limit+1)
 	rows, err := fetch[DestinationSummary](ctx, s, sql, q)

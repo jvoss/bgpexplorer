@@ -1,7 +1,9 @@
 package metastore
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +66,98 @@ func (s *Store) VRFsWithTargets(ctx context.Context, rts []string) ([]VRF, error
 		return []VRF{}, nil
 	}
 	return collect[VRF](ctx, s, vrfSelect+" WHERE v.id IN (SELECT vrf_id FROM vrf_targets WHERE rt = ANY($1)) GROUP BY v.id ORDER BY v.name", rts)
+}
+
+// Importer is a VRF that imports a route, and one target that makes it do so.
+type Importer struct {
+	ID                     int64
+	Name, Customer, Target string
+}
+
+// Importers are the first VRFs by name that import a route, and how many do.
+type Importers struct {
+	VRFs  []Importer
+	Count int
+}
+
+// Importers finds the VRFs that import each set of route targets. among limits
+// the answer to some VRFs; nil means all of them, and empty means none.
+//
+// All routes of a page can carry one target that thousands of VRFs import. So
+// the database lists the VRFs of each target once, and sets are joined here.
+func (s *Store) Importers(ctx context.Context, sets [][]string, among []int64, limit int) ([]Importers, error) {
+	out, rts := make([]Importers, len(sets)), slices.Concat(sets...)
+	slices.Sort(rts)
+	if rts = slices.Compact(rts); len(rts) == 0 || (among != nil && len(among) == 0) {
+		return out, nil
+	}
+	type row struct {
+		RT  string  `db:"rt"`
+		IDs []int64 `db:"ids"`
+		// Places are where these VRFs stand among all of the answer, by name.
+		Places []int32 `db:"places"`
+	}
+	rows, err := collect[row](ctx, s, `WITH hit AS (
+			SELECT t.rt, v.id, dense_rank() OVER (ORDER BY v.name) - 1 AS place
+			FROM vrf_targets t JOIN vrfs v ON v.id = t.vrf_id
+			WHERE t.rt = ANY($1) AND t.direction = 'import' AND ($2::bigint[] IS NULL OR v.id = ANY($2)))
+		SELECT rt, array_agg(id ORDER BY place) AS ids, array_agg(place::int ORDER BY place) AS places FROM hit GROUP BY rt`, rts, among)
+	if err != nil {
+		return nil, err
+	}
+	of, last := map[string]*row{}, int32(-1)
+	for i := range rows {
+		of[rows[i].RT], last = &rows[i], max(last, rows[i].Places[len(rows[i].Places)-1])
+	}
+	type hit struct {
+		place int32
+		Importer
+	}
+	seen, first := make([]int, last+1), make([][]hit, len(sets)) // seen holds the last set, plus one, that had the VRF.
+	ids := []int64{}
+	for i, set := range sets {
+		for _, t := range slices.Sorted(slices.Values(set)) {
+			r := of[t]
+			if r == nil {
+				continue
+			}
+			for k, p := range r.Places {
+				if seen[p] == i+1 {
+					continue
+				}
+				seen[p] = i + 1
+				if out[i].Count++; k < limit { // The first of all are among the first of each.
+					first[i] = append(first[i], hit{p, Importer{ID: r.IDs[k], Target: t}})
+				}
+			}
+		}
+		slices.SortFunc(first[i], func(a, b hit) int { return cmp.Compare(a.place, b.place) })
+		first[i] = first[i][:min(limit, len(first[i]))]
+		for _, h := range first[i] {
+			ids = append(ids, h.ID)
+		}
+	}
+	type named struct {
+		ID       int64  `db:"id"`
+		Name     string `db:"name"`
+		Customer string `db:"customer"`
+	}
+	ns, err := collect[named](ctx, s, "SELECT id, name, customer FROM vrfs WHERE id = ANY($1)", ids)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[int64]named, len(ns))
+	for _, n := range ns {
+		known[n.ID] = n
+	}
+	for i := range first {
+		for _, h := range first[i] {
+			if n, ok := known[h.ID]; ok { // Somebody may have deleted it just now.
+				out[i].VRFs = append(out[i].VRFs, Importer{n.ID, n.Name, n.Customer, h.Target})
+			}
+		}
+	}
+	return out, nil
 }
 
 // VRFsByID returns the entries with these IDs. Deleted ones are missing.

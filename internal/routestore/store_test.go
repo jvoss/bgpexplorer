@@ -485,6 +485,46 @@ func TestFleetQueries(t *testing.T) {
 	assert.EqualValues(t, 6, marks[0].Routers)
 }
 
+func TestDestinationsKnowTheirTables(t *testing.T) {
+	s := testdb.Routes(t)
+	f := &feeder{t: t, s: s}
+	at := time.Now().Add(-time.Minute)
+	hop := func(h string) routeOpt {
+		return func(_ *pb.Route, a *pb.Attributes) { a.NextHop, a.Hash = h, uint64(len(h))+uint64(h[len(h)-1]) }
+	}
+	monitored := &pb.Peer{Id: "vrf", Source: "bmp", Router: "10.0.0.2", RouterName: "pe2", Address: "10.0.0.3", Rib: "loc-rib", SessionId: 1, Distinguisher: "65000:9"}
+	for i := range 4 {
+		n := string(rune('1' + i))
+		p := &pb.Peer{Id: "p" + n, Source: "bgp", Router: "10.0.1." + n, RouterName: "r" + n, Address: "10.0.1." + n, Rib: "adj-in-pre", SessionId: 1}
+		f.put(at, p, "ipv4-unicast", "", "20.0.0.0/8", false, hop("192.0.2."+n))
+	}
+	f.put(at, monitored, "ipv4-unicast", "", "20.0.0.0/8", false)
+	f.put(at, monitored, "ipv4-unicast", "", "21.0.0.0/8", false)
+	many := make([]string, 12)
+	for i := range many {
+		many[i] = fmt.Sprintf("65000:1%02d", i)
+	}
+	f.put(at, peerA, "vpnv4", "65000:1", "22.0.0.0/8", false, rts(many...))
+	ds, _, err := s.Destinations(t.Context(), &routestore.Filter{}, "", 10)
+	require.NoError(t, err)
+	got := map[string]routestore.DestinationSummary{}
+	for _, d := range ds {
+		got[d.NLRI] = d
+	}
+	both := got["20.0.0.0/8"]
+	assert.True(t, both.Global)
+	assert.Equal(t, []string{"65000:9"}, both.PeerRDs)
+	assert.Len(t, both.NextHopList, 3)
+	assert.EqualValues(t, 4, both.NextHops, "the number stays whole")
+	assert.False(t, got["21.0.0.0/8"].Global, "a VRF that a router reports is not the global table")
+	vpn := got["22.0.0.0/8"]
+	assert.False(t, vpn.Global)
+	assert.Empty(t, vpn.PeerRDs)
+	assert.NotNil(t, vpn.PeerRDs)
+	assert.Len(t, vpn.RTs, 10)
+	assert.Equal(t, many, vpn.Targets, "a VRF may import any of them")
+}
+
 func TestSessionResetsAreNotFlapping(t *testing.T) {
 	s := testdb.Routes(t)
 	ctx, at := t.Context(), time.Now().Add(-time.Minute)

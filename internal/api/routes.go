@@ -118,8 +118,8 @@ type searchIn struct {
 }
 
 type routePage struct {
-	Items      []routestore.Route `json:"items"`
-	NextCursor string             `json:"next_cursor,omitempty"`
+	Items      []ListedRoute `json:"items"`
+	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
 func (s *Server) searchRoutes(ctx context.Context, in *searchIn) (*out[routePage], error) {
@@ -135,7 +135,11 @@ func (s *Server) searchRoutes(ctx context.Context, in *searchIn) (*out[routePage
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	return &out[routePage]{routePage{rs, next}}, nil
+	ls, err := s.listRoutes(ctx, rs)
+	if err != nil {
+		return nil, err
+	}
+	return &out[routePage]{routePage{ls, next}}, nil
 }
 
 type countIn struct {
@@ -387,7 +391,7 @@ func eventID(s string) (uint64, error) {
 	return n, nil
 }
 
-func (s *Server) events(ctx context.Context, in *eventsIn) (*out[list[routestore.Route]], error) {
+func (s *Server) events(ctx context.Context, in *eventsIn) (*out[list[ListedRoute]], error) {
 	f, err := s.filter(ctx, &in.QueryInput)
 	if err != nil {
 		return nil, s.fail(ctx, err)
@@ -410,7 +414,11 @@ func (s *Server) events(ctx context.Context, in *eventsIn) (*out[list[routestore
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	return items(rs), nil
+	ls, err := s.listRoutes(ctx, rs)
+	if err != nil {
+		return nil, err
+	}
+	return items(ls), nil
 }
 
 type diffIn struct {
@@ -460,7 +468,7 @@ var (
 	vpnTables    = []string{"vpnv4", "vpnv6", "l2vpn-evpn"}
 )
 
-func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[perspective.Fleet], error) {
+func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[FleetOut], error) {
 	res, err := s.views(ctx, in)
 	if err != nil {
 		return nil, err
@@ -469,7 +477,11 @@ func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[perspect
 	if err := s.answer(ctx, in, &f); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	return &out[perspective.Fleet]{f}, nil
+	o, err := s.fleetOut(ctx, res, &f)
+	if err != nil {
+		return nil, err
+	}
+	return &out[FleetOut]{*o}, nil
 }
 
 type compareIn struct {
@@ -581,8 +593,8 @@ type destinationsIn struct {
 }
 
 type destinationPage struct {
-	Items      []routestore.DestinationSummary `json:"items"`
-	NextCursor string                          `json:"next_cursor,omitempty"`
+	Items      []ListedDestination `json:"items"`
+	NextCursor string              `json:"next_cursor,omitempty"`
 }
 
 func (s *Server) searchDestinations(ctx context.Context, in *destinationsIn) (*out[destinationPage], error) {
@@ -598,7 +610,11 @@ func (s *Server) searchDestinations(ctx context.Context, in *destinationsIn) (*o
 	if err != nil {
 		return nil, s.fail(ctx, err)
 	}
-	return &out[destinationPage]{destinationPage{ds, next}}, nil
+	ls, err := s.listDestinations(ctx, ds)
+	if err != nil {
+		return nil, err
+	}
+	return &out[destinationPage]{destinationPage{ls, next}}, nil
 }
 
 type historyIn struct {

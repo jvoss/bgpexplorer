@@ -1037,71 +1037,12 @@ components:
       properties:
         items:
           items:
-            $ref: "#/components/schemas/DestinationSummary"
+            $ref: "#/components/schemas/ListedDestination"
           type: array
         next_cursor:
           type: string
       required:
         - items
-      type: object
-    DestinationSummary:
-      additionalProperties: false
-      properties:
-        as_path_count:
-          description: Distinct AS paths
-          format: int64
-          minimum: 0
-          type: integer
-        as_paths:
-          description: Most common AS paths
-          items:
-            type: string
-          type: array
-        changed_at:
-          format: date-time
-          type: string
-        family:
-          type: string
-        next_hop_count:
-          description: Distinct next hops
-          format: int64
-          minimum: 0
-          type: integer
-        nlri:
-          type: string
-        origin_asns:
-          items:
-            format: int32
-            minimum: 0
-            type: integer
-          type: array
-        paths:
-          description: Matching paths in all views
-          format: int64
-          minimum: 0
-          type: integer
-        rd:
-          type: string
-        route_targets:
-          items:
-            type: string
-          type: array
-        routers:
-          description: Routers with a matching path
-          format: int64
-          minimum: 0
-          type: integer
-      required:
-        - family
-        - nlri
-        - routers
-        - paths
-        - as_paths
-        - as_path_count
-        - next_hop_count
-        - origin_asns
-        - route_targets
-        - changed_at
       type: object
     Edge:
       additionalProperties: false
@@ -1290,7 +1231,7 @@ components:
         - peers
         - last
       type: object
-    Fleet:
+    FleetOut:
       additionalProperties: false
       properties:
         answer:
@@ -1309,7 +1250,17 @@ components:
           items:
             $ref: "#/components/schemas/Summary"
           type: array
+        vrf_count:
+          format: int64
+          type: integer
+        vrfs:
+          description: VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own
+          items:
+            $ref: "#/components/schemas/Membership"
+          type: array
       required:
+        - vrfs
+        - vrf_count
         - routers
         - exits
         - paths
@@ -1739,6 +1690,16 @@ components:
       required:
         - items
       type: object
+    ListListedRoute:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ListedRoute"
+          type: array
+      required:
+        - items
+      type: object
     ListLocation:
       additionalProperties: false
       properties:
@@ -1849,16 +1810,6 @@ components:
       required:
         - items
       type: object
-    ListRoute:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: "#/components/schemas/Route"
-          type: array
-      required:
-        - items
-      type: object
     ListSetting:
       additionalProperties: false
       properties:
@@ -1908,6 +1859,304 @@ components:
           type: array
       required:
         - items
+      type: object
+    ListedDestination:
+      additionalProperties: false
+      properties:
+        as_path_count:
+          description: Distinct AS paths
+          format: int64
+          minimum: 0
+          type: integer
+        as_paths:
+          description: Most common AS paths
+          items:
+            type: string
+          type: array
+        changed_at:
+          format: date-time
+          type: string
+        family:
+          type: string
+        global:
+          description: Whether some router has it in the global table
+          type: boolean
+        next_hop_count:
+          description: Distinct next hops
+          format: int64
+          minimum: 0
+          type: integer
+        next_hops:
+          description: The first next hops, at most three
+          items:
+            type: string
+          type: array
+        nlri:
+          type: string
+        origin_asns:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        paths:
+          description: Matching paths in all views
+          format: int64
+          minimum: 0
+          type: integer
+        peer_rds:
+          description: Distinguishers of VRFs that routers report over BMP and that have it, at most three
+          items:
+            type: string
+          type: array
+        rd:
+          type: string
+        route_targets:
+          items:
+            type: string
+          type: array
+        routers:
+          description: Routers with a matching path
+          format: int64
+          minimum: 0
+          type: integer
+        vrf_count:
+          description: How many import it. Left out when the route does not say, as for a withdrawal
+          format: int64
+          type: integer
+        vrfs:
+          description: VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own
+          items:
+            type: string
+          type: array
+      required:
+        - family
+        - nlri
+        - routers
+        - paths
+        - as_paths
+        - as_path_count
+        - next_hop_count
+        - origin_asns
+        - route_targets
+        - global
+        - peer_rds
+        - next_hops
+        - changed_at
+        - vrfs
+      type: object
+    ListedRoute:
+      additionalProperties: false
+      properties:
+        aggregator:
+          type: string
+        aigp:
+          format: int64
+          minimum: 0
+          type: integer
+        as_path:
+          type: string
+        as_path_asns:
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        as_path_length:
+          format: int32
+          maximum: 65535
+          minimum: 0
+          type: integer
+        atomic_aggregate:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        changed_at:
+          description: When the route last changed
+          format: date-time
+          type: string
+        cluster_list:
+          items:
+            type: string
+          type: array
+        collector:
+          type: string
+        communities:
+          items:
+            type: string
+          type: array
+        community_meanings:
+          additionalProperties:
+            type: string
+          description: What its standard and large communities mean, as far as somebody explained them
+          type: object
+        encapsulation:
+          type: string
+        esi:
+          type: string
+        ethernet_tag:
+          format: int32
+          minimum: 0
+          type: integer
+        evpn_type:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        ext_communities:
+          items:
+            type: string
+          type: array
+        family:
+          type: string
+        gateway:
+          type: string
+        id:
+          description: Position in the change log. Opaque and increasing
+          type: string
+        kind:
+          enum:
+            - announce
+            - withdraw
+          type: string
+        labels:
+          description: MPLS labels, or VNIs when encapsulation is an overlay
+          items:
+            format: int32
+            minimum: 0
+            type: integer
+          type: array
+        large_communities:
+          items:
+            type: string
+          type: array
+        local_pref:
+          format: int32
+          minimum: 0
+          type: integer
+        mac:
+          type: string
+        mac_mobility:
+          format: int32
+          minimum: 0
+          type: integer
+        mac_sticky:
+          format: int32
+          maximum: 255
+          minimum: 0
+          type: integer
+        med:
+          format: int32
+          minimum: 0
+          type: integer
+        next_hop:
+          type: string
+        nlri:
+          description: Route key without the route distinguisher
+          type: string
+        origin:
+          type: string
+        origin_as:
+          format: int32
+          minimum: 0
+          type: integer
+        originator_id:
+          type: string
+        other_attributes:
+          description: Attributes without a field of their own, explained as far as possible
+          items:
+            $ref: "#/components/schemas/OtherAttribute"
+          type: array
+        path_id:
+          format: int32
+          minimum: 0
+          type: integer
+        peer_address:
+          type: string
+        peer_as:
+          format: int32
+          minimum: 0
+          type: integer
+        peer_id:
+          type: string
+        peer_rd:
+          description: VRF of a monitored peer (BMP)
+          type: string
+        pmsi_tunnel:
+          type: string
+        prefix:
+          description: Destination prefix or host, when the route has one
+          type: string
+        prefix_sid:
+          type: string
+        rd:
+          type: string
+        rib:
+          enum:
+            - adj-in-pre
+            - adj-in-post
+            - loc-rib
+            - adj-out-pre
+            - adj-out-post
+          type: string
+        route_targets:
+          items:
+            type: string
+          type: array
+        router:
+          description: Router that told the collector
+          type: string
+        router_mac:
+          type: string
+        router_name:
+          type: string
+        source:
+          enum:
+            - bgp
+            - bmp
+          type: string
+        time:
+          description: When this row was recorded
+          format: date-time
+          type: string
+        vrf_count:
+          description: How many import it. Left out when the route does not say, as for a withdrawal
+          format: int64
+          type: integer
+        vrfs:
+          description: VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own
+          items:
+            type: string
+          type: array
+      required:
+        - id
+        - time
+        - kind
+        - changed_at
+        - collector
+        - source
+        - router
+        - router_name
+        - peer_id
+        - peer_address
+        - peer_as
+        - rib
+        - family
+        - nlri
+        - labels
+        - origin
+        - as_path
+        - as_path_asns
+        - as_path_length
+        - next_hop
+        - communities
+        - large_communities
+        - ext_communities
+        - route_targets
+        - cluster_list
+        - other_attributes
+        - vrfs
       type: object
     Load-public-as-namesRequest:
       additionalProperties: false
@@ -2249,6 +2498,24 @@ components:
         - route_targets
         - labels
         - last_change
+      type: object
+    Membership:
+      additionalProperties: false
+      properties:
+        customer:
+          type: string
+        id:
+          format: int64
+          type: integer
+        name:
+          type: string
+        target:
+          description: The route target that the VRF imports
+          type: string
+      required:
+        - target
+        - id
+        - name
       type: object
     Moment:
       additionalProperties: false
@@ -4182,7 +4449,7 @@ components:
       properties:
         items:
           items:
-            $ref: "#/components/schemas/Route"
+            $ref: "#/components/schemas/ListedRoute"
           type: array
         next_cursor:
           type: string
@@ -8367,7 +8634,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListRoute"
+                $ref: "#/components/schemas/ListListedRoute"
           description: OK
         "401":
           content:
@@ -11484,7 +11751,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Fleet"
+                $ref: "#/components/schemas/FleetOut"
           description: OK
         "401":
           content:

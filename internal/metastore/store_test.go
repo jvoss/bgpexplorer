@@ -125,6 +125,48 @@ func TestVRFs(t *testing.T) {
 	require.ErrorIs(t, s.DeleteVRF(ctx, v.ID), metastore.ErrNotFound)
 }
 
+func TestImporters(t *testing.T) {
+	s := testdb.Meta(t)
+	ctx := t.Context()
+	in := func(rts ...string) []string { return rts }
+	require.NoError(t, s.ImportVRFs(ctx, []metastore.VRF{
+		{Name: "D", Import: in("1:1")}, {Name: "B", Customer: "Bee", Import: in("1:1")}, {Name: "A", Import: in("1:1", "1:0")}, {Name: "C", Import: in("1:1")},
+		{Name: "E", Import: in("1:2")}, {Name: "OUT", Export: in("1:1")}}))
+	b, err := s.VRFByName(ctx, "B")
+	require.NoError(t, err)
+	sets := [][]string{{"1:1", "1:0"}, {"1:2", "9:9"}, {}, {"1:1", "1:0"}, nil}
+	type found struct {
+		names []string
+		count int
+	}
+	ask := func(among []int64) []found {
+		is, err := s.Importers(ctx, sets, among, 3)
+		require.NoError(t, err)
+		require.Len(t, is, len(sets))
+		out := make([]found, len(is))
+		for i := range is {
+			out[i] = found{[]string{}, is[i].Count}
+			for _, v := range is[i].VRFs {
+				out[i].names = append(out[i].names, v.Name)
+			}
+		}
+		return out
+	}
+	none := found{[]string{}, 0}
+	most := found{[]string{"A", "B", "C"}, 4}
+	assert.Equal(t, []found{most, {[]string{"E"}, 1}, none, most, none}, ask(nil))
+	one := found{[]string{"B"}, 1}
+	assert.Equal(t, []found{one, none, none, one, none}, ask([]int64{b.ID}))
+	assert.Equal(t, []found{none, none, none, none, none}, ask([]int64{}), "nobody's VRFs are not all VRFs")
+	is, err := s.Importers(ctx, sets[:1], nil, 3)
+	require.NoError(t, err)
+	assert.Equal(t, metastore.Importer{ID: b.ID, Name: "B", Customer: "Bee", Target: "1:1"}, is[0].VRFs[1])
+	assert.Equal(t, "1:0", is[0].VRFs[0].Target, "the first that matches")
+	is, err = s.Importers(ctx, nil, nil, 3)
+	require.NoError(t, err)
+	assert.Empty(t, is)
+}
+
 func TestCollectorsAndPeers(t *testing.T) {
 	s := testdb.Meta(t)
 	ctx := t.Context()

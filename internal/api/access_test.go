@@ -103,6 +103,7 @@ func TestPublicView(t *testing.T) {
 	for _, want := range []string{"20.1.0.0/16", "0.0.0.0/0", "2001:db8:20::/48"} {
 		assert.Contains(t, body, want)
 	}
+	assert.NotContains(t, body, `"vrf_count":1`, "a guest without VRFs learns of none")
 
 	// Only what is on the list opens, and nothing that writes.
 	_, doc := ask("/openapi.json")
@@ -241,8 +242,9 @@ func TestGroupAccess(t *testing.T) {
 	e.feed.Announce(at, "ipv4-unicast", "", "20.1.0.0/16")
 	e.feed.Announce(at, "vpnv4", "65000:1", "10.1.0.0/16", testdb.Targets("65000:1"))
 	e.feed.Announce(at, "vpnv4", "65000:2", "10.2.0.0/16", testdb.Targets("65000:2"))
+	e.feed.Announce(at, "vpnv4", "65000:3", "10.1.3.0/24", testdb.Targets("65000:1", "65000:2"))
 	require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: at, SessionID: 1}))
-	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "ACME", Import: []string{"65000:1"}, Export: []string{}}, {Name: "OTHER", Import: []string{"65000:2"}, Export: []string{}}}))
+	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "ACME", Customer: "Acme Corp", Import: []string{"65000:1"}, Export: []string{}}, {Name: "OTHER", Customer: "Rival", Import: []string{"65000:2"}, Export: []string{}}}))
 	acme, err := e.meta.VRFByName(t.Context(), "ACME")
 	require.NoError(t, err)
 	rule := func(name, role string, groups []string, vrfs []int64) metastore.AccessRule {
@@ -277,6 +279,19 @@ func TestGroupAccess(t *testing.T) {
 
 	_, body = ask("/routes/routers?family=vpnv4&nlri=10.2.0.0/16&rd=65000:2")
 	assert.NotContains(t, body, "rr1", "routers without a route of the customer")
+
+	// A route can be in VRFs of several customers. Each learns only of their own.
+	for _, path := range []string{"/routes/destinations?q=vrf:ACME", "/routes/routers?family=vpnv4&nlri=10.1.3.0/24&rd=65000:3", "/routes/routers?address=10.1.3.1&vrf=ACME"} {
+		_, body = ask(path)
+		assert.Contains(t, body, "10.1.3.0/24", path)
+		assert.Contains(t, body, "ACME", path)
+		assert.Contains(t, body, `"vrf_count":1`, path)
+		assert.NotContains(t, body, `"vrf_count":2`, path)
+		for _, secret := range []string{"OTHER", "Rival", "Acme Corp"} {
+			assert.NotContains(t, body, secret, path)
+		}
+	}
+	assert.Contains(t, e.as(auth.Viewer, "GET", "/routes/destinations?q=10.1.3.0/24", nil).Body.String(), `"vrfs":["ACME","OTHER"],"vrf_count":2`)
 
 	// A change of the rules counts at once.
 	customer.Groups = []string{"nobody"}

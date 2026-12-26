@@ -2612,39 +2612,8 @@ export interface components {
             rds: string[];
         };
         DestinationPage: {
-            items: components["schemas"]["DestinationSummary"][];
+            items: components["schemas"]["ListedDestination"][];
             next_cursor?: string;
-        };
-        DestinationSummary: {
-            /**
-             * Format: int64
-             * @description Distinct AS paths
-             */
-            as_path_count: number;
-            /** @description Most common AS paths */
-            as_paths: string[];
-            /** Format: date-time */
-            changed_at: string;
-            family: string;
-            /**
-             * Format: int64
-             * @description Distinct next hops
-             */
-            next_hop_count: number;
-            nlri: string;
-            origin_asns: number[];
-            /**
-             * Format: int64
-             * @description Matching paths in all views
-             */
-            paths: number;
-            rd?: string;
-            route_targets: string[];
-            /**
-             * Format: int64
-             * @description Routers with a matching path
-             */
-            routers: number;
         };
         Edge: {
             /** Format: int64 */
@@ -2742,13 +2711,17 @@ export interface components {
             /** Format: int64 */
             withdraws: number;
         };
-        Fleet: {
+        FleetOut: {
             answer: components["schemas"]["Answer"];
             /** @description Most used first. More than one means routers disagree */
             exits: components["schemas"]["Place"][];
             /** @description Distinct paths in use, most used first */
             paths: components["schemas"]["PathUse"][];
             routers: components["schemas"]["Summary"][];
+            /** Format: int64 */
+            vrf_count: number;
+            /** @description VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own */
+            vrfs: components["schemas"]["Membership"][];
         };
         Group: {
             /**
@@ -2905,6 +2878,9 @@ export interface components {
         ListKindInfo: {
             items: components["schemas"]["KindInfo"][];
         };
+        ListListedRoute: {
+            items: components["schemas"]["ListedRoute"][];
+        };
         ListLocation: {
             items: components["schemas"]["Location"][];
         };
@@ -2938,9 +2914,6 @@ export interface components {
         ListPeerInfo: {
             items: components["schemas"]["PeerInfo"][];
         };
-        ListRoute: {
-            items: components["schemas"]["Route"][];
-        };
         ListSetting: {
             items: components["schemas"]["Setting"][];
         };
@@ -2955,6 +2928,141 @@ export interface components {
         };
         ListValuePoint: {
             items: components["schemas"]["ValuePoint"][];
+        };
+        ListedDestination: {
+            /**
+             * Format: int64
+             * @description Distinct AS paths
+             */
+            as_path_count: number;
+            /** @description Most common AS paths */
+            as_paths: string[];
+            /** Format: date-time */
+            changed_at: string;
+            family: string;
+            /** @description Whether some router has it in the global table */
+            global: boolean;
+            /**
+             * Format: int64
+             * @description Distinct next hops
+             */
+            next_hop_count: number;
+            /** @description The first next hops, at most three */
+            next_hops: string[];
+            nlri: string;
+            origin_asns: number[];
+            /**
+             * Format: int64
+             * @description Matching paths in all views
+             */
+            paths: number;
+            /** @description Distinguishers of VRFs that routers report over BMP and that have it, at most three */
+            peer_rds: string[];
+            rd?: string;
+            route_targets: string[];
+            /**
+             * Format: int64
+             * @description Routers with a matching path
+             */
+            routers: number;
+            /**
+             * Format: int64
+             * @description How many import it. Left out when the route does not say, as for a withdrawal
+             */
+            vrf_count?: number;
+            /** @description VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own */
+            vrfs: string[];
+        };
+        ListedRoute: {
+            aggregator?: string;
+            /** Format: int64 */
+            aigp?: number;
+            as_path: string;
+            as_path_asns: number[];
+            /** Format: int32 */
+            as_path_length: number;
+            /** Format: int32 */
+            atomic_aggregate?: number;
+            /**
+             * Format: date-time
+             * @description When the route last changed
+             */
+            changed_at: string;
+            cluster_list: string[];
+            collector: string;
+            communities: string[];
+            /** @description What its standard and large communities mean, as far as somebody explained them */
+            community_meanings?: {
+                [key: string]: string;
+            };
+            encapsulation?: string;
+            esi?: string;
+            /** Format: int32 */
+            ethernet_tag?: number;
+            /** Format: int32 */
+            evpn_type?: number;
+            ext_communities: string[];
+            family: string;
+            gateway?: string;
+            /** @description Position in the change log. Opaque and increasing */
+            id: string;
+            /** @enum {string} */
+            kind: "announce" | "withdraw";
+            /** @description MPLS labels, or VNIs when encapsulation is an overlay */
+            labels: number[];
+            large_communities: string[];
+            /** Format: int32 */
+            local_pref?: number;
+            mac?: string;
+            /** Format: int32 */
+            mac_mobility?: number;
+            /** Format: int32 */
+            mac_sticky?: number;
+            /** Format: int32 */
+            med?: number;
+            next_hop: string;
+            /** @description Route key without the route distinguisher */
+            nlri: string;
+            origin: string;
+            /** Format: int32 */
+            origin_as?: number;
+            originator_id?: string;
+            /** @description Attributes without a field of their own, explained as far as possible */
+            other_attributes: components["schemas"]["OtherAttribute"][];
+            /** Format: int32 */
+            path_id?: number;
+            peer_address: string;
+            /** Format: int32 */
+            peer_as: number;
+            peer_id: string;
+            /** @description VRF of a monitored peer (BMP) */
+            peer_rd?: string;
+            pmsi_tunnel?: string;
+            /** @description Destination prefix or host, when the route has one */
+            prefix?: string;
+            prefix_sid?: string;
+            rd?: string;
+            /** @enum {string} */
+            rib: "adj-in-pre" | "adj-in-post" | "loc-rib" | "adj-out-pre" | "adj-out-post";
+            route_targets: string[];
+            /** @description Router that told the collector */
+            router: string;
+            router_mac?: string;
+            router_name: string;
+            /** @enum {string} */
+            source: "bgp" | "bmp";
+            /**
+             * Format: date-time
+             * @description When this row was recorded
+             */
+            time: string;
+            /**
+             * Format: int64
+             * @description How many import it. Left out when the route does not say, as for a withdrawal
+             */
+            vrf_count?: number;
+            /** @description VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own */
+            vrfs: string[];
         };
         "Load-public-as-namesRequest": {
             /** @description Such as the asn.txt that RIPE NCC publishes */
@@ -3080,6 +3188,14 @@ export interface components {
             route_targets: string[];
             /** Format: int64 */
             routes: number;
+        };
+        Membership: {
+            customer?: string;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description The route target that the VRF imports */
+            target: string;
         };
         Moment: {
             as_path: string;
@@ -4007,7 +4123,7 @@ export interface components {
             time: string;
         };
         RoutePage: {
-            items: components["schemas"]["Route"][];
+            items: components["schemas"]["ListedRoute"][];
             next_cursor?: string;
         };
         RouterLocation: {
@@ -8293,7 +8409,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListRoute"];
+                    "application/json": components["schemas"]["ListListedRoute"];
                 };
             };
             /** @description Unauthorized */
@@ -11676,7 +11792,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Fleet"];
+                    "application/json": components["schemas"]["FleetOut"];
                 };
             };
             /** @description Unauthorized */

@@ -24,6 +24,7 @@ The operations that answer most questions:
 - `GET /api/v1/peers`: routers and their sessions
 
 Add `vrf=NAME` to look inside a VRF, and `at=TIME` to look at the past. Times are RFC 3339, such as 2026-01-31T14:00:00Z.
+Lists name in `vrfs` the VRFs of the catalog that import a route, at most three, and count them in `vrf_count`.
 
 ## Search terms
 

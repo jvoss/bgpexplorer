@@ -8,12 +8,13 @@ export type Exit = Schemas["Exit"] & {
   /** Set when exits are grouped by the router they are on: where each of them goes. */
   leaves?: Schemas["Exit"][];
 };
-export type Fleet = Omit<Schemas["Fleet"], "exits"> & { exits: Place[] };
+export type Fleet = Omit<Schemas["FleetOut"], "exits"> & { exits: Place[] };
 export type Summary = Schemas["Summary"];
 export type Place = Schemas["Place"] & Pick<Exit, "leaves">;
 export type Mark = Schemas["Mark"];
 export type Moment = Schemas["Moment"];
-export type Found = Schemas["DestinationSummary"];
+export type Found = Schemas["ListedDestination"];
+export type ListedRoute = Schemas["ListedRoute"];
 export type Destination = Schemas["Destination"];
 export type Anomaly = Schemas["Anomaly"];
 export type Peer = Schemas["PeerInfo"];

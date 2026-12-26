@@ -47,6 +47,10 @@ explains any others.
 `GET /theme` gives the colors of the site to anybody. Administrators change them
 with `PUT /theme`, or without colors go back to the default.
 
+Lists of routes, destinations and changes say in `vrfs` which VRFs of the
+catalog import a route, at most three, and in `vrf_count` how many do. Limited
+accounts learn only of their own.
+
 Other systems can also write: VRFs (`/vrfs/import`), AS names, community
 meanings, peers, monitors, and [planned maintenance](MONITORING.md).
 
