@@ -100,6 +100,10 @@ Behind a proxy that ends TLS, leave out the web certificate, set
 `BGPX_PUBLIC_URL=https://bgp.example.net`, and name the proxy in `BGPX_TRUSTED_PROXIES`, so that limits apply to the real client. The
 proxy must not buffer `/api/v1/stream`, which carries the live updates.
 
+Under **Administration**, **Theme**, choose the colors that everyone sees. Five
+themes are ready, and each color can be changed. The page warns when words would
+be hard to read.
+
 PgBouncer works only in session mode, because the server uses `LISTEN` and
 advisory locks.
 

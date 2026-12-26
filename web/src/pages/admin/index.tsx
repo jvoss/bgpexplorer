@@ -10,6 +10,7 @@ import { OutsideSources } from "./OutsideSources";
 import { People } from "./People";
 import { AccessRules } from "./Rules";
 import { ServerSettings } from "./ServerSettings";
+import { Theme } from "./Theme";
 
 const PARTS: Record<string, [name: string, page: ComponentType]> = {
   people: ["People", People],
@@ -18,6 +19,7 @@ const PARTS: Record<string, [name: string, page: ComponentType]> = {
   keys: ["API keys", Keys],
   sources: ["Outside sources", OutsideSources],
   netbox: ["NetBox", NetBox],
+  theme: ["Theme", Theme],
   server: ["Server settings", ServerSettings],
   audit: ["Audit log", Audit],
 };
