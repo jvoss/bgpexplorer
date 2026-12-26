@@ -20,6 +20,7 @@ type Summary struct {
 	Exit      int       `json:"exit" doc:"Index into exits"`
 	Path      int       `json:"path" doc:"Index into paths, or -1"`
 	NextHop   string    `json:"next_hop,omitempty" doc:"Next hop of its path, which routers with the same path need not share"`
+	Clusters  []string  `json:"clusters,omitempty" doc:"Clusters of the route reflectors that passed its path on, the last one first. Routers with the same path need not share them"`
 	Via       []string  `json:"via" doc:"Routers passed on the way to the exit, which comes last"`
 	Paths     int       `json:"paths" doc:"Paths in use. More than one means multipath"`
 	Also      []Use     `json:"also,omitempty" doc:"The other paths in use, when the router shares traffic over several. Via and exit follow the first"`
@@ -63,8 +64,11 @@ type Answer struct {
 
 // Point is one thing worth knowing.
 type Point struct {
-	Tone string `json:"tone" enum:"critical,warning,good,info"`
-	Text string `json:"text"`
+	Tone   string `json:"tone" enum:"critical,warning,good,info"`
+	Text   string `json:"text"`
+	Topic  string `json:"topic,omitempty" enum:"stability,origin" doc:"What the point is about, when it belongs into every summary"`
+	Brief  string `json:"brief,omitempty" doc:"The point in a few words. Only with a topic"`
+	Detail string `json:"detail,omitempty" doc:"What the brief leaves out, in one line"`
 }
 
 func pathKey(r *routestore.Route) string {
@@ -115,7 +119,7 @@ func (r *Result) Fleet() Fleet {
 				s.Also = append(s.Also, Use{n, v.Selected[j].NextHop})
 				continue
 			}
-			s.Path, s.NextHop = n, v.Selected[0].NextHop
+			s.Path, s.NextHop, s.Clusters = n, v.Selected[0].NextHop, v.Selected[0].ClusterList
 			if !slices.Contains(f.Paths[n].Exits, s.Exit) {
 				f.Paths[n].Exits = append(f.Paths[n].Exits, s.Exit)
 			}

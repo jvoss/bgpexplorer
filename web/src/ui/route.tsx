@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ASName, call, client, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
@@ -62,6 +62,50 @@ export function Community({ of }: { of: string }) {
   );
 }
 
+/** What the communities of a route say, those with a known meaning first. The rest is one click away. */
+export function Communities({ of: r, most = 4 }: { of: Route; most?: number }) {
+  const [all, setAll] = useState(false);
+  const known = (c: string) => Number((r.community_meanings?.[c] ?? "") === "");
+  const list = [...r.communities, ...r.large_communities].toSorted((a, b) => known(a) - known(b));
+  const rest = list.length - most;
+  if (list.length === 0) return null;
+  return (
+    <ul className="bare meanings">
+      {(all || rest === 1 ? list : list.slice(0, most)).map((c) => (
+        <li key={c}>
+          <Meaning of={c} />
+        </li>
+      ))}
+      {!all && rest > 1 && (
+        <li>
+          <button type="button" className="link" onClick={() => setAll(true)}>
+            {rest} more
+          </button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/** The meaning before the number, for places where people skim. */
+function Meaning({ of }: { of: string }) {
+  const text = useCommunity(of);
+  if (text === "")
+    return (
+      <span className="addr">
+        <Find q={`community:${of}`}>{of}</Find>
+      </span>
+    );
+  return (
+    <>
+      {text}{" "}
+      <span className="hint addr">
+        <Find q={`community:${of}`}>{of}</Find>
+      </span>
+    </>
+  );
+}
+
 function asTitle(n: ASName | undefined): string | undefined {
   if (n === undefined || n.name === "") return undefined;
   return [n.name, n.description, n.public === undefined ? "" : `public name ${n.public}`].filter(Boolean).join(", ");
@@ -83,6 +127,15 @@ function Networks({ asns }: { asns: number[] }) {
   const label = useASLabels(once);
   const named = once.map(label);
   return named.every((x) => x.startsWith("AS")) ? null : <>{named.join(", then ")}</>;
+}
+
+/** How long a path is, and how much of that is only repetition. */
+function lengthOf(r: Route): string {
+  const networks = r.as_path_asns.filter((n, i) => n !== r.as_path_asns[i - 1]).length;
+  const repeats = r.as_path_asns.length - networks;
+  return repeats === 0
+    ? `Length ${r.as_path_length}`
+    : `Length ${r.as_path_length}: ${plural(networks, "network")}, and ${plural(repeats, "repeat")} to look farther away`;
 }
 
 export function ASPath({ route }: { route: Pick<Route, "as_path" | "as_path_asns"> }) {
@@ -210,7 +263,7 @@ export function Anatomy({ route: r, whole = false }: { route: Route; whole?: boo
             help={
               r.as_path_length > 0 ? (
                 <>
-                  Length {r.as_path_length}. <Networks asns={r.as_path_asns} />
+                  {lengthOf(r)}. <Networks asns={r.as_path_asns} />
                 </>
               ) : undefined
             }

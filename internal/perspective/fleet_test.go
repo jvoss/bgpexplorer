@@ -13,6 +13,19 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 )
 
+func TestRoutersOfOnePathKeepTheirClusters(t *testing.T) {
+	peers := []metastore.Peer{peer("a", "10.0.0.1"), peer("b", "10.0.0.2")}
+	res := perspective.Build([]routestore.Route{
+		route("a", "10.0.0.1", "10.9.0.0/24", "10.0.0.1", nil),
+		route("b", "10.0.0.2", "10.9.0.0/24", "10.0.0.1", nil, func(r *routestore.Route) { r.ClusterList = []string{"10.0.0.9"} }),
+	}, peers)
+	f := res.Fleet()
+	require.Len(t, f.Paths, 1)
+	for _, r := range f.Routers {
+		assert.Equal(t, r.Router == "b", len(r.Clusters) == 1, r.Router)
+	}
+}
+
 func TestFleet(t *testing.T) {
 	const sites, each = 20, 20
 	var peers []metastore.Peer

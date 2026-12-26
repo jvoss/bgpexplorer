@@ -11,7 +11,16 @@ const ENDS = 2;
  * An AS path in a table. However long it is, it keeps to its column: the rest
  * opens in place. A page about one route shows the whole path instead.
  */
-export function PathCell({ path, more = 0 }: { path: string; more?: number }) {
+export function PathCell({
+  path,
+  more = 0,
+  plain = false,
+}: {
+  path: string;
+  more?: number;
+  /** Inside something that is pressed itself: no links, nothing to open. */
+  plain?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const all = runs(path);
   const folds = all.length > WHOLE;
@@ -19,7 +28,9 @@ export function PathCell({ path, more = 0 }: { path: string; more?: number }) {
   const one = (from: number, to?: number) =>
     all.slice(from, to).map((r, i) => (
       <span key={from + i} className="hop">
-        {r.text.split(/(\d+)/).map((part, n) => (/^\d+$/.test(part) ? <Step key={n} n={Number(part)} /> : part))}
+        {r.text
+          .split(/(\d+)/)
+          .map((part, n) => (/^\d+$/.test(part) && !plain ? <Step key={n} n={Number(part)} /> : part))}
         {r.times > 1 && <span className="times">×{r.times}</span>}
       </span>
     ));
@@ -33,17 +44,23 @@ export function PathCell({ path, more = 0 }: { path: string; more?: number }) {
             {folds && !open ? (
               <>
                 {one(0, ENDS)}
-                <span className="hop">
-                  <button
-                    type="button"
-                    className="link"
-                    aria-label={`Show ${rest} more networks`}
-                    title={path}
-                    onClick={() => setOpen(true)}
-                  >
+                {plain ? (
+                  <span className="hop quiet" title={path}>
                     +{rest}
-                  </button>
-                </span>
+                  </span>
+                ) : (
+                  <span className="hop">
+                    <button
+                      type="button"
+                      className="link"
+                      aria-label={`Show ${rest} more networks`}
+                      title={path}
+                      onClick={() => setOpen(true)}
+                    >
+                      +{rest}
+                    </button>
+                  </span>
+                )}
                 {one(all.length - ENDS)}
               </>
             ) : (

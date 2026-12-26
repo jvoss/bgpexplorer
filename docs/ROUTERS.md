@@ -282,6 +282,12 @@ A location is a name that several routers can share. It is found in this order:
 A router without a location works like any other. It is only missing from views
 by location. `location:Frankfurt` in the search shows what is there.
 
+The page of a route lists locations first, those whose routers differ on top.
+That is a hint to look, not a fault. As long as no router has a location, the page
+lists paths instead. Under "Locations" it then offers to group routers by the
+beginning of their names, such as `fra` of `fra-pe1`. That is a guess for this
+visit only, and is not saved.
+
 ## Other addresses of a router
 
 Next hops are often loopbacks. Routers behind a BGP or BMP session usually tell

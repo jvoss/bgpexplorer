@@ -107,6 +107,12 @@ func (s *Server) answer(ctx context.Context, in *ViewsInput, f *perspective.Flee
 	return nil
 }
 
+// on makes a point part of the summary of a route.
+func on(p perspective.Point, topic, brief, detail string) perspective.Point {
+	p.Topic, p.Brief, p.Detail = topic, brief, detail
+	return p
+}
+
 func point(tone, format string, args ...any) perspective.Point {
 	return perspective.Point{Tone: tone, Text: fmt.Sprintf(format, args...)}
 }
@@ -158,18 +164,21 @@ func (s *Server) provenance(ctx context.Context, f *perspective.Fleet, origins [
 			continue
 		}
 		if r.OriginAS == 0 {
-			ps = append(ps, point("info", "%s comes from inside your network.", cmp.Or(r.Prefix, r.NLRI)))
+			ps = append(ps, on(point("info", "%s comes from inside your network.", cmp.Or(r.Prefix, r.NLRI)), "origin", "Your network", "It has no AS path"))
 			continue
 		}
-		p := point("info", "%s is announced by %s.", cmp.Or(r.Prefix, r.NLRI), as(r.OriginAS))
+		p := on(point("info", "%s is announced by %s.", cmp.Or(r.Prefix, r.NLRI), as(r.OriginAS)), "origin", as(r.OriginAS), "")
 		if internet := r.RD == "" && strings.HasSuffix(r.Family, "-unicast"); internet && !off["rpki-invalid"] {
 			switch s.origin(r).State {
 			case rpki.Valid:
 				p.Tone, p.Text = "good", p.Text+" The owner of the prefix authorized that (RPKI valid)."
+				p.Detail = "RPKI valid"
 			case rpki.Invalid:
 				p.Tone, p.Text = "critical", p.Text+" The owner of the prefix did not authorize that (RPKI invalid)."
+				p.Detail = "RPKI invalid: the owner did not authorize it"
 			case rpki.NotFound:
 				p.Text += " The owner of the prefix published nothing about who may (no ROA)."
+				p.Detail = "No ROA covers it"
 			case rpki.Unknown: // No RPKI data here.
 			}
 		}
@@ -206,6 +215,12 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 		}
 		filter.Families, filter.NLRI = globalTables, p.Masked().String()
 	}
+	if in.Location != "" { // What happens elsewhere says nothing about the routers here.
+		var err error
+		if filter.Routers, err = s.meta.RoutersAt(ctx, in.Location); err != nil || len(filter.Routers) == 0 {
+			return nil, err
+		}
+	}
 	confine(ctx, filter)
 	to := in.At
 	if to.IsZero() {
@@ -228,7 +243,7 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 		if since.IsZero() {
 			return nil, nil
 		}
-		return []perspective.Point{point("good", "Stable: no change since %s.", moment(since))}, nil
+		return []perspective.Point{on(point("good", "Stable: no change since %s.", moment(since)), "stability", "Stable", "No change since "+moment(since))}, nil
 	}
 	m := &ms[0]
 	what := "a path was announced, AS path " + cmp.Or(m.ASPath, "empty")
@@ -236,13 +251,14 @@ func (s *Server) recent(ctx context.Context, in *ViewsInput, f *perspective.Flee
 		what = "a path was withdrawn"
 	}
 	last := fmt.Sprintf("The last change was at %s: %s, on %s.", moment(m.Time), what, some(m.Names, int(m.Routers), 3)) //nolint:gosec // a count of routers
+	latest := "Last at " + moment(m.Time)
 	switch {
 	case len(ms) >= restless:
-		return []perspective.Point{point("warning", "Unstable: it changed %d times or more in 24 hours. %s", len(ms), last)}, nil
+		return []perspective.Point{on(point("warning", "Unstable: it changed %d times or more in 24 hours. %s", len(ms), last), "stability", "Unstable", fmt.Sprintf("%d changes or more in 24 hours. %s", len(ms), latest))}, nil
 	case len(ms) == 1:
-		return []perspective.Point{point("info", "One change in 24 hours. %s", last)}, nil
+		return []perspective.Point{on(point("info", "One change in 24 hours. %s", last), "stability", "One change in 24 hours", latest)}, nil
 	}
-	return []perspective.Point{point("info", "%d changes in 24 hours. %s", len(ms), last)}, nil
+	return []perspective.Point{on(point("info", "%d changes in 24 hours. %s", len(ms), last), "stability", fmt.Sprintf("%d changes in 24 hours", len(ms)), latest)}, nil
 }
 
 // owners names the VRFs that a VPN route belongs to.

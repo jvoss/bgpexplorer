@@ -4169,6 +4169,12 @@ components:
     Point:
       additionalProperties: false
       properties:
+        brief:
+          description: The point in a few words. Only with a topic
+          type: string
+        detail:
+          description: What the brief leaves out, in one line
+          type: string
         text:
           type: string
         tone:
@@ -4177,6 +4183,12 @@ components:
             - warning
             - good
             - info
+          type: string
+        topic:
+          description: What the point is about, when it belongs into every summary
+          enum:
+            - stability
+            - origin
           type: string
       required:
         - tone
@@ -5000,6 +5012,11 @@ components:
         changed_at:
           format: date-time
           type: string
+        clusters:
+          description: Clusters of the route reflectors that passed its path on, the last one first. Routers with the same path need not share them
+          items:
+            type: string
+          type: array
         exit:
           description: Index into exits
           format: int64

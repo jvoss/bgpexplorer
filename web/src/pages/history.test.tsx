@@ -99,9 +99,16 @@ describe("the history of a route", () => {
   });
   test("of one router asks the server for it, and has all attributes", async () => {
     on("GET /routes/versions", { items: story() });
-    on("GET /search/suggestions", { items: [{ kind: "router", term: "router:ber-pe1", name: "ber-pe1", hint: "" }] });
+    // One name begins like the other, and nobody means the short one while typing the long one.
+    on("GET /search/suggestions", {
+      items: ["ber-pe", "ber-pe1"].map((name) => ({ kind: "router", term: `router:${name}`, name, hint: "" })),
+    });
     const { user, url } = await open(URL_);
     await fill(user, "Router", "ber-pe1");
+    expect(screen.getByLabelText("Router")).toHaveFocus();
+    expect(screen.getByLabelText("Router")).toHaveValue("ber-pe1");
+    expect(url()).not.toContain("router=");
+    await user.click(await screen.findByRole("option", { name: "ber-pe1" }));
     await waitFor(() => expect(url()).toContain("router=ber-pe1"));
     await waitFor(() => expect(asked().at(-1)?.query.get("router")).toBe("ber-pe1"));
     expect(sent.findLast((s) => s.path === "/search/suggestions")?.query.get("q")).toMatch(/^router:/);
@@ -112,7 +119,8 @@ describe("the history of a route", () => {
     );
     await user.click(within(some(back)).getByText("Every attribute after this change"));
     expect(await within(some(back)).findByText("Next hop")).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Router"));
+    await user.click(screen.getByLabelText("Router"));
+    await user.click(await screen.findByRole("option", { name: "All routers" }));
     await waitFor(() => expect(url()).not.toContain("router="));
   });
   test("says whose table changed", async () => {

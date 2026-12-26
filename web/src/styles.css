@@ -1614,14 +1614,216 @@ button.opens {
   white-space: nowrap;
 }
 .has-it td {
-  padding-inline: 0.625rem;
+  vertical-align: top;
+  padding-inline: 0.5rem;
 }
 .has-it .path-cell {
-  width: 10rem;
+  width: 8.75rem;
 }
-.has-it td[data-head="Leaves through"] {
+/* Beside the details there is little room, and when it changed must stay in sight. */
+@media (min-width: 75rem) and (max-width: 90rem) {
+  .has-it .path-cell {
+    width: 6.75rem;
+  }
+  .has-it td[data-head="Leaves through"] {
+    min-width: 0;
+  }
+  .has-it th,
+  .has-it td {
+    padding-inline: 0.5rem;
+  }
+}
+.has-it .head .actions {
+  flex-wrap: nowrap;
+}
+.has-it td[data-head="Leaves through"],
+.has-it td[data-head="Communities"] {
   min-width: 9rem;
   white-space: normal;
+}
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.views + .split {
+  margin-top: 0.75rem;
+}
+.group-of {
+  display: flex;
+  gap: 0.25rem;
+}
+.group-of .status {
+  font-size: 0.8125rem;
+}
+.fold {
+  flex: none;
+  width: 1.5rem;
+}
+button.fold {
+  justify-content: center;
+  height: 1.5rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--soft);
+}
+.fold svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  transition: rotate 0.15s;
+}
+.fold[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.member-of {
+  margin-left: 1.75rem;
+}
+.ways-of > div + div {
+  margin-top: 0.375rem;
+}
+.bare {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.meanings li {
+  font-family: "Mona Sans Variable", system-ui, sans-serif;
+  font-size: 0.8125rem;
+}
+
+/* The answer at a glance */
+.strip {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.strip > section {
+  padding: 0.75rem 1.125rem;
+  border-bottom: 1px solid var(--line);
+}
+.strip .timeline {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.strip .status svg {
+  align-self: start;
+  margin-top: 0.1875em;
+}
+.strip-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem 1.5rem;
+  padding: 0.875rem 1.125rem;
+}
+.strip-cells > section > * + * {
+  margin-top: 0.25rem;
+}
+.strip-cells .verdict {
+  font-size: 1rem;
+}
+
+/* One of many names */
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.pick label {
+  white-space: nowrap;
+}
+.pick-box {
+  position: relative;
+  flex: 1;
+  min-width: 11rem;
+}
+.pick-box input {
+  width: 100%;
+}
+.pick .suggestions {
+  min-width: 15rem;
+  font-weight: 400;
+}
+
+/* Routers side by side */
+.inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.why {
+  padding: 0.625rem 0.875rem;
+  background: var(--hover);
+  border-radius: 6px;
+}
+.why p + p {
+  margin-top: 0.375rem;
+}
+.sides-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+.value .hint,
+.differences .hint {
+  font-family: "Mona Sans Variable", system-ui, sans-serif;
+}
+.sides {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.sides :is(th, td) {
+  padding: 0.4375rem 0.625rem 0.4375rem 0;
+  border-top: 1px solid var(--hair);
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sides thead :is(th, td) {
+  border-top: 0;
+}
+.sides tr > :first-child {
+  width: 6.5rem;
+}
+.sides tbody th {
+  font-weight: 400;
+  color: var(--soft);
+}
+.sides .differs th {
+  font-weight: 600;
+  color: var(--text);
+}
+.sides .path-cell {
+  width: auto;
+  max-width: 100%;
+}
+.sides .alone {
+  font-weight: 600;
+}
+.sides .pick-box {
+  min-width: 0;
+}
+.sides .suggestions {
+  font-size: 0.875rem;
+  font-stretch: 100%;
+  left: auto;
+  right: 0;
+}
+.as-text {
+  overflow-x: auto;
+  padding: 0.75rem 0.875rem;
+  background: var(--hover);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
 }
 
 /* Home */
@@ -2624,6 +2826,7 @@ kbd {
 .panel .table {
   margin-inline: -1rem;
 }
+.inspector > * + *,
 .inspector > div > * + *,
 .inspector section > * + * {
   margin-top: 0.75rem;
@@ -2880,7 +3083,7 @@ main > .columns > section {
 }
 @media (min-width: 75rem) {
   .split {
-    grid-template-columns: minmax(0, 1fr) clamp(21rem, 30vw, 27rem);
+    grid-template-columns: minmax(0, 1fr) clamp(24rem, 32vw, 34rem);
   }
   .inspector {
     position: sticky;

@@ -1,17 +1,20 @@
 import { Addr } from "./NetBox";
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { call, client, query, type Route, type View } from "../lib/api";
+import { call, client, query, type Route, type Summary, type View } from "../lib/api";
+import { useState } from "react";
 import { useASLabels } from "../lib/asnames";
 import { BASIS, follow } from "../lib/bgp";
 import { ago } from "../lib/format";
 import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
 import { fields } from "../lib/versions";
-import { Load, Notice, Status } from "./base";
+import { showBGP } from "../lib/showbgp";
+import { Choice, Copy, Load, Notice, Status } from "./base";
 import { Differences } from "./Differences";
 import { Anatomy, AS, ASPath } from "./route";
 import { Trace } from "./Trace";
+import { Versus } from "./Versus";
 
 export interface Destination {
   address?: string | undefined;
@@ -39,7 +42,9 @@ export function Inspector({
   router,
   at,
   whole = false,
-  unasked = false,
+  routers,
+  other,
+  onOther,
   onSelect,
 }: {
   target: Destination;
@@ -47,12 +52,17 @@ export function Inspector({
   at: string | undefined;
   /** With all attributes open, where the router is what the page is about. */
   whole?: boolean;
-  /** The page picked this router, because nobody has chosen one. */
-  unasked?: boolean;
+  /** The routers it can be compared with. */
+  routers: Summary[];
+  /** Which one it is compared with, where the address of the page says so. */
+  other?: string | undefined;
+  onOther?: (router: string | undefined) => void;
   /** Draws the way of the traffic, on which another router can be chosen. */
   onSelect?: (router: string) => void;
 }) {
   const view = useQuery(routerQuery(target, router, at));
+  const [own, setOwn] = useState<string>();
+  const [as, setAs] = useState<"details" | "text" | "compare">(other === undefined ? "details" : "compare");
   // Once, like the page around it: what this router has now.
   const now = useQuery({
     queryKey: ["now", "router", target, router],
@@ -64,8 +74,45 @@ export function Inspector({
   const current = at === undefined || view.data?.router !== router ? undefined : now.data;
   return (
     <aside className={whole ? "inspector whole" : "inspector"} aria-label={`Router ${router}`}>
-      {unasked && <p className="hint">You have not chosen a router, so this is one of them. Choose any in the list.</p>}
-      <Load of={view}>{(v) => <Decision view={v} now={current} whole={whole} onSelect={onSelect} />}</Load>
+      <Load of={view}>
+        {(v) => (
+          <>
+            <div className="inspector-head">
+              <div>
+                <h2>{v.router}</h2>
+                <p className="hint">{[v.location, v.addresses[0]].filter(Boolean).join(", ")}</p>
+              </div>
+              <Choice
+                label="Show as"
+                value={as}
+                options={[
+                  ["details", "Details"],
+                  ["text", "Text"],
+                  ...(routers.length > 1 ? [["compare", "Compare"] as const] : []),
+                ]}
+                onChange={setAs}
+              />
+            </div>
+            {as === "compare" ? (
+              <Versus
+                target={target}
+                view={v}
+                at={at}
+                routers={routers}
+                other={onOther === undefined ? own : other}
+                onOther={onOther ?? setOwn}
+              />
+            ) : as === "text" ? (
+              <>
+                <pre className="as-text">{showBGP(v, at)}</pre>
+                <Copy text={() => showBGP(v, at)}>Copy text</Copy>
+              </>
+            ) : (
+              <Decision view={v} now={current} whole={whole} onSelect={onSelect} />
+            )}
+          </>
+        )}
+      </Load>
     </aside>
   );
 }
@@ -117,10 +164,6 @@ function Decision({ view, now, whole, onSelect }: DecisionProps) {
   const received = view.candidates.length > 1 || view.candidates.some((c) => c.route.source === "bmp");
   return (
     <>
-      <div>
-        <h2>{view.router}</h2>
-        <p className="hint">{[view.location, view.addresses[0]].filter(Boolean).join(", ")}</p>
-      </div>
       {!view.up && <Notice tone="warning">The session with this router is down. This is the last known state.</Notice>}
       {now !== undefined && <Since then={route} now={now.selected[0]} />}
       {full && route !== undefined && (

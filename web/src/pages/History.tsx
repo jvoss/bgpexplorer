@@ -1,12 +1,13 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { call, client, query } from "../lib/api";
 import { familyName, RIBS, routeName } from "../lib/bgp";
 import { clock, count, day, lasting, plural, stamp } from "../lib/format";
 import { AGAIN, counts, read, received, tagsOf, type Version } from "../lib/versions";
-import { Choice, Empty, Field, Load, Status } from "../ui/base";
+import { Choice, Empty, Load, Status } from "../ui/base";
 import { Differences } from "../ui/Differences";
+import { Pick } from "../ui/Pick";
 import { Anatomy } from "../ui/route";
 import { useNames } from "../ui/Suggest";
 import { TableTag } from "../ui/TableTag";
@@ -76,7 +77,7 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
         <h2>What changed{router !== undefined && ` on ${router}`}</h2>
         <div className="toolbar history-tools">
           <Choice label="Time span" value={span} options={SPANS} onChange={(v) => to({ span: v })} />
-          <RouterField key={router} value={router} onChange={(r) => to({ router: r })} />
+          <RouterField value={router} onChange={(r) => to({ router: r })} />
         </div>
         {(tags.length > 0 || field !== undefined) && (
           <div className="toolbar" role="group" aria-label="Only changes of">
@@ -133,39 +134,24 @@ interface RouterFieldProps {
 }
 
 function RouterField({ value, onChange }: RouterFieldProps) {
-  const [text, setText] = useState(value ?? "");
-  const list = useId();
+  const [text, setText] = useState("");
   const names = useNames("router", text);
+  const typed = text.trim();
+  // A router that is gone has a history too, but nobody suggests it.
+  const options = [
+    ...names.map((name) => ({ name })),
+    ...(typed === "" || names.includes(typed) ? [] : [{ name: typed, hint: "Exactly this name" }]),
+  ];
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        onChange(text.trim() || undefined);
-      }}
-    >
-      <Field label="Router">
-        {(id) => (
-          <input
-            id={id}
-            type="search"
-            list={list}
-            placeholder="All routers"
-            value={text}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(e) => {
-              setText(e.target.value);
-              if (e.target.value === "" || names.includes(e.target.value)) onChange(e.target.value || undefined);
-            }}
-          />
-        )}
-      </Field>
-      <datalist id={list}>
-        {names.map((n) => (
-          <option key={n} value={n} />
-        ))}
-      </datalist>
-    </form>
+    <Pick
+      label="Router"
+      placeholder="All routers"
+      value={value}
+      options={options}
+      text={text}
+      onText={setText}
+      onPick={onChange}
+    />
   );
 }
 

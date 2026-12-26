@@ -4127,9 +4127,18 @@ export interface components {
             synced_at?: string;
         };
         Point: {
+            /** @description The point in a few words. Only with a topic */
+            brief?: string;
+            /** @description What the brief leaves out, in one line */
+            detail?: string;
             text: string;
             /** @enum {string} */
             tone: "critical" | "warning" | "good" | "info";
+            /**
+             * @description What the point is about, when it belongs into every summary
+             * @enum {string}
+             */
+            topic?: "stability" | "origin";
         };
         PublicAS: {
             facts: components["schemas"]["PublicFact"][];
@@ -4496,6 +4505,8 @@ export interface components {
             basis: "loc-rib" | "advertised" | "estimated" | "none";
             /** Format: date-time */
             changed_at: string;
+            /** @description Clusters of the route reflectors that passed its path on, the last one first. Routers with the same path need not share them */
+            clusters?: string[];
             /**
              * Format: int64
              * @description Index into exits

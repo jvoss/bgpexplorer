@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -183,4 +184,31 @@ func TestAnswer(t *testing.T) {
 	text, _ = ask("address=50.0.0.1")
 	assert.Contains(t, text, "comes from inside your network")
 	assert.Contains(t, text, "Stable: no change since")
+}
+
+func TestAnswerFromOneLocation(t *testing.T) {
+	e := setup(t)
+	e.fleet()
+	now := time.Now()
+	for i, r := range []struct{ name, location string }{{"rr1", "Berlin"}, {"rr2", "Oslo"}} {
+		addr := fmt.Sprintf("10.0.0.%d", i+1)
+		require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: r.name, Source: "bmp", Router: addr, RouterName: r.name, Location: r.location, Address: addr, ASN: 65000, RIB: "loc-rib", Families: []string{v4}, Since: now, SessionID: 2}))
+		e.feed.Peer = &pb.Peer{Id: r.name, Source: "bmp", Router: addr, RouterName: r.name, Address: addr, Asn: 65000, SessionId: 2, Rib: "loc-rib"}
+		e.feed.Announce(now.Add(-50*time.Hour), v4, "", "60.0.0.0/8", testdb.Path("65003", 65003))
+	}
+	e.feed.Announce(now.Add(-time.Minute), v4, "", "60.0.0.0/8", testdb.Path("65004", 65004))
+	summary := func(location string) map[string]perspective.Point {
+		by := map[string]perspective.Point{}
+		for _, p := range get[perspective.Fleet](e, "/routes/routers?address=60.0.0.1&location="+location).Answer.Points {
+			if p.Topic != "" {
+				by[p.Topic] = p
+			}
+		}
+		return by
+	}
+	assert.Equal(t, "Stable", summary("berlin")["stability"].Brief, "it moved elsewhere")
+	assert.Equal(t, "One change in 24 hours", summary("Oslo")["stability"].Brief)
+	assert.Contains(t, summary("Oslo")["stability"].Detail, "Last at ")
+	assert.Equal(t, "One change in 24 hours", summary("")["stability"].Brief)
+	assert.Equal(t, "Private use (AS65003)", summary("berlin")["origin"].Brief)
 }

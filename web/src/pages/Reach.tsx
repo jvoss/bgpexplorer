@@ -5,12 +5,12 @@ import { call, client, type Fleet, query } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
 import { byEgress, neighbors, routeName } from "../lib/bgp";
 import { ago } from "../lib/format";
+import { byLocation, byPath, type Group, type Grouping, guess, inside, located } from "../lib/groups";
 import { timed } from "../lib/live";
 import { useMedia } from "../lib/media";
 import { ours } from "../lib/outside";
 import { useAccess } from "../lib/session";
 import { Choice, Dialog, Empty, Load, Notice, Table } from "../ui/base";
-import { Compare } from "../ui/Compare";
 import { useExitColors } from "../ui/exits";
 import { Icon } from "../ui/Icon";
 import { byWeight, Points } from "../ui/Points";
@@ -22,15 +22,16 @@ import { Find, RouteLink } from "../ui/route";
 import { Strands } from "../ui/Strands";
 import { TableTag } from "../ui/TableTag";
 import { named } from "../ui/Ways";
+import { LocationDetails, PathDetails } from "./reach/Details";
 import { Head, Membership } from "./reach/Head";
 import { History } from "./reach/History";
-import { Paths } from "./reach/Paths";
 import { Routers } from "./reach/Routers";
 import { moved } from "./reach/Since";
-import { InWords, Matched } from "./reach/Words";
+import { Strip } from "./reach/Strip";
 
 /** Too narrow for the details beside the list. The stylesheet uses the same width. */
 const STACKED = "(max-width: 74.99rem)";
+const groupings: Grouping[] = ["location", "path", "router", "map"];
 /** Up to this many routers get a strand and a name each. */
 const FEW = 12;
 
@@ -98,52 +99,60 @@ export function Reach() {
   );
 }
 
-function Answer({
-  of,
-  target,
-  location,
-  router,
-  at,
-  children,
-}: {
+interface AnswerProps {
   of: Fleet;
   target: Destination;
   location: string | undefined;
   router: string | undefined;
   at: string | undefined;
-  /** Stands with the answer in words. */
+  /** How the internet sees it. */
   children: ReactNode;
-}) {
+}
+
+function Answer({ of, target, location, router, at, children }: AnswerProps) {
   const navigate = useNavigate({ from: "/reach" });
+  const { by: asked, pick, with: other } = useSearch({ from: "/reach" });
   const { history } = useAccess();
-  const [group, setGroup] = useState<"exit" | "egress">("exit");
-  const shownAs = group === "egress" ? byEgress(of) : of;
-  const color = useExitColors(shownAs.exits);
+  const by = groupings.find((g) => g === asked) ?? (located(of) ? "location" : "path");
+  const [ends, setEnds] = useState<"exit" | "egress">("exit");
   const [exit, setExit] = useState<number>();
+  // Names are only a guess at places, so nobody sees it before they ask for it.
+  const [guessed, setGuessed] = useState(false);
+  // The list says which router an exit is on. Only its way from the map keeps the groups of the map.
+  const listed = ends === "egress" && (by === "map" || exit !== undefined) ? byEgress(of) : of;
+  const color = useExitColors(listed.exits);
   const routed = of.exits.some((e) => e.kind !== "no-route");
-  const origin = of.paths[0]?.route;
   const chosen = named(of, router);
+  const guesses = located(of) ? undefined : guess(listed);
+  const groups =
+    by === "path" ? byPath(listed) : by !== "location" ? [] : guessed && guesses ? guesses : byLocation(listed);
+  // Until somebody chooses, the details are about the first of the list.
+  const group = chosen === undefined ? (groups.find((g) => g.key === pick) ?? groups[0]) : undefined;
+  const lone = by === "location" && group?.routers.length === 1 ? group.routers[0]?.router : undefined;
   const shown =
-    of.routers.find((r) => r.router === chosen) ??
-    of.routers.find((r) => r.trouble !== undefined && r.basis !== "none") ??
-    of.routers.find((r) => r.basis === "loc-rib") ??
-    of.routers.find((r) => r.basis !== "none");
+    chosen ??
+    lone ??
+    (
+      of.routers.find((r) => r.trouble !== undefined && r.basis !== "none") ??
+      of.routers.find((r) => r.basis === "loc-rib") ??
+      of.routers.find((r) => r.basis !== "none")
+    )?.router;
   const narrow = useMedia(STACKED);
   const top = useRef<HTMLDivElement>(null);
-  const select = (r: string | undefined) =>
+  const go = (to: { router?: string | undefined; pick?: string | undefined; with?: string | undefined }) =>
     void navigate({
-      search: (s) => query({ ...s, router: r }),
+      search: (s) => query({ ...s, router: undefined, pick: undefined, with: undefined, ...to }),
       // Over the page, the way back closes it.
-      replace: !narrow || r === undefined,
+      replace: !narrow || (to.router === undefined && to.pick === undefined),
       resetScroll: false,
     });
-  /** From farther down the page, back to the list and the details beside it. */
-  const show = () => top.current?.scrollIntoView({ block: "start" });
-  const goTo = (r: string) => {
-    select(r);
-    show();
-  };
-  const map = { of: shownAs, color, selected: chosen, onSelect: goTo };
+  const select = (r: string) => go({ router: r });
+  const view = (to: Grouping) =>
+    void navigate({
+      search: (s) => query({ ...s, by: to, pick: undefined }),
+      replace: true,
+      resetScroll: false,
+    });
   // Asked once, and not under a key that changes refresh: the page is about the past.
   const now = useQuery({
     queryKey: ["now", target, location],
@@ -154,56 +163,155 @@ function Answer({
   });
   const as = useASLabels(neighbors([...of.exits, ...(now.data?.exits ?? [])]));
   const since = at === undefined || now.data === undefined ? undefined : moved(of, now.data, as);
-  const { urgent, rest } = byWeight(of.answer.points);
+  // The strip has said the rest.
+  const { urgent, rest } = byWeight(of.answer.points.filter((p) => p.topic === undefined));
   const name = target.address ?? routeName(target.nlri ?? "");
+  const isInside = inside(of);
+  const details =
+    group !== undefined && lone === undefined ? (
+      by === "path" ? (
+        <PathDetails key={group.key} target={target} of={listed} group={group} at={at} onRouter={select} />
+      ) : (
+        <LocationDetails key={group.key} target={target} of={listed} group={group} at={at} onRouter={select} />
+      )
+    ) : (
+      shown !== undefined && (
+        <Inspector
+          key={shown}
+          target={target}
+          router={shown}
+          at={at}
+          whole
+          routers={of.routers}
+          other={other}
+          onOther={(w) => go({ router: shown, with: w })}
+          onSelect={select}
+        />
+      )
+    );
+  const open = chosen !== undefined || (pick !== undefined && group?.key === pick);
+  const close = () => go({});
   return (
     <>
-      {/* Above all that it moves, so that nothing shifts under the hand that drags it. */}
-      {history && (
-        <History route={origin} at={at}>
-          {since !== undefined && (
-            <p className="since">
-              <strong>Since then</strong> <span>{since.text}</span>
-            </p>
-          )}
-        </History>
+      <Strip
+        of={of}
+        asked={target.address}
+        location={location}
+        timeline={
+          history && (
+            <History route={of.paths[0]?.route} location={location} at={at}>
+              {since !== undefined && (
+                <p className="since">
+                  <strong>Since then</strong> <span>{since.text}</span>
+                </p>
+              )}
+            </History>
+          )
+        }
+      >
+        {children}
+      </Strip>
+      {urgent.length > 0 && (
+        <section className="answer" aria-label="Needs attention">
+          <Points of={urgent} />
+        </section>
       )}
-      <InWords headline={of.answer.headline} points={urgent} />
-      <Matched of={of} asked={target.address} />
-      {children}
       {router !== undefined && chosen === undefined && (
         <Notice tone="warning">No router called {router} reports this kind of route.</Notice>
       )}
       <Membership target={target} of={of} at={at} />
       {routed && (
-        <div className="split routers" ref={top}>
-          <Routers
-            of={shownAs}
-            now={since?.exits}
-            color={color}
-            exit={exit}
-            onExit={setExit}
-            selected={narrow ? chosen : shown?.router}
-            onSelect={select}
-          />
-          {!narrow && shown !== undefined && (
-            <Inspector
-              target={target}
-              router={shown.router}
-              at={at}
-              whole
-              unasked={chosen === undefined}
-              onSelect={select}
+        <>
+          <div className="views">
+            <Choice
+              label="List by"
+              value={by}
+              options={[
+                ["location", "Locations"],
+                ["path", isInside ? "Origins" : "Paths"],
+                ["router", "Routers"],
+                ["map", "Map"],
+              ]}
+              onChange={view}
             />
+            {isInside && (
+              <p className="hint">
+                It starts inside your network, so there is no AS path. Routers in between are not in BGP.
+              </p>
+            )}
+            {by === "map" && of.exits.some((e) => e.kind === "neighbor") && (
+              <Choice
+                label="Group the exits"
+                value={ends}
+                options={[
+                  ["exit", "By neighbor network"],
+                  ["egress", "By egress router"],
+                ]}
+                onChange={(g) => {
+                  setEnds(g);
+                  setExit(undefined);
+                }}
+              />
+            )}
+            {by === "map" && exit !== undefined && (
+              <button type="button" onClick={() => view("router")}>
+                List these routers
+              </button>
+            )}
+            {by === "map" && chosen !== undefined && of.routers.length > FEW && (
+              <span className="hint">The ring marks {chosen}.</span>
+            )}
+          </div>
+          {by === "location" && !located(of) && !(guessed && guesses !== undefined) && (
+            <Nowhere of={guesses} onGuess={() => setGuessed(true)} />
           )}
-        </div>
+          <div className="split routers" ref={top}>
+            {by !== "map" ? (
+              <Routers
+                key={by}
+                of={listed}
+                by={by}
+                groups={groups}
+                inside={isInside}
+                now={since?.exits}
+                color={color}
+                exit={exit}
+                onExit={setExit}
+                router={narrow ? chosen : (chosen ?? lone ?? (by === "router" ? shown : undefined))}
+                group={narrow && pick === undefined ? undefined : group?.key}
+                onRouter={select}
+                onGroup={(key) => {
+                  const only = by === "location" ? groups.find((g) => g.key === key)?.routers : undefined;
+                  if (only?.length === 1 && only[0] !== undefined) select(only[0].router);
+                  else go({ pick: key });
+                }}
+              />
+            ) : (
+              <section aria-label="Where traffic leaves">
+                {of.routers.length <= FEW ? (
+                  <Strands of={listed} color={color} selected={chosen} onSelect={select} />
+                ) : (
+                  <FleetMap
+                    of={listed}
+                    color={color}
+                    selected={chosen}
+                    onSelect={select}
+                    exit={exit}
+                    onExit={setExit}
+                  />
+                )}
+              </section>
+            )}
+            {!narrow && details}
+          </div>
+        </>
       )}
-      {narrow && chosen !== undefined && (
-        <Dialog title={`${name} on ${chosen}`} className="sheet" onClose={() => select(undefined)}>
-          <button type="button" className="square" aria-label="Close" onClick={() => select(undefined)}>
+      {narrow && open && details !== false && (
+        <Dialog title={chosen === undefined ? name : `${name} on ${chosen}`} className="sheet" onClose={close}>
+          <button type="button" className="square" aria-label="Close" onClick={close}>
             <Icon name="close" />
           </button>
-          <Inspector target={target} router={chosen} at={at} whole onSelect={select} />
+          {details}
         </Dialog>
       )}
       {!routed && at !== undefined && <p>Move the timeline to a moment when it was reachable.</p>}
@@ -212,51 +320,32 @@ function Answer({
           <Points of={rest} />
         </section>
       )}
-      {routed && (
-        <section aria-label="Where traffic leaves">
-          <div className="head">
-            <h2>Where traffic leaves</h2>
-            {of.exits.some((e) => e.kind === "neighbor") && (
-              <Choice
-                label="Group the routers"
-                value={group}
-                options={[
-                  ["exit", "By neighbor network"],
-                  ["egress", "By egress router"],
-                ]}
-                onChange={(g) => {
-                  setGroup(g);
-                  setExit(undefined);
-                }}
-              />
-            )}
-            {chosen !== undefined && of.routers.length > FEW && <span className="hint">The ring marks {chosen}.</span>}
-          </div>
-          {of.routers.length <= FEW ? (
-            <Strands {...map} />
-          ) : (
-            <FleetMap
-              {...map}
-              exit={exit}
-              onExit={(e) => {
-                setExit(e);
-                if (e !== undefined) show();
-              }}
-            />
-          )}
-        </section>
-      )}
-      {routed && origin !== undefined && <Paths of={shownAs} color={color} at={at} />}
-      {routed && shown !== undefined && of.routers.length > 1 && (
-        <Compare
-          key={shown.router}
-          target={target}
-          router={shown.router}
-          others={of.routers.map((r) => r.router)}
-          at={at}
-        />
-      )}
     </>
+  );
+}
+
+/** What to do as long as nobody has said where routers stand. */
+function Nowhere({ of, onGuess }: { of: Group[] | undefined; onGuess: () => void }) {
+  return (
+    <Notice tone="info">
+      <p>
+        No router has a location yet. Collectors can set them by router or by address range, and NetBox can fill them
+        in.
+      </p>
+      {of !== undefined && (
+        <p>
+          The names of your routers begin with{" "}
+          {of
+            .slice(0, 4)
+            .map((g) => g.name)
+            .join(", ")}
+          {of.length > 4 && ` and ${of.length - 4} more`}.{" "}
+          <button type="button" className="link" onClick={onGuess}>
+            Group them by that for now
+          </button>
+        </p>
+      )}
+    </Notice>
   );
 }
 

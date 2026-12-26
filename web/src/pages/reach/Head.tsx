@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { type Fleet, query } from "../../lib/api";
 import { familyName, routeName } from "../../lib/bgp";
 import { exact, term } from "../../lib/scope";
@@ -6,7 +7,9 @@ import { useAccess } from "../../lib/session";
 import { ticket } from "../../lib/ticket";
 import { Copy } from "../../ui/base";
 import type { Destination } from "../../ui/Inspector";
+import { Pick as PickOne } from "../../ui/Pick";
 import { Find } from "../../ui/route";
+import { useNames } from "../../ui/Suggest";
 import { type Tables, tablesOf, TableTag } from "../../ui/TableTag";
 
 interface HeadProps {
@@ -37,6 +40,48 @@ function tables({ family, nlri, rd, vrf }: Destination, of: Fleet | undefined): 
   };
 }
 
+/** The question of a looking glass: how does it look from there? */
+function SeenFrom({ of, location, router }: Pick<HeadProps, "location" | "router"> & { of: Fleet | undefined }) {
+  const navigate = useNavigate({ from: "/reach" });
+  const { full } = useAccess();
+  const [text, setText] = useState("");
+  const wanted = text.trim().toLowerCase();
+  const routers = of?.routers ?? [];
+  const known = useNames("location", text);
+  const places = full
+    ? known
+    : [...new Set(routers.map((r) => r.location))].filter((l) => l !== "" && l.toLowerCase().includes(wanted));
+  const options = [
+    ...places.map((name) => ({ name, hint: "Location" })),
+    ...routers
+      .filter((r) => r.router.toLowerCase().includes(wanted) && !places.includes(r.router))
+      .map((r) => ({ name: r.router, hint: r.location || "Router" })),
+  ];
+  // Before anybody types, a few of both kinds show what fits here.
+  const first =
+    wanted === "" ? [...options.slice(0, Math.min(4, places.length)), ...options.slice(places.length)] : options;
+  return (
+    <PickOne
+      label="Seen from"
+      placeholder="All routers"
+      value={router ?? location}
+      options={first}
+      text={text}
+      onText={setText}
+      onPick={(name) =>
+        void navigate({
+          search: (s) => {
+            const rest = { ...s, pick: undefined, with: undefined, router: undefined };
+            if (name === undefined) return query({ ...rest, location: undefined });
+            return query(places.includes(name) ? { ...rest, location: name } : { ...rest, router: name });
+          },
+          resetScroll: false,
+        })
+      }
+    />
+  );
+}
+
 export function Head({ target, of, location, router, at }: HeadProps) {
   const { full } = useAccess();
   const { address, nlri, family } = target;
@@ -53,6 +98,7 @@ export function Head({ target, of, location, router, at }: HeadProps) {
       <TableTag of={tables(target, of)} large />
       <p>{about.filter(Boolean).join(", ")}</p>
       <div className="actions">
+        <SeenFrom of={of} location={location} router={router} />
         {of !== undefined && <Copy text={() => ticket(of.answer, { ...target, router }, at)}>Copy for a ticket</Copy>}
         {full && one !== undefined && (
           <Link className="button" to="/history" search={query({ ...one, router })}>

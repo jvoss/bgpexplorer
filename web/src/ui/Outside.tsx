@@ -79,13 +79,22 @@ export function OutsideLine({ resource, ours }: { resource: string; ours: Ours |
   const strange = strangers(world, ours);
   const as = useASLabels(strange);
   if (!on) return null;
-  if (found.isPending) return <p className="quiet">Asking how the internet sees it…</p>;
+  if (found.isPending)
+    return (
+      <section aria-label="On the internet">
+        <p className="hint">On the internet</p>
+        <p className="quiet">Asking how the internet sees it…</p>
+      </section>
+    );
   if (world === undefined) return null;
   const v = verdict(world, ours, as);
   return (
-    <p>
-      <Status tone={v.tone}>
-        {v.text}{" "}
+    <section aria-label="On the internet">
+      <p className="hint">On the internet</p>
+      <p>
+        <Status tone={v.tone}>{v.text}</Status>
+      </p>
+      <p>
         <button
           type="button"
           className="link"
@@ -93,8 +102,8 @@ export function OutsideLine({ resource, ours }: { resource: string; ours: Ours |
         >
           Compare
         </button>
-      </Status>
-    </p>
+      </p>
+    </section>
   );
 }
 

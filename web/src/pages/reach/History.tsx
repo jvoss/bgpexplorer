@@ -4,18 +4,22 @@ import { type ReactNode, useCallback, useState } from "react";
 import { call, client, type Fleet, type Moment, query, without } from "../../lib/api";
 import { stamp } from "../../lib/format";
 import { useTellMoments } from "../../lib/moments";
+import { term } from "../../lib/scope";
+import { useAccess } from "../../lib/session";
 import { Status, Table } from "../../ui/base";
 import { PathCell } from "../../ui/PathCell";
 import { type Span, Timeline } from "../../ui/Timeline";
 
 interface HistoryProps {
   route: Fleet["paths"][number]["route"] | undefined;
+  /** Only what routers there saw. */
+  location: string | undefined;
   at: string | undefined;
   /** Stands below the timeline. */
   children: ReactNode;
 }
 
-export function History({ route, at, children }: HistoryProps) {
+export function History({ route, location, at, children }: HistoryProps) {
   const navigate = useNavigate({ from: "/reach" });
   const [span, setSpan] = useState<Span>("3600000");
   // The past of a route that is gone right now is still worth moving through.
@@ -24,13 +28,16 @@ export function History({ route, at, children }: HistoryProps) {
     setLast(route);
   }
   const key = last === undefined ? undefined : { family: last.family, nlri: last.nlri, rd: last.rd };
+  // Without a search, nobody can name a place.
+  const { search } = useAccess();
+  const q = location === undefined || !search ? undefined : term("location", location);
   const history = useQuery({
-    queryKey: ["history", key, span],
+    queryKey: ["history", key, span, q],
     queryFn: () =>
       call(
         client.GET("/api/v1/routes/history", {
           params: {
-            query: { ...query({ ...key, marks: 180 }), from: new Date(Date.now() - Number(span)).toISOString() },
+            query: { ...query({ ...key, q, marks: 180 }), from: new Date(Date.now() - Number(span)).toISOString() },
           },
         }),
       ),

@@ -69,7 +69,12 @@ describe("the page of a route", () => {
   const strip = () => within(screen.getByRole("region", { name: "Routing table" }));
 
   test("answers first and explains after", async () => {
-    on("GET /routes/routers", { ...fleet(), ...members(1) });
+    const points: Fleet["answer"]["points"] = [
+      { tone: "good", text: "Stable: no change.", topic: "stability", brief: "Stable" },
+      { tone: "info", text: "Announced by AS1.", topic: "origin", brief: "AS1", detail: "RPKI valid" },
+      { tone: "info", text: "Something else." },
+    ];
+    on("GET /routes/routers", { ...fleet(), ...members(1), answer: { headline: "Fine.", points } });
     await open(vpn);
     const names = [...document.querySelectorAll("main section[aria-label], main h2, main aside[aria-label]")].map(
       (x) => x.getAttribute("aria-label") ?? x.textContent,
@@ -77,13 +82,12 @@ describe("the page of a route", () => {
     const places = [
       "History",
       "In words",
+      "Stability",
+      "Origin",
       "Routing table",
       /routers have it$/,
-      /^Router /,
+      /^Location /,
       "Also worth knowing",
-      "Where traffic leaves",
-      "Paths in use",
-      /^Why does another/,
     ].map((n) => names.findIndex((x) => (typeof n === "string" ? x === n : n.test(x))));
     expect(places).not.toContain(-1);
     expect(places).toEqual(places.toSorted((a, b) => a - b));
@@ -133,7 +137,7 @@ describe("the page of a route", () => {
     const v = recording<View>("GET /routes/router");
     const r: Route = { ...some(v.selected[0]), med: 5, local_pref: 100, communities: ["1:1"], path_id: 3 };
     on("GET /routes/router", { ...v, selected: [r] });
-    await open("/reach?address=20.0.0.1");
+    await open("/reach?address=20.0.0.1&by=router");
     const all = within(screen.getByRole("region", { name: "Attributes" }));
     const more = some(all.getByText("More attributes").closest("details"));
     const names = (el: Element) => [...el.querySelectorAll("dt")].map((x) => x.textContent);
@@ -163,7 +167,7 @@ describe("the past of a route", () => {
         ? { ...then, vrfs: [{ id: 1, name: "ACME", target: "1:1" }], vrf_count: 1 }
         : seven([to("fra-pe1"), to("lon-pe1")], 0, 1, 1),
     );
-    await open(`/reach?family=vpnv4&nlri=10.0.0.0/24&rd=1:1&at=${THEN}`);
+    await open(`/reach?family=vpnv4&nlri=10.0.0.0/24&rd=1:1&by=router&at=${THEN}`);
     expect(await screen.findByText("1 of 3 routers moved from lon-pe1 to fra-pe1.")).toBeInTheDocument();
     expect(asked()).toHaveLength(2);
     expect(heads()).toContain("Now");
@@ -174,7 +178,7 @@ describe("the past of a route", () => {
     expect(screen.getByText("By the VRFs of today.")).toBeInTheDocument();
   });
   test("has no word in the present", async () => {
-    await open("/reach?address=20.0.0.1");
+    await open("/reach?address=20.0.0.1&by=router");
     expect(screen.queryByText("Since then")).toBeNull();
     expect(heads()).toContain("Changed");
   });
@@ -182,7 +186,7 @@ describe("the past of a route", () => {
     on("GET /routes/routers", (s: { query: URLSearchParams }) =>
       s.query.has("at") ? fleet() : refuse(500, "Broken."),
     );
-    await open(`/reach?address=20.0.0.1&at=${THEN}`);
+    await open(`/reach?address=20.0.0.1&by=router&at=${THEN}`);
     await waitFor(() => expect(asked().length).toBeGreaterThan(1));
     expect(screen.getByText(fleet().answer.headline)).toBeInTheDocument();
     expect(screen.queryByText("Since then")).toBeNull();
@@ -201,7 +205,7 @@ test("a site with hundreds of routers draws the ones to look at, and says how ma
     up: i !== 299,
   }));
   on("GET /routes/routers", { ...fleet(), exits: [to("fra-pe1", 300)], routers });
-  await open("/reach?address=20.0.0.1");
+  await open("/reach?address=20.0.0.1&by=map");
   const site = some(
     screen
       .getAllByText("Frankfurt")

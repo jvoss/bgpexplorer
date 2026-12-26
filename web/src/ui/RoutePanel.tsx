@@ -13,7 +13,7 @@ import { Copy, Dialog, Load } from "./base";
 import { Icon } from "./Icon";
 import { Inspector } from "./Inspector";
 import { byWeight, Points } from "./Points";
-import { ASPath, Changed, Find } from "./route";
+import { ASPath, Changed, Communities, Find } from "./route";
 import { type Tables, tablesOf, TableTag } from "./TableTag";
 import { named, Ways } from "./Ways";
 
@@ -21,15 +21,17 @@ import { named, Ways } from "./Ways";
 export const WIDE = "(min-width: 1280px)";
 
 interface RoutePanelProps {
-  row: ListedRoute | Found;
+  row: Tables | ListedRoute | Found;
   at: string | undefined;
   /** The router that the search is about, however it is written. */
   router?: string | undefined;
+  /** What happened to it, in place of the attributes in the row. */
+  change?: ReactNode;
   onClose: () => void;
 }
 
 /** The chosen row of a list: beside the list, or over it where there is no room. */
-export function RoutePanel({ row, at, router, onClose }: RoutePanelProps) {
+export function RoutePanel({ row, at, router, change, onClose }: RoutePanelProps) {
   const name = routeName(row.nlri);
   const close = (
     <button type="button" className="square" aria-label="Close" onClick={onClose}>
@@ -40,7 +42,7 @@ export function RoutePanel({ row, at, router, onClose }: RoutePanelProps) {
     return (
       <Dialog title={name} className="sheet" onClose={onClose}>
         {close}
-        <Chosen row={row} at={at} router={router} />
+        <Chosen row={row} at={at} router={router} change={change} />
       </Dialog>
     );
   return (
@@ -50,13 +52,13 @@ export function RoutePanel({ row, at, router, onClose }: RoutePanelProps) {
           <h2 className="addr">{name}</h2>
           {close}
         </div>
-        <Chosen row={row} at={at} router={router} />
+        <Chosen row={row} at={at} router={router} change={change} />
       </div>
     </aside>
   );
 }
 
-function Chosen({ row, at, router }: Omit<RoutePanelProps, "onClose">) {
+function Chosen({ row, at, router, change }: Omit<RoutePanelProps, "onClose">) {
   const target = query({ family: row.family, nlri: row.nlri, rd: row.rd });
   // The arrow keys can run through many rows.
   const id = `${row.family} ${row.rd ?? ""} ${row.nlri}`;
@@ -74,13 +76,14 @@ function Chosen({ row, at, router }: Omit<RoutePanelProps, "onClose">) {
     return (
       <div className="chosen">
         <Back onBack={() => setAsked({ id, router: undefined })} />
-        <Inspector target={target} router={shown} at={at} />
+        <Inspector key={shown} target={target} router={shown} at={at} routers={fleet.data?.routers ?? []} />
       </div>
     );
-  const single = "as_path" in row ? row : undefined;
+  const single = change === undefined && "as_path" in row ? row : undefined;
   return (
     <div className="chosen">
       <Membership of={row} fleet={fleet.data} />
+      {change}
       {single !== undefined && <Facts of={single} about={`As ${single.router_name} has it`} />}
       <Load of={fleet}>
         {(f) => (
@@ -166,7 +169,7 @@ function Membership({ of, fleet }: { of: Tables; fleet: Fleet | undefined }) {
   );
 }
 
-function Facts({ of: r, about }: { of: Route; about: string | undefined }) {
+export function Facts({ of: r, about }: { of: Route; about: string | undefined }) {
   return (
     <section aria-label="Attributes">
       {about !== undefined && <p className="hint">{about}</p>}
@@ -175,6 +178,7 @@ function Facts({ of: r, about }: { of: Route; about: string | undefined }) {
           <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find>
         </One>
         <One name="Local preference">{r.local_pref ?? "None"}</One>
+        {r.med !== undefined && <One name="MED">{r.med}</One>}
         <One name="AS path" whole>
           <ASPath route={r} />
         </One>
@@ -182,6 +186,11 @@ function Facts({ of: r, about }: { of: Route; about: string | undefined }) {
         <One name="Changed">
           <Changed at={r.changed_at} />
         </One>
+        {r.communities.length + r.large_communities.length > 0 && (
+          <One name="Communities" whole>
+            <Communities of={r} most={6} />
+          </One>
+        )}
         {r.route_targets.length > 0 && (
           <One name="Route targets" whole>
             {r.route_targets.map((t) => (

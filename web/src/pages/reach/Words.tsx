@@ -1,17 +1,6 @@
 import type { Fleet } from "../../lib/api";
 import { count } from "../../lib/format";
 import { Status } from "../../ui/base";
-import { Points } from "../../ui/Points";
-
-/** The whole answer in words, for people who do not read routes every day. */
-export function InWords({ headline, points }: Fleet["answer"]) {
-  return (
-    <section className="answer" aria-label="In words">
-      <p className="verdict">{headline}</p>
-      <Points of={points} />
-    </section>
-  );
-}
 
 /** Which prefixes the routers matched, when that is not simply the one asked for. */
 export function Matched({ of, asked }: { of: Fleet; asked: string | undefined }) {

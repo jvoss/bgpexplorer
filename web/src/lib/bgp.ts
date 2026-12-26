@@ -249,7 +249,7 @@ export function byEgress(f: Fleet): Fleet {
 }
 
 type Attribute = Exclude<keyof Route, "community_meanings">;
-const COMPARED: [Attribute, string][] = [
+export const COMPARED: [Attribute, string][] = [
   ["next_hop", "Next hop"],
   ["as_path", "AS path"],
   ["local_pref", "Local preference"],
@@ -280,16 +280,19 @@ export interface Difference {
   to: string;
 }
 
-const text = (v: Route[Attribute]): string =>
-  (Array.isArray(v)
+/** One attribute as text. An empty one is not there. */
+export function valueOf(r: Route, key: Attribute): string {
+  const v = r[key];
+  return Array.isArray(v)
     ? v.map((x) => (typeof x === "object" ? `${x.name ?? `type ${x.type}`} ${x.raw}` : String(x))).join(" ")
-    : String(v ?? "")) || "none";
+    : String(v ?? "");
+}
 
 /** Lists the attributes that differ between two versions of a route. */
 export function differences(a: Route, b: Route): Difference[] {
   return COMPARED.flatMap(([key, name]) => {
-    const from = text(a[key]);
-    const to = text(b[key]);
+    const from = valueOf(a, key) || "none";
+    const to = valueOf(b, key) || "none";
     return from === to ? [] : [{ name, from, to }];
   });
 }

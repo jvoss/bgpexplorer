@@ -62,7 +62,8 @@ const reach = createRoute({
   ...at,
   path: "/reach",
   component: Reach,
-  validateSearch: (r: Raw) => texts(r, "address", "vrf", "family", "nlri", "rd", "location", "router", "with", "at"),
+  validateSearch: (r: Raw) =>
+    texts(r, "address", "vrf", "family", "nlri", "rd", "location", "router", "with", "at", "by", "pick"),
 });
 const search = createRoute({
   ...at,

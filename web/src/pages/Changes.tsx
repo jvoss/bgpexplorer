@@ -1,15 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
-import { call, client, type ListedRoute, query, without } from "../lib/api";
+import { call, client, type Difference, type ListedRoute, query, without } from "../lib/api";
 import { viewName } from "../lib/bgp";
 import { clock, fromInput, plural, stamp, toInput } from "../lib/format";
 import { useServerPages } from "../lib/rows";
 import { Choice, Empty, Load, Status, Table } from "../ui/base";
 import { Icon } from "../ui/Icon";
 import { PathCell } from "../ui/PathCell";
+import { RoutePanel } from "../ui/RoutePanel";
 import { RouteLink } from "../ui/route";
 import { TableTag } from "../ui/TableTag";
+import { Between, Changed } from "../ui/WhatChanged";
 import { ChangeTiles, HOURS, type Hours, MatchingTile } from "../ui/Tiles";
 
 export function Changes() {
@@ -91,6 +93,8 @@ function Live({ q }: { q: string }) {
     // While paused, a page that was not looked at yet still loads.
     { enabled: (of) => !paused || of.state.data === undefined },
   );
+  // The row itself, because new changes push it off the page.
+  const [chosen, setChosen] = useState<ListedRoute>();
   const older = pages.back !== undefined;
   return (
     <>
@@ -113,8 +117,18 @@ function Live({ q }: { q: string }) {
               rows={e.items}
               pages={pages}
               id={(r) => r.id}
+              cards
+              selected={(r) => r.id === chosen?.id}
+              onPick={setChosen}
               columns={[
-                { head: "Time, UTC", cell: (r) => <span title={stamp(r.time)}>{clock(r.time)}</span> },
+                {
+                  head: "Time, UTC",
+                  cell: (r) => (
+                    <button type="button" className="link" title={stamp(r.time)} onClick={() => setChosen(r)}>
+                      {clock(r.time)}
+                    </button>
+                  ),
+                },
                 {
                   head: "Change",
                   cell: (r) =>
@@ -135,6 +149,14 @@ function Live({ q }: { q: string }) {
           )
         }
       </Load>
+      {chosen !== undefined && (
+        <RoutePanel
+          row={chosen}
+          at={undefined}
+          change={<Changed key={chosen.id} of={chosen} />}
+          onClose={() => setChosen(undefined)}
+        />
+      )}
     </>
   );
 }
@@ -145,6 +167,8 @@ const CHANGE = {
   changed: { name: "Changed", tone: "warning" },
 } as const;
 
+const changeId = (c: Difference) => `${c.peer_id}${c.family}${c.rd ?? ""}${c.nlri}${c.path_id ?? ""}`;
+
 function Compare({ q, from, to }: { q: string; from: string; to: string | undefined }) {
   const navigate = useNavigate({ from: "/changes" });
   const diff = useQuery({
@@ -152,6 +176,8 @@ function Compare({ q, from, to }: { q: string; from: string; to: string | undefi
     queryFn: () => call(client.GET("/api/v1/diff", { params: { query: { ...query({ q, to, limit: 500 }), from } } })),
     placeholderData: keepPreviousData,
   });
+  const [pick, setPick] = useState<string>();
+  const chosen = diff.data?.items.find((c) => changeId(c) === pick);
   const submit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -196,11 +222,18 @@ function Compare({ q, from, to }: { q: string; from: string; to: string | undefi
               <Table
                 label="Differences"
                 rows={d.items}
-                id={(c) => `${c.peer_id}${c.family}${c.rd ?? ""}${c.nlri}${c.path_id ?? ""}`}
+                id={changeId}
+                cards
+                selected={(c) => c === chosen}
+                onPick={(c) => setPick(changeId(c))}
                 columns={[
                   {
                     head: "Change",
-                    cell: (c) => <Status tone={CHANGE[c.change].tone}>{CHANGE[c.change].name}</Status>,
+                    cell: (c) => (
+                      <button type="button" className="link" onClick={() => setPick(changeId(c))}>
+                        <Status tone={CHANGE[c.change].tone}>{CHANGE[c.change].name}</Status>
+                      </button>
+                    ),
                   },
                   { head: "Destination", cell: (c) => <RouteLink route={c} at={c.change === "removed" ? from : to} /> },
                   { head: "Routing table", cell: (c) => <TableTag of={c} /> },
@@ -221,6 +254,22 @@ function Compare({ q, from, to }: { q: string; from: string; to: string | undefi
           )
         }
       </Load>
+      {chosen !== undefined && (
+        <RoutePanel
+          row={chosen}
+          at={chosen.change === "removed" ? from : to}
+          change={
+            <Between
+              key={changeId(chosen)}
+              target={query({ family: chosen.family, nlri: chosen.nlri, rd: chosen.rd })}
+              router={chosen.router_name}
+              from={from}
+              to={to}
+            />
+          }
+          onClose={() => setPick(undefined)}
+        />
+      )}
     </>
   );
 }
