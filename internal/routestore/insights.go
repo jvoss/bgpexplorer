@@ -14,7 +14,12 @@ import (
 
 const (
 	inUse = "(source = 'bgp' OR rib = 'loc-rib')"
-	inNet = "rd = '' AND peer_rd = ''"
+
+	// inNet is the internet table. Some routers have that in a VRF, which its
+	// size tells from those of customers.
+	inNet = `rd = '' AND (peer_rd = '' OR (router_name, peer_rd) IN (SELECT DISTINCT router_name, peer_rd FROM rib WHERE peer_rd != ''
+		AND (collector, peer_id) IN (SELECT collector, peer_id FROM rib_counts WHERE ts > now() - INTERVAL 1 HOUR AND routes >= 100000
+		  AND family IN ('ipv4-unicast', 'ipv6-unicast'))))`
 )
 
 // ASNs is a range of AS numbers.
@@ -96,16 +101,19 @@ type NeighborUse struct {
 	PathLength   float64 `ch:"path_length" json:"path_length" doc:"Average length of the AS paths"`
 }
 
-// NeighborUses ranks the neighboring networks.
+// NeighborUses ranks the neighboring networks. The operator's own ones in front
+// of a path are no neighbors.
 func (s *Store) NeighborUses(ctx context.Context, family string, own []ASNs) ([]NeighborUse, error) {
 	q := newQuery()
-	cond := "family = " + q.str(family) + " AND notEmpty(as_path_asns) AND " + inNet + " AND NOT " + oneOf("as_path_asns[1]", own)
+	cond := "family = " + q.str(family) + " AND notEmpty(as_path_asns) AND " + inNet + " AND NOT " + oneOf("first", own)
+	first := beyond("as_path_asns", own) + "[1] AS first"
+	length := "as_path_length + 1 - arrayFirstIndex(k -> NOT " + oneOf("k", own) + ", as_path_asns)"
 	return fetch[NeighborUse](ctx, s, fmt.Sprintf(`SELECT asn, count() AS destinations, countIf(length(asns) = 1) AS only, countIf(has(origins, asn)) AS originated,
 		  any(p.paths) AS paths, any(p.routers) AS routers, any(p.path_length) AS path_length
-		FROM (SELECT nlri, groupUniqArray(as_path_asns[1]) AS asns, groupUniqArray(origin_as) AS origins FROM rib FINAL WHERE %[1]s GROUP BY nlri) ARRAY JOIN asns AS asn
-		LEFT JOIN (SELECT as_path_asns[1] AS asn, count() AS paths, uniqExact(router_name) AS routers, avg(as_path_length) AS path_length
-		           FROM rib FINAL WHERE %[1]s GROUP BY asn) AS p USING (asn)
-		GROUP BY asn ORDER BY destinations DESC, asn LIMIT 1000`, cond), q)
+		FROM (SELECT nlri, groupUniqArray(first) AS asns, groupUniqArray(origin_as) AS origins FROM (SELECT nlri, origin_as, %[2]s FROM rib FINAL WHERE %[1]s) GROUP BY nlri) ARRAY JOIN asns AS asn
+		LEFT JOIN (SELECT first AS asn, count() AS paths, uniqExact(router_name) AS routers, avg(hops) AS path_length
+		           FROM (SELECT router_name, %[2]s, %[3]s AS hops FROM rib FINAL WHERE %[1]s) GROUP BY asn) AS p USING (asn)
+		GROUP BY asn ORDER BY destinations DESC, asn LIMIT 1000`, cond, first, length), q)
 }
 
 // Loss is what goes away in a what-if question: a router with all its
@@ -177,11 +185,12 @@ type Reached struct {
 // Beyond ranks the networks behind the neighbors, without the neighbors.
 func (s *Store) Beyond(ctx context.Context, own []ASNs, limit int) ([]Reached, error) {
 	q := newQuery()
-	cond := "family IN ('ipv4-unicast', 'ipv6-unicast') AND length(as_path_asns) > 1 AND " + inNet
+	cond := "family IN ('ipv4-unicast', 'ipv6-unicast') AND length(way) > 1 AND " + inNet
+	way := beyond("as_path_asns", own) + " AS way"
 	return fetch[Reached](ctx, s, fmt.Sprintf(`SELECT asn, uniq(nlri) AS destinations, uniqIf(nlri, origin_as = asn) AS originated
-		FROM rib FINAL ARRAY JOIN arrayDistinct(arraySlice(as_path_asns, 2)) AS asn
-		WHERE %[1]s AND NOT %[2]s AND asn NOT IN (SELECT DISTINCT as_path_asns[1] FROM rib FINAL WHERE %[1]s)
-		GROUP BY asn ORDER BY destinations DESC, asn LIMIT %[3]d`, cond, oneOf("asn", own), limit), q)
+		FROM (SELECT nlri, origin_as, %[4]s FROM rib FINAL WHERE %[1]s) ARRAY JOIN arrayDistinct(arraySlice(way, 2)) AS asn
+		WHERE NOT %[2]s AND asn NOT IN (SELECT DISTINCT way[1] FROM (SELECT %[4]s FROM rib FINAL WHERE %[1]s))
+		GROUP BY asn ORDER BY destinations DESC, asn LIMIT %[3]d`, cond, oneOf("asn", own), limit, way), q)
 }
 
 // PathUse is an AS path that appeared, and what uses it.

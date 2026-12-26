@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -729,4 +731,37 @@ func TestTensOfThousandsOfViewsOnStandby(t *testing.T) {
 	assert.Equal(t, []string{"10.0.0.0/24"}, nlris(rs))
 	require.NoError(t, s.Keyframe(t.Context(), time.Now(), standby))
 	testdb.Sample(t, s, time.Now(), standby)
+}
+
+// Some routers have the internet in a VRF, and an own AS number in front of
+// every path.
+func TestNeighborsInVRF(t *testing.T) {
+	ctx, dsn := t.Context(), testdb.RoutesDSN(t)
+	s, err := routestore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.Migrate(ctx, routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 60}))
+	opts, err := clickhouse.ParseDSN(dsn)
+	require.NoError(t, err)
+	conn, err := clickhouse.Open(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	at := time.Now().Add(-time.Minute)
+	table := func(id, router, rd string, size int, paths map[string][]uint32) {
+		f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: id, Source: "bmp", Router: "10.0.0.1", RouterName: router, Asn: 65000, Rib: "loc-rib", Distinguisher: rd, SessionId: 1}}
+		for p, as := range paths {
+			f.Announce(at, "ipv4-unicast", "", p, testdb.Path(strings.Trim(fmt.Sprint(as), "[]"), as...))
+		}
+		require.NoError(t, conn.Exec(ctx, fmt.Sprintf("INSERT INTO rib_counts VALUES (now(), 'col-1', '%s', 'ipv4-unicast', %d, 0)", id, size)))
+	}
+	table("a", "r1", "0:5", 1_100_000, map[string][]uint32{"20.1.0.0/16": {64500, 64500, 64501, 174}, "20.2.0.0/16": {64500, 64501, 174, 9}, "20.3.0.0/16": {64500}})
+	table("b", "r1", "0:7", 30, map[string][]uint32{"30.1.0.0/16": {64512}})    // A customer.
+	table("c", "r2", "0:5", 30, map[string][]uint32{"30.2.0.0/16": {64513, 5}}) // The same number means another VRF there.
+	own := []routestore.ASNs{{First: 64500, Last: 64500}}
+	ns, err := s.NeighborUses(ctx, "ipv4-unicast", own)
+	require.NoError(t, err)
+	assert.Equal(t, []routestore.NeighborUse{{ASN: 64501, Destinations: 2, Only: 2, Paths: 2, Routers: 1, PathLength: 2.5}}, ns)
+	far, err := s.Beyond(ctx, own, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []routestore.Reached{{ASN: 174, Destinations: 2, Originated: 1}, {ASN: 9, Destinations: 1, Originated: 1}}, far)
 }
