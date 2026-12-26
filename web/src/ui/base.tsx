@@ -436,6 +436,7 @@ interface TextProps {
   autoComplete?: string;
   placeholder?: string;
   pattern?: string;
+  maxLength?: number;
 }
 
 export function TextField({ label, hint, value, onChange, type = "text", ...rest }: TextProps) {

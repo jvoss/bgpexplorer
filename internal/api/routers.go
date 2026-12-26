@@ -3,8 +3,13 @@ package api
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
@@ -203,4 +208,40 @@ func (s *Server) egressShares(ctx context.Context, in *sharesIn) (*out[perspecti
 	res.Total = len(res.Items)
 	res.Items = slicePage(res.Items, in.Offset, in.Limit)
 	return &out[perspective.Shares]{res}, nil
+}
+
+type routerNamesIn struct {
+	Body struct {
+		Names []metastore.RouterName `json:"names" minItems:"1" maxItems:"1000"`
+	}
+}
+
+func (s *Server) nameRouters(ctx context.Context, in *routerNamesIn) (*empty, error) {
+	ns, seen := in.Body.Names, map[string]bool{}
+	for i := range ns {
+		a, err := netip.ParseAddr(ns[i].Router)
+		if err != nil || a.Zone() != "" {
+			return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("%q is not an IP address.", ns[i].Router))
+		}
+		n := &ns[i]
+		n.Router, n.Name = a.Unmap().String(), strings.TrimSpace(n.Name)
+		if err := plainName("name", n.Name); err != nil {
+			return nil, err
+		}
+		// Invisible characters could make one router look like another.
+		if strings.ContainsFunc(n.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return nil, huma.Error422UnprocessableEntity("A name cannot contain control or invisible characters.")
+		}
+		if seen[n.Router] {
+			return nil, huma.Error422UnprocessableEntity(n.Router + " is there twice.")
+		}
+		seen[n.Router] = true
+	}
+	if err := s.meta.NameRouters(ctx, ns); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	for _, n := range ns {
+		s.audit(ctx, "router.name", n.Router, map[string]any{"name": n.Name})
+	}
+	return &empty{}, nil
 }

@@ -124,6 +124,7 @@ type Peer struct {
 	Source     string    `db:"source" json:"source" enum:"bgp,bmp"`
 	Router     string    `db:"router" json:"router"`
 	RouterName string    `db:"router_name" json:"router_name"`
+	Reported   string    `db:"reported_name" json:"reported_name" doc:"What its entry or the router itself says. It differs from router_name when somebody gave the router another name"`
 	Address    string    `db:"address" json:"address"`
 	ASN        int64     `db:"asn" json:"asn"`
 	LocalASN   int64     `db:"local_asn" json:"local_asn"`
@@ -262,14 +263,15 @@ func (s *Store) HandoverDone(ctx context.Context, h *Handover) error {
 }
 
 // view identifies what a peer record watches. Two sessions with one router
-// count as the same view only when they carry the same families.
+// count as the same view only when they carry the same families. The name is
+// the one that the router reports, so that giving it another changes no view.
 func (p *Peer) view() string {
 	fams := slices.Sorted(slices.Values(p.Families))
 	b, _ := json.Marshal([]string{p.RouterName, p.Source, p.RIB, p.VRFRD, p.Address, strings.Join(fams, ",")}) //nolint:errchkjson // strings always encode
 	return string(b)
 }
 
-const peerColumns = "collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
+const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer, but not those of collectors whose access was
 // withdrawn: that they are down is no news about the network.
@@ -404,9 +406,9 @@ func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, up, since, session_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, true, $13, $14)
-			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, asn = excluded.asn, local_asn = excluded.local_asn,
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, up, since, session_id)
+			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, true, $13, $14)
+			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, reported_name = excluded.reported_name, asn = excluded.asn, local_asn = excluded.local_asn,
 			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up
 			WHERE peers.session_id < excluded.session_id`,

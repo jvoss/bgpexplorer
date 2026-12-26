@@ -469,6 +469,29 @@ func TestNewsThatCannotBeStored(t *testing.T) {
 	assert.Equal(t, "good", s.peer().ID)
 }
 
+// Routes that arrive after a router was renamed have the new name.
+func TestRoutesTakeTheGivenName(t *testing.T) {
+	s := newStack(t)
+	require.NoError(t, s.meta.NameRouters(t.Context(), []metastore.RouterName{{Router: "10.0.0.1", Name: "ber-pe1"}}))
+	st := s.dial("edge-1")
+	require.NoError(t, st.Send(hello("edge-1")))
+	_, err := answer(st)
+	require.NoError(t, err)
+	now := uint64(time.Now().UnixNano())
+	peer := &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "localhost", SessionId: now, Rib: "adj-in-pre"}
+	require.NoError(t, st.Send(&pb.StreamRequest{Body: &pb.StreamRequest_Batch{Batch: &pb.Batch{BootId: 1, Seq: 1,
+		Controls: []*pb.Control{{Seq: now, Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: peer}}}},
+		Peers:    []*pb.Peer{peer}, Attributes: []*pb.Attributes{{Origin: "igp", NextHop: "192.0.2.1"}},
+		Routes: []*pb.Route{{Seq: now + 1, Family: "ipv4-unicast", Nlri: "20.1.0.0/16", Addr: []byte{20, 1, 0, 0}, PrefixLen: 16}},
+	}}}))
+	_, err = answer(st)
+	require.NoError(t, err)
+	require.Len(t, s.live(), 1)
+	assert.Equal(t, "ber-pe1", s.live()[0].RouterName)
+	assert.Equal(t, "ber-pe1", s.peer().RouterName)
+	assert.Equal(t, "localhost", s.peer().Reported)
+}
+
 func TestClockAhead(t *testing.T) {
 	s := newStack(t)
 	refused := func() string {

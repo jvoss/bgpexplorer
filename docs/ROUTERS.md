@@ -243,6 +243,26 @@ range one password.
 BMP is not encrypted, and neither is BGP. Keep collectors close to their routers,
 on a management network. The way from there to the server is always encrypted.
 
+## Names
+
+The name of a router is the first of these that there is:
+
+1. The name that somebody gave it here: Routers, choose the router, Edit.
+2. The name of the peer that admits this one address.
+3. What the router calls itself: the BGP hostname capability, or the system name
+   in BMP. FRRouting sends it by itself. Many routers do not send it over BGP.
+4. The address it connects from.
+
+A name given here belongs to that address. So two routers that both call
+themselves `localhost` can be told apart, and one router that connects from two
+addresses can have one name. Sessions stay up. Routes stored before, and their
+history, take the new name within about a minute. Values that monitors measured
+for each router, and anomalies that were raised before, keep the old one.
+
+Alert rules, monitors and planned maintenance that name the router follow. If
+another router still has the old name, lists keep both, and a search such as
+`router:localhost` stays as it is, because it can name one only.
+
 ## Locations
 
 A location is a name that several routers can share. It is found in this order:

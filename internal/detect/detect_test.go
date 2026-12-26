@@ -335,8 +335,17 @@ func TestInternalRouting(t *testing.T) {
 	assert.Equal(t, []string{"3 routers moved most routes from edge1 to edge2"}, got[detect.KindEgressShift])
 	assert.Equal(t, []string{"5 routers still send traffic to edge1, whose sessions are down"}, got[detect.KindEgressDown])
 
+	// Another name is no other way.
+	l.router("edge3", 9, "Paris", "10.255.1.9", 4, true)
+	for i := 3; i < 8; i++ {
+		l.router(fmt.Sprintf("ber%d", i), i, "Berlin", "10.255.1.9", 4, true)
+	}
+	before := len(kinds(now.Add(12 * time.Minute))[detect.KindEgressShift])
+	require.NoError(t, l.meta.NameRouters(t.Context(), []metastore.RouterName{{Router: "10.0.1.9", Name: "par-edge"}}))
+	assert.Len(t, kinds(now.Add(18 * time.Minute))[detect.KindEgressShift], before)
+
 	require.NoError(t, l.meta.SetAnomalyKind(t.Context(), detect.KindEgressDown, false, "me"))
-	assert.Empty(t, kinds(now.Add(12 * time.Minute))[detect.KindEgressDown], "turned off, it stays quiet")
+	assert.Empty(t, kinds(now.Add(24 * time.Minute))[detect.KindEgressDown], "turned off, it stays quiet")
 }
 
 func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {

@@ -25,6 +25,7 @@ func (s *Server) registerNetwork(api huma.API) {
 		os, err := s.meta.AddressOwners(ctx, in.Addresses)
 		return items(os), s.failure(ctx, err)
 	})
+	add(api, auth.Operator, http.MethodPut, "/routers/names", "name-routers", "Give routers a name of your own, whatever they call themselves", tag, s.nameRouters)
 	add(api, auth.Viewer, http.MethodGet, "/peers/events", "peer-events", "Session changes, newest first", tag, s.peerEvents)
 }
 

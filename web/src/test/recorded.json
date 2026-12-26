@@ -3102,6 +3102,7 @@
         "rib": "adj-in-pre",
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
+        "reported_name": "ams-edge1",
         "routes": {
           "ipv4-unicast": 2697,
           "ipv6-unicast": 302,
@@ -3129,6 +3130,7 @@
         "rib": "loc-rib",
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
+        "reported_name": "ams-edge1",
         "routes": {
           "ipv4-unicast": 2697,
           "ipv6-unicast": 302
@@ -3154,6 +3156,7 @@
         "rib": "adj-in-pre",
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
+        "reported_name": "ams-edge1",
         "routes": {
           "ipv4-unicast": 2412,
           "ipv6-unicast": 273
@@ -3179,6 +3182,7 @@
         "rib": "adj-in-pre",
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
+        "reported_name": "ams-edge1",
         "routes": {
           "ipv4-unicast": 821,
           "ipv6-unicast": 87
@@ -3204,6 +3208,7 @@
         "rib": "adj-in-pre",
         "router": "127.0.1.1",
         "router_name": "ams-edge1",
+        "reported_name": "ams-edge1",
         "routes": {
           "ipv4-unicast": 2697,
           "ipv6-unicast": 302,

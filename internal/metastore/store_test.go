@@ -417,3 +417,47 @@ func TestSweepQueue(t *testing.T) {
 	require.NoError(t, s.QueueSweep(ctx, w, true))
 	assert.Equal(t, 1, queued(), "the last session did not")
 }
+
+// Rules, monitors and planned work go on with a router that gets another name.
+func TestNamesReachWhatIsSaved(t *testing.T) {
+	s, ctx := testdb.Meta(t), t.Context()
+	require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	for i, name := range []string{"10.0.0.1", "localhost", "localhost", "a", "b"} {
+		ip := fmt.Sprintf("10.0.0.%d", i+1)
+		require.NoError(t, s.PeerUp(ctx, &metastore.Peer{Collector: "c1", ID: ip, Source: "bgp", Router: ip, RouterName: name, Address: ip, Families: []string{}, Since: time.Now(), SessionID: 1}))
+	}
+	rule := func(name string, sel metastore.Selector) {
+		_, err := s.SaveAlertRule(ctx, &metastore.AlertRule{Name: name, Enabled: true, Source: "session", Selector: sel, CreatedBy: "me"})
+		require.NoError(t, err)
+	}
+	rule("1", metastore.Selector{Routers: []string{"10.0.0.1", "other"}})
+	rule("2", metastore.Selector{Routers: []string{"localhost"}, Events: []string{"down"}})
+	rule("3", metastore.Selector{Routers: []string{"a"}})
+	rule("4", metastore.Selector{Query: `origin:1  Router:"10.0.0.1" within:10.0.0.1/32`})
+	rule("5", metastore.Selector{Query: "router:localhost"})
+	_, err := s.SaveMonitor(ctx, &metastore.Monitor{Name: "m", Enabled: true, Kind: "expect", Severity: "info", Config: metastore.MonitorConfig{Query: "router:a", Must: "router:b"}, UpdatedBy: "me"})
+	require.NoError(t, err)
+	_, err = s.SaveMaintenance(ctx, &metastore.Maintenance{Name: "w", StartsAt: time.Now(), EndsAt: time.Now().Add(time.Hour), Routers: []string{"localhost", "a", "10.0.0.1"}, Locations: []string{}, CreatedBy: "me"})
+	require.NoError(t, err)
+
+	require.NoError(t, s.NameRouters(ctx, []metastore.RouterName{{Router: "10.0.0.1", Name: "fra edge1"}, {Router: "10.0.0.2", Name: "ber"}, {Router: "10.0.0.4", Name: "b"}, {Router: "10.0.0.5", Name: "a"}}))
+	rs, err := s.AlertRules(ctx)
+	require.NoError(t, err)
+	got := map[string]metastore.Selector{}
+	for _, r := range rs {
+		got[r.Name] = r.Selector
+	}
+	assert.Equal(t, []string{"fra edge1", "other"}, got["1"].Routers)
+	assert.Equal(t, []string{"localhost", "ber"}, got["2"].Routers, "another router still has the old name")
+	assert.Equal(t, []string{"down"}, got["2"].Events)
+	assert.Equal(t, []string{"b"}, got["3"].Routers, "two that trade names are told apart")
+	assert.Equal(t, `origin:1  Router:"fra edge1" within:10.0.0.1/32`, got["4"].Query)
+	assert.Equal(t, "router:localhost", got["5"].Query, "a search names one router only")
+	ms, err := s.Monitors(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "router:b", ms[0].Config.Query)
+	assert.Equal(t, "router:a", ms[0].Config.Must)
+	ws, err := s.Maintenance(ctx, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"localhost", "ber", "b", "10.0.0.1"}, ws[0].Routers, "an address stays one")
+}

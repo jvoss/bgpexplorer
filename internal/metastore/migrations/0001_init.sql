@@ -207,6 +207,8 @@ CREATE TABLE peers (
     source      text NOT NULL,
     router      text NOT NULL,
     router_name text NOT NULL,
+    -- What the router or its entry says. router_names goes before it.
+    reported_name text NOT NULL,
     address     text NOT NULL,
     asn         bigint NOT NULL,
     local_asn   bigint NOT NULL,
@@ -385,6 +387,15 @@ CREATE TABLE theme (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- What people here call a router, by the address it connects from. An empty name
+-- was taken back. Pending until the routes stored before carry the name too.
+CREATE TABLE router_names (
+    router     text PRIMARY KEY,
+    name       text NOT NULL,
+    pending    boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Where NetBox says that routers are. An empty location was looked up in vain.
 CREATE TABLE router_places (
     router    text PRIMARY KEY,
@@ -536,6 +547,7 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATE
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomaly_kinds FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON monitors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON lookup_policy FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_names FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON router_places FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON netbox FOR EACH STATEMENT EXECUTE FUNCTION announce_change('lookups');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON theme FOR EACH STATEMENT EXECUTE FUNCTION announce_change('theme');

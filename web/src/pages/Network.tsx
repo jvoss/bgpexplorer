@@ -8,8 +8,10 @@ import { ago, count, plural, stamp } from "../lib/format";
 import { collectorsQuery } from "../lib/queries";
 import { type PageOf, useServerPages } from "../lib/rows";
 import { term } from "../lib/scope";
+import { useCan } from "../lib/session";
 import { useSettled } from "../lib/settled";
 import { Empty, Load, Notice, Status, Table } from "../ui/base";
+import { NameRouter } from "../ui/NameRouter";
 import { Addr } from "../ui/NetBox";
 import { Changed, Find } from "../ui/route";
 import { CollectorState } from "./CollectorList";
@@ -33,11 +35,36 @@ function state(r: RouterInfo) {
   );
 }
 
+const peersOf = (router: string) => ({
+  queryKey: ["peers", router],
+  queryFn: () => call(client.GET("/api/v1/peers", { params: { query: { router } } })),
+});
+
+/** Changes what a router is called. */
+function EditRouter({ of, onNamed }: { of: string; onNamed: (now: string | undefined) => void }) {
+  const [editing, setEditing] = useState(false);
+  const peers = useQuery(peersOf(of)).data?.items ?? [];
+  return (
+    <>
+      <button type="button" disabled={peers.length === 0} onClick={() => setEditing(true)}>
+        Edit
+      </button>
+      {editing && (
+        <NameRouter
+          name={of}
+          peers={peers}
+          onClose={(now) => {
+            setEditing(false);
+            onNamed(now);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function Sessions({ of }: { of: string }) {
-  const peers = useQuery({
-    queryKey: ["peers", of],
-    queryFn: () => call(client.GET("/api/v1/peers", { params: { query: { router: of } } })),
-  });
+  const peers = useQuery(peersOf(of));
   return <Load of={peers}>{(l) => <SessionTable of={of} rows={l.items} />}</Load>;
 }
 
@@ -85,6 +112,7 @@ function Routers() {
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
   const [open, setOpen] = useState<string>();
+  const operator = useCan("operator");
   const [order, setOrder] = useState<{ by: string; down: boolean }>();
   const q = useSettled(text.trim(), 200);
   const [routers, pages] = useServerPages<RouterInfo, RouterPage>(["routers", q, bad, order], async (cursor, limit) => {
@@ -140,9 +168,12 @@ function Routers() {
                   <Link to="/search" search={{ q: term("router", open) }}>
                     Show its routes
                   </Link>
-                  <button type="button" onClick={() => setOpen(undefined)}>
-                    Close
-                  </button>
+                  <div className="actions">
+                    {operator && <EditRouter key={open} of={open} onNamed={setOpen} />}
+                    <button type="button" onClick={() => setOpen(undefined)}>
+                      Close
+                    </button>
+                  </div>
                 </div>
                 <Sessions of={open} />
               </section>

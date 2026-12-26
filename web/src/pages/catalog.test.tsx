@@ -497,6 +497,57 @@ describe("the network", () => {
     expect(await screen.findByRole("button", { name: "r3" }, { timeout: 6000 })).toBeInTheDocument();
     expect(screen.queryByText("Every session is up")).toBeNull();
   }, 10_000);
+  describe("the name of a router", () => {
+    const at = (address: string, more: Partial<Peer>): Peer => ({
+      ...p,
+      id: address,
+      router: address,
+      router_name: "localhost",
+      reported_name: "localhost",
+      ...more,
+    });
+    const edit = async (...peers: Peer[]) => {
+      on("GET /routers", page([router("localhost", {})]));
+      on("GET /peers", { items: peers });
+      on("PUT /routers/names", undefined);
+      const { user } = await open("/network");
+      await press(user, "localhost");
+      await user.click(await screen.findByRole("button", { name: "Edit" }));
+      return user;
+    };
+    test("can be another than it reports", async () => {
+      const user = await edit(at("10.0.0.1", {}), at("10.0.0.1", { id: "x", rib: "loc-rib" }));
+      expect(screen.getByText(/The router is known as localhost/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save name" })).toBeDisabled();
+      await fill(user, "Name", " ber-pe1 ");
+      await press(user, "Save name");
+      expect(last("PUT").body).toEqual({ names: [{ address: "10.0.0.1", name: "ber-pe1" }] });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("heading", { name: "ber-pe1" })).toBeInTheDocument();
+    });
+    test("is taken back when it is emptied", async () => {
+      const user = await edit(at("10.0.0.1", { router_name: "ber-pe1", reported_name: "10.0.0.1" }));
+      expect(screen.getByText(/does not say what it is called/)).toBeInTheDocument();
+      await user.clear(screen.getByLabelText("Name"));
+      await press(user, "Save name");
+      expect(last("PUT").body).toEqual({ names: [{ address: "10.0.0.1", name: "" }] });
+    });
+    test("tells routers apart that report the same", async () => {
+      const user = await edit(at("10.0.0.1", {}), at("10.0.0.2", {}));
+      await fill(user, "Name at 10.0.0.2", "ber-pe2");
+      await press(user, "Save name");
+      expect(last("PUT").body).toEqual({ names: [{ address: "10.0.0.2", name: "ber-pe2" }] });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+    test("is not for viewers", async () => {
+      as("viewer");
+      on("GET /routers", page([router("localhost", {})]));
+      const { user } = await open("/network");
+      await press(user, "localhost");
+      await screen.findByRole("button", { name: "Close" });
+      expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    });
+  });
   test("searches the session log, and goes on to older ones", async () => {
     const [e] = items<PeerEvent>("GET /peers/events") as [PeerEvent];
     on("GET /peers/events", { items: Array.from({ length: 25 }, (_, i) => ({ ...e, id: 900 - i })) });

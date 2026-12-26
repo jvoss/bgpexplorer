@@ -1726,6 +1726,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/routers/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give routers a name of your own, whatever they call themselves
+         * @description Requires the operator role.
+         */
+        put: operations["name-routers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/routers/owners": {
         parameters: {
             query?: never;
@@ -4003,6 +4023,8 @@ export interface components {
             local_asn: number;
             /** @description Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox */
             location?: string;
+            /** @description What its entry or the router itself says. It differs from router_name when somebody gave the router another name */
+            reported_name: string;
             rib: string;
             router: string;
             router_name: string;
@@ -4289,6 +4311,15 @@ export interface components {
             /** @description Location from NetBox */
             netbox?: string;
             router: string;
+        };
+        RouterName: {
+            /** @description Where the router connects from */
+            address: string;
+            /** @description Empty for what the router calls itself */
+            name: string;
+        };
+        RouterNamesInBody: {
+            names: components["schemas"]["RouterName"][];
         };
         RouterPage: {
             items: components["schemas"]["RouterInfo"][];
@@ -11510,6 +11541,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RouterPage"];
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "name-routers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouterNamesInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {

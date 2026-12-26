@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -312,4 +313,29 @@ func TestOwnersOfAddresses(t *testing.T) {
 		Sessions int
 	}
 	assert.ElementsMatch(t, []collector{{"col-1", 2}, {"old", 0}}, get[page[collector]](e, "/collectors").Items)
+}
+
+func TestRoutersAreNamed(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	e.peer("localhost", "10.0.0.1", "", nil)
+	put := func(role auth.Role, body string) int {
+		return e.as(role, "PUT", "/routers/names", json.RawMessage(body)).Code
+	}
+	assert.Equal(t, 403, put(auth.Viewer, `{"names":[{"address":"10.0.0.1","name":"ber-pe1"}]}`))
+	assert.Equal(t, 204, put(auth.Operator, `{"names":[{"address":"10.0.0.1","name":" ber-pe1 "}]}`))
+	assert.Equal(t, []string{"ber-pe1"}, names(get[routerPage](e, "/routers").Items))
+	assert.Equal(t, "localhost", get[page[metastore.Peer]](e, "/peers?router=ber-pe1").Items[0].Reported)
+	for _, bad := range []string{
+		`{"names":[]}`, `{"names":[{"address":"x","name":"a"}]}`, `{"names":[{"address":"10.0.0.1","name":"a\u0007b"}]}`,
+		`{"names":[{"address":"10.0.0.1","name":"ber\u202e1ep"}]}`, `{"names":[{"address":"10.0.0.1","name":"ber\u200b-pe1"}]}`,
+		`{"names":[{"address":"10.0.0.1","name":"core \"old\""}]}`,
+		`{"names":[{"address":"fe80::1%any text","name":"a"}]}`,
+		`{"names":[{"address":"10.0.0.1","name":"a"},{"address":"10.0.0.1","name":"b"}]}`,
+	} {
+		assert.Equal(t, 422, put(auth.Operator, bad), bad)
+	}
+	assert.Equal(t, 204, put(auth.Operator, `{"names":[{"address":"10.0.0.1","name":""}]}`))
+	assert.Equal(t, []string{"localhost"}, names(get[routerPage](e, "/routers").Items))
+	assert.Contains(t, e.as(auth.Admin, "GET", "/audit", nil).Body.String(), "router.name")
 }

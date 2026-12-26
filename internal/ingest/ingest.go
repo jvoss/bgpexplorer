@@ -2,6 +2,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -60,7 +61,8 @@ type Server struct {
 	identity atomic.Pointer[pki.Identity]
 	asking   *auth.Limiter                   // Whoever proves a key, by network, or by key if it is known.
 	accepted atomic.Pointer[map[string]bool] // Keys of collectors, as of a moment ago.
-	lookups  chan struct{}                   // Places for database work that strangers cause.
+	given    atomic.Pointer[givenNames]
+	lookups  chan struct{} // Places for database work that strangers cause.
 	requests chan struct{}
 
 	streams         prometheus.Gauge
@@ -387,7 +389,14 @@ func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync sy
 		}
 		idle.behind = time.Now()
 	}
-	err := s.routes.Insert(ctx, id, b, idle.peers)
+	names, err := s.names(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range b.GetPeers() {
+		p.RouterName = cmp.Or(names[p.GetRouter()], p.GetRouterName())
+	}
+	err = s.routes.Insert(ctx, id, b, idle.peers)
 	if errors.Is(err, routestore.ErrInvalidBatch) {
 		// Retrying cannot help, and refusing would wedge the collector.
 		s.rejected.Inc()
@@ -476,6 +485,28 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		return s.meta.PeerSynced(ctx, id, p.GetId(), int64(p.GetSessionId())) //nolint:gosec // nanoseconds fit until 2262
 	}
 	return nil
+}
+
+// NamesTTL is how long a server may keep giving routes the name that a router
+// had before.
+const NamesTTL = 3 * time.Second
+
+type givenNames struct {
+	names map[string]string
+	at    time.Time
+}
+
+// names returns what people call routers, by address.
+func (s *Server) names(ctx context.Context) (map[string]string, error) {
+	if g := s.given.Load(); g != nil && time.Since(g.at) < NamesTTL {
+		return g.names, nil
+	}
+	at := time.Now()
+	names, err := s.meta.GivenNames(ctx)
+	if err == nil {
+		s.given.Store(&givenNames{names, at})
+	}
+	return names, err
 }
 
 // StandbyTTL is how long a server may keep treating a peer as on standby

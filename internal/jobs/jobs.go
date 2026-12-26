@@ -99,11 +99,32 @@ func (r *Runner) work(ctx context.Context) {
 	every("run monitors", time.Minute, r.Monitors.Run)
 	g.Go(func() error { obs.Keep(ctx, r.Log, "live feed", r.Monitors.Follow); return nil })
 	every("send alerts", 5*time.Second, r.Alerts.Run)
+	every("name routers", 5*time.Second, r.Rename)
 	every("place routers", time.Minute, func(ctx context.Context, now time.Time) error { return r.NetBox.Sync(ctx, r.Meta, now, false) })
 	every("keyframe", 10*time.Minute, r.Keyframe)
 	every("compact", 24*time.Hour, func(ctx context.Context, _ time.Time) error { return r.Routes.Compact(ctx) })
 	every("prune", time.Hour, r.prune)
 	_ = g.Wait()
+}
+
+// nameDelay is by when every server gives new routes a new name.
+const nameDelay = 3 * ingest.NamesTTL
+
+// Rename brings the names that people gave to the routes stored before. It
+// comes once at once, and once more when nothing arrives under the old name.
+func (r *Runner) Rename(ctx context.Context, now time.Time) error {
+	ns, err := r.Meta.Renamed(ctx)
+	if err != nil {
+		return err
+	}
+	names := make([]routestore.Name, len(ns))
+	for i, n := range ns {
+		names[i] = routestore.Name(n)
+	}
+	if err := r.Routes.Rename(ctx, names); err != nil {
+		return err
+	}
+	return r.Meta.RenameDone(ctx, now.Add(-nameDelay))
 }
 
 // SweepStale ends sessions that no collector vouches for, and withdraws what

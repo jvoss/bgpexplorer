@@ -23,6 +23,7 @@ const (
 type egressMemory struct {
 	at     time.Time
 	shares map[string]map[string]float64 // By family and router, then egress.
+	names  map[string]string             // Of routers, by session.
 }
 
 // egresses compares how routers leave the network: with before, with what is
@@ -38,6 +39,16 @@ func (d *Detector) egresses(ctx context.Context, p *pass) error {
 		peers = append(peers, x)
 		up[x.RouterName] = up[x.RouterName] || x.Up
 		settling[x.RouterName] = settling[x.RouterName] || p.settling(x.Collector, x.ID)
+	}
+	// Under another name a router would look like another way out. Comparing
+	// starts anew then, at the next look.
+	names := make(map[string]string, len(peers))
+	for i := range peers {
+		k := peers[i].Collector + "/" + peers[i].ID
+		names[k] = peers[i].RouterName
+		if old, ok := d.egress.names[k]; ok && old != names[k] {
+			d.egress.shares = nil
+		}
 	}
 	now := map[string]map[string]float64{}
 	for _, family := range []string{"ipv4-unicast", "ipv6-unicast"} {
@@ -55,7 +66,7 @@ func (d *Detector) egresses(ctx context.Context, p *pass) error {
 		downs(p, family, rows, up)
 		d.outliers(p, family, rows)
 	}
-	d.egress = egressMemory{p.to, now}
+	d.egress = egressMemory{p.to, now, names}
 	return nil
 }
 
