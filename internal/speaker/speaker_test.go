@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -333,12 +335,13 @@ func TestSessionErrors(t *testing.T) {
 		assert.Equal(t, uint8(bgp.BGP_ERROR_MESSAGE_HEADER_ERROR), r.notification().ErrorCode)
 	})
 	t.Run("peer notification", func(t *testing.T) {
-		before := len(rec.Reasons())
 		r := dial(t, s, "127.0.0.45")
 		r.establish(90)
 		r.send(bgp.NewBGPNotificationMessage(bgp.BGP_ERROR_CEASE, bgp.BGP_ERROR_SUB_ADMINISTRATIVE_SHUTDOWN, nil))
-		testbgp.Eventually(t, "down", func() bool { return len(rec.Reasons()) > before })
-		assert.Contains(t, rec.Reasons()[before], "NOTIFICATION")
+		// The reasons of the sessions above can still arrive.
+		testbgp.Eventually(t, "down because of the notification", func() bool {
+			return slices.ContainsFunc(rec.Reasons(), func(why string) bool { return strings.Contains(why, "NOTIFICATION") })
+		})
 	})
 	t.Run("second open", func(t *testing.T) {
 		r := dial(t, s, "127.0.0.46")
