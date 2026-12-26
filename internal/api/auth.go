@@ -34,6 +34,8 @@ type me struct {
 	Role   auth.Role `json:"role" enum:"guest,limited,viewer,operator,admin"`
 	Via    string    `json:"via" enum:"session,sso,proxy,key,guest" doc:"How the caller was recognized"`
 	Limits *Limits   `json:"limits,omitempty" doc:"Set for guests and limited accounts"`
+	// Operations keeps the API reference true for them.
+	Operations []string `json:"operations,omitempty" doc:"IDs of the operations open to a guest or limited account. Left out for everybody else"`
 }
 
 // Limits is what an access rule opens.
@@ -67,6 +69,7 @@ func (s *Server) registerAuth(api huma.API) {
 			m := me{Name: p.Name, Role: p.Role, Via: p.Via}
 			if v := scoped(ctx); v != nil {
 				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History, Communities: v.rule.Communities}
+				m.Operations = v.operations()
 			}
 			return &out[me]{m}, nil
 		})

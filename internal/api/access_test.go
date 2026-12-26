@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,23 @@ func TestPublicView(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "theme", "me", "as-names", "router-views", "router-view", "compare-routers", "communities", "search-destinations", "count-routes", "route-history"}, open)
+	// The API reference shows a guest exactly these, and the way to stay current.
+	operations := func() []string {
+		_, body := ask("/auth/me")
+		var m struct{ Operations []string }
+		require.NoError(t, json.Unmarshal([]byte(body), &m))
+		assert.IsIncreasing(t, m.Operations)
+		return m.Operations
+	}
+	offered := operations()
+	assert.Contains(t, offered, "stream")
+	unlisted := func(id string) bool { return slices.Contains([]string{"login", "auth-options", "theme", "stream"}, id) }
+	assert.ElementsMatch(t, slices.DeleteFunc(open, unlisted), slices.DeleteFunc(slices.Clone(offered), unlisted))
+	set(map[string]any{"enabled": true, "search": false, "history": false, "communities": false, "ranges": []string{}})
+	for _, id := range []string{"search-destinations", "count-routes", "route-history", "communities", "own-keys"} {
+		assert.NotContains(t, operations(), id)
+	}
+	assert.NotContains(t, e.as(auth.Admin, "GET", "/auth/me", nil).Body.String(), "operations", "administrators may call everything")
 
 	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{"20.0.0.0/8"}})
 	_, body = ask("/routes/destinations")
@@ -263,7 +281,8 @@ func TestGroupAccess(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	_, body := ask("/auth/me")
-	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false}}`, body)
+	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false},
+		"operations":["as-names","compare-routers","count-routes","create-own-key","logout","me","own-keys","revoke-own-key","router-view","router-views","search-destinations","stream"]}`, body)
 	for _, path := range []string{"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=vrf:ACME", "/routes/routers?address=10.1.0.1&vrf=acme"} {
 		code, body := ask(path)
 		assert.Equal(t, 200, code, body)

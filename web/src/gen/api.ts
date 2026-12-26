@@ -3156,6 +3156,8 @@ export interface components {
             /** @description Set for guests and limited accounts */
             limits?: components["schemas"]["Limits"];
             name: string;
+            /** @description IDs of the operations open to a guest or limited account. Left out for everybody else */
+            operations?: string[];
             /** @enum {string} */
             role: "guest" | "limited" | "viewer" | "operator" | "admin";
             /**

@@ -2400,6 +2400,11 @@ components:
           description: Set for guests and limited accounts
         name:
           type: string
+        operations:
+          description: IDs of the operations open to a guest or limited account. Left out for everybody else
+          items:
+            type: string
+          type: array
         role:
           enum:
             - guest

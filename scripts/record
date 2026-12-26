@@ -8,6 +8,8 @@ from http.cookiejar import CookieJar
 
 BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8080"
 PASSWORD = sys.argv[2] if len(sys.argv) > 2 else "explorethelab"
+ONLY = sys.argv[3] if len(sys.argv) > 3 else ""  # A pattern. The other answers stay as they are.
+FILE = "web/src/test/recorded.json"
 web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
 out = {}
 
@@ -43,7 +45,7 @@ for path in """access-rules alerts/destinations alerts/rules analytics/churn ana
     analytics/flapping analytics/sizes anomalies/kinds api-keys as-names/own auth/keys auth/me auth/options collectors collector-joining
     communities/own diff events groups insights/neighbors insights/own-prefixes insights/peering-candidates locations
     maintenance monitors neighbors netbox netbox/places overview peers peers/events route-targets routes/count
-    server-settings sources users vrfs vrfs/topology audit""".split():
+    server-settings sources theme users vrfs vrfs/topology audit""".split():
     params = {}
     if path == "diff":
         import datetime as d
@@ -60,6 +62,8 @@ r = keep("/routes/routers", 40, address="20.0.0.1")
 router = r["routers"][0]
 found = keep("/routes/destinations", q="within:20.0.0.0/8", limit=8)
 keep("/routes", q="within:20.0.0.0/8", limit=8)
+out["VPN destinations"] = short(ask("/routes/destinations", q="table:vpn", limit=8))
+out["EVPN destinations"] = short(ask("/routes/destinations", q="table:evpn", limit=8))
 keep("/routes/detail", family="ipv4-unicast", nlri=router["prefix"])
 keep("/routes/history", 30, family="ipv4-unicast", nlri=router["prefix"])
 keep("/routes/router", 10, router=router["router"], address="20.0.0.1")
@@ -76,7 +80,10 @@ for m in out["GET /monitors"]["items"]:
         keep(f"/monitors/{m['id']}/updates", 20)
     elif m["kind"] == "threshold":
         keep(f"/monitors/{m['id']}/values", 40)
-with open("web/src/test/recorded.json", "w") as f:
+if ONLY:
+    with open(FILE) as f:
+        out = json.load(f) | {k: v for k, v in out.items() if re.search(ONLY, k)}
+with open(FILE, "w") as f:
     # Nothing about the machine that this ran on.
     f.write(re.sub(r'("ip": )"[^"]*"', r'\1"192.0.2.1"', json.dumps(out, indent=1, sort_keys=True)) + "\n")
 print(len(out), "answers")

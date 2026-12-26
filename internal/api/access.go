@@ -83,6 +83,18 @@ func (v *scope) permits(c huma.Context) bool {
 	return ok && allowed(v.rule) && (v.rule.History || c.Query("at") == "")
 }
 
+// operations lists what a limited caller may use.
+func (v *scope) operations() []string {
+	ids := []string{}
+	for id, allowed := range limitedOps {
+		if allowed(v.rule) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // decide finds the role that groups give, from the environment and the rules.
 // The rule is set only for limited access. No role means no access.
 func decide(env *sso.Roles, rules []metastore.AccessRule, groups []string) (auth.Role, *metastore.AccessRule) {

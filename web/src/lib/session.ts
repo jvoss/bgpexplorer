@@ -28,6 +28,8 @@ export interface Access {
   search: boolean;
   history: boolean;
   communities: boolean;
+  /** What of the API is open. Everything when left out. */
+  operations?: string[] | undefined;
 }
 
 /** What to offer. The server decides in the end. */
@@ -37,7 +39,7 @@ export function useAccess(): Access {
   const limits = data?.limits;
   if (limits === undefined)
     return { full: true, guest, global: true, vrfs: [], search: true, history: true, communities: true };
-  return { full: false, guest, ...limits };
+  return { full: false, guest, ...limits, operations: data?.operations ?? [] };
 }
 
 // Single sign-on that fails comes back with the reason in the address. It is
