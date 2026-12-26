@@ -631,14 +631,15 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 		return len(p.Families) > 0 && !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
 	})
 	res := perspective.Build(rs, ps)
+	// Of a VPN, limited callers learn only about the routers that carry it,
+	// and not from an error either whether a location exists.
+	if v := scoped(ctx); v != nil && (!v.rule.Global || in.VRF != "") {
+		res.Known()
+	}
 	if in.Location != "" {
 		if res.At(in.Location); len(res.Routers) == 0 {
 			return nil, huma.Error422UnprocessableEntity("No router that carries this kind of route is at this location.")
 		}
-	}
-	// Of a VPN, limited callers learn only about the routers that carry it.
-	if v := scoped(ctx); v != nil && (!v.rule.Global || in.VRF != "") {
-		res.Known()
 	}
 	return &res, nil
 }

@@ -12,7 +12,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/jvoss/bgpexplorer/internal/asnames"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -39,13 +38,13 @@ func (s *Server) labels(ctx context.Context, asns ...uint32) (perspective.Label,
 	}
 	names := map[uint32]string{}
 	if len(wanted) > 0 {
-		found, err := s.meta.ASNames(ctx, wanted)
+		found, err := s.namesOf(ctx, wanted)
 		if err != nil {
 			return nil, err
 		}
 		for _, n := range found {
 			asn := uint32(n.ASN) //nolint:gosec // came in as uint32
-			name := cmp.Or(n.Name, asnames.Reserved(asn))
+			name := n.Name
 			if n.Source == "public" {
 				name = nameTail.ReplaceAllString(name, "")
 			}

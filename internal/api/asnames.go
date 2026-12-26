@@ -92,9 +92,15 @@ func (s *Server) asNames(ctx context.Context, in *struct {
 	for i, n := range in.ASN {
 		asns[i] = int64(n)
 	}
+	names, err := s.namesOf(ctx, asns)
+	return items(names), s.failure(ctx, err)
+}
+
+// namesOf names AS numbers as the caller may read them.
+func (s *Server) namesOf(ctx context.Context, asns []int64) ([]metastore.ASName, error) {
 	names, err := s.meta.ASNames(ctx, asns)
 	if err != nil {
-		return nil, s.failure(ctx, err)
+		return nil, err
 	}
 	for i := range names {
 		n := &names[i]
@@ -113,7 +119,7 @@ func (s *Server) asNames(ctx context.Context, in *struct {
 			}
 		}
 	}
-	return items(names), nil
+	return names, nil
 }
 
 func (s *Server) saveASRanges(ctx context.Context, id int64, ins []ASRangeInput, replace bool) (*empty, error) {

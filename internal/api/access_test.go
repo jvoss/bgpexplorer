@@ -17,6 +17,62 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/testdb"
 )
 
+// What the operator calls others stays inside, also in the sentences of an answer.
+func TestLimitedCallersReadNoCustomerNames(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	now := time.Now()
+	const v4 = "ipv4-unicast"
+	for i, r := range []string{"rr1", "rr2"} {
+		ip := fmt.Sprintf("10.0.0.%d", i+1)
+		e.feed.Peer = &pb.Peer{Id: r, Source: "bgp", Router: ip, RouterName: r, Address: ip, Asn: 65000, SessionId: 1}
+		first := uint32(65010 + i)
+		e.feed.Announce(now.Add(-time.Hour), v4, "", "20.1.0.0/16", testdb.Path(fmt.Sprintf("%d 7777", first), first, 7777))
+		require.NoError(t, e.meta.PeerUp(t.Context(), &metastore.Peer{Collector: "col-1", ID: r, Source: "bgp", Router: ip, RouterName: r, Families: []string{}, Since: now, SessionID: 1}))
+	}
+	for _, x := range []map[string]any{
+		{"first": 7777, "name": "OriginSecret"}, {"first": 65010, "last": 65011, "name": "NeighborSecret"},
+	} {
+		w := e.as(auth.Operator, "POST", "/as-names/own", x)
+		require.Less(t, w.Code, 300, w.Body.String())
+	}
+	w := e.as(auth.Admin, "POST", "/access-rules", map[string]any{"name": "guests", "enabled": true, "guests": true, "groups": []string{},
+		"role": "limited", "global": true, "private": false, "vrfs": []int{}, "search": true, "history": true, "ranges": []string{}})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	for _, path := range []string{"/routes/routers?address=20.1.2.3", "/routes/router?address=20.1.2.3&router=rr1", "/routes/compare?address=20.1.2.3&router=rr1&with=rr2"} {
+		inside := e.as(auth.Viewer, "GET", path, nil)
+		assert.Equal(t, 200, inside.Code, inside.Body.String())
+		g := e.do(&req{method: "GET", path: "/api/v1" + path})
+		assert.Equal(t, 200, g.Code, g.Body.String())
+		assert.NotContains(t, g.Body.String(), "Secret", path)
+	}
+	assert.Contains(t, e.as(auth.Viewer, "GET", "/routes/routers?address=20.1.2.3", nil).Body.String(), "OriginSecret", "people with full access read it")
+}
+
+// Whether a place exists is nothing that a customer learns by asking.
+func TestLimitedCallersCannotProbeLocations(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	now := time.Now()
+	e.feed.Announce(now.Add(-time.Hour), "vpnv4", "65000:66", "20.66.0.0/16", testdb.Targets("65000:66"))
+	require.NoError(t, e.meta.ImportVRFs(t.Context(), []metastore.VRF{{Name: "MINE", Import: []string{"65000:66"}, Export: []string{}}}))
+	e.peer("rr9", "10.0.0.9", "SecretSite", nil)
+	vs, err := e.meta.VRFs(t.Context())
+	require.NoError(t, err)
+	w := e.as(auth.Admin, "POST", "/access-rules", map[string]any{"name": "guests", "enabled": true, "guests": true, "groups": []string{},
+		"role": "limited", "global": false, "private": true, "vrfs": []int64{vs[0].ID}, "search": false, "history": false, "ranges": []string{}})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	ask := func(place string) (int, string) {
+		w := e.do(&req{method: "GET", path: "/api/v1/routes/routers?address=20.66.0.1&vrf=MINE&location=" + place})
+		return w.Code, w.Body.String()
+	}
+	there, a := ask("SecretSite")
+	nowhere, b := ask("Nowhere")
+	assert.Equal(t, 422, nowhere, b)
+	assert.Equal(t, nowhere, there)
+	assert.Equal(t, b, a)
+}
+
 func TestPublicView(t *testing.T) {
 	e := setup(t)
 	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
