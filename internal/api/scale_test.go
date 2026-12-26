@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
+	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/testdb"
 )
 
@@ -150,7 +152,7 @@ func TestVersions(t *testing.T) {
 	assert.Equal(t, "6939 1", vs[2].Route.ASPath)
 	assert.Len(t, vs[2].Names, 50)
 	assert.Equal(t, 60, vs[2].Changes)
-	assert.InDelta(t, 60, *vs[1].Lasted, 0.1)
+	assert.InDelta(t, 119.7, *vs[1].Lasted, 0.1, "sent again meanwhile, but no different")
 	assert.Equal(t, "6939 1", vs[1].Before.ASPath, "what was withdrawn")
 	assert.Equal(t, "6939 1", vs[0].Before.ASPath, "what there was before it went away")
 	assert.Nil(t, vs[3].Before)
@@ -201,4 +203,113 @@ func TestEgressShares(t *testing.T) {
 	assert.Equal(t, []string{"r3", "r2"}, []string{s.Items[0].Name, s.Items[1].Name})
 	assert.Equal(t, 6, s.Total)
 	assert.Equal(t, 1, get[shares](e, "/analytics/egress/shares?family=ipv4-unicast&by=router&q=R4").Total)
+}
+
+func (v version) String() string {
+	was := ""
+	if v.Before != nil {
+		was = v.Before.ASPath
+	}
+	now := v.Route.ASPath
+	if v.Kind == "withdrawn" {
+		now = "" // Its attributes are those it had.
+	}
+	return fmt.Sprintf("%s %s < %s", v.Kind, now, was)
+}
+
+func stories(vs []version) []string {
+	out := make([]string, len(vs))
+	for i := range vs {
+		out[i] = vs[i].String()
+	}
+	return out
+}
+
+// Most routes stay the same for weeks.
+func TestAChangeAfterALongTime(t *testing.T) {
+	const path = "/routes/versions?family=ipv4-unicast&nlri=20.1.0.0/16"
+	const day = 24 * time.Hour
+	for name, snapshot := range map[string]time.Duration{"without a snapshot": 0, "with one": 2 * day} {
+		t.Run(name, func(t *testing.T) {
+			e, now := setup(t), time.Now()
+			e.feed.Announce(now.Add(-20*day), "ipv4-unicast", "", "20.1.0.0/16", testdb.Path("1 2", 1, 2))
+			e.feed.Announce(now.Add(-19*day), "ipv4-unicast", "", "20.9.0.0/16", testdb.Path("1 2", 1, 2))
+			if snapshot > 0 {
+				require.NoError(t, e.routes.Keyframe(t.Context(), now.Add(-snapshot), nil))
+			}
+			e.feed.Announce(now.Add(-time.Hour), "ipv4-unicast", "", "20.1.0.0/16", testdb.Path("1 3", 1, 3))
+			e.feed.Withdraw(now.Add(-time.Minute), "ipv4-unicast", "", "20.1.0.0/16")
+			e.feed.Withdraw(now.Add(-time.Minute), "ipv4-unicast", "", "20.9.0.0/16")
+			vs := get[page[version]](e, path).Items
+			require.Equal(t, []string{"withdrawn  < 1 3", "changed 1 3 < 1 2"}, stories(vs))
+			assert.InDelta(t, (20*day - time.Hour).Seconds(), *vs[1].Lasted, 5)
+			assert.Equal(t, []string{"withdrawn  < 1 2"}, stories(get[page[version]](e, "/routes/versions?family=ipv4-unicast&nlri=20.9.0.0/16").Items))
+			soon := now.Add(-30 * time.Minute).UTC().Format(time.RFC3339)
+			assert.Equal(t, []string{"withdrawn  < 1 3"}, stories(get[page[version]](e, path+"&from="+soon).Items))
+		})
+	}
+}
+
+func TestARepeatedRouteKeepsItsAge(t *testing.T) {
+	e, at := setup(t), time.Now().Add(-10*time.Hour)
+	const p = "20.1.0.0/16"
+	e.feed.Announce(at, "ipv4-unicast", "", p, testdb.Path("1 2", 1, 2))
+	e.feed.Announce(at.Add(8*time.Hour), "ipv4-unicast", "", p, testdb.Path("1 2", 1, 2))
+	e.feed.Announce(at.Add(9*time.Hour), "ipv4-unicast", "", p, testdb.Path("1 3", 1, 3))
+	vs := get[page[version]](e, "/routes/versions?family=ipv4-unicast&nlri="+p).Items
+	require.Equal(t, []string{"changed 1 3 < 1 2", "first 1 2 < "}, stories(vs))
+	assert.InDelta(t, (9 * time.Hour).Seconds(), *vs[0].Lasted, 1)
+}
+
+func TestVersionsKeepRoutesApart(t *testing.T) {
+	e, at := setup(t), time.Now().Add(-time.Hour)
+	e.feed.Announce(at, "vpnv4", "1:1", "10.2.0.0/16", testdb.Path("1 2", 1, 2))
+	e.feed.Announce(at.Add(time.Minute), "vpnv4", "2:2", "10.2.0.0/16", testdb.Path("1 3", 1, 3))
+	assert.Equal(t, []string{"first 1 3 < ", "first 1 2 < "}, stories(get[page[version]](e, "/routes/versions?family=vpnv4&nlri=10.2.0.0/16").Items))
+	assert.Equal(t, []string{"first 1 2 < "}, stories(get[page[version]](e, "/routes/versions?family=vpnv4&nlri=10.2.0.0/16&rd=1:1").Items))
+}
+
+// Routes of a session that ends go at the same moment.
+func TestVersionsOfOneMomentArePaged(t *testing.T) {
+	e, at := setup(t), time.Now().Add(-time.Hour)
+	const p = "20.1.0.0/16"
+	id := func(n uint32) testdb.Option { return func(r *pb.Route, _ *pb.Attributes) { r.PathId = n } }
+	e.feed.Announce(at, "ipv4-unicast", "", p, testdb.Path("1 2", 1, 2), id(1))
+	e.feed.Announce(at.Add(time.Minute), "ipv4-unicast", "", p, testdb.Path("1 3", 1, 3), id(2))
+	end := uint64(at.Add(2 * time.Minute).UnixNano())
+	require.NoError(t, e.routes.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "p1", Before: 2, Seq: end}}, false))
+	var all, ids []string
+	before := ""
+	for range 6 {
+		vs := get[page[version]](e, "/routes/versions?limit=1&family=ipv4-unicast&nlri="+p+"&before="+before).Items
+		if len(vs) == 0 {
+			break
+		}
+		before = vs[0].ID
+		all, ids = append(all, vs[0].String()), append(ids, before)
+	}
+	assert.ElementsMatch(t, []string{"withdrawn  < 1 3", "withdrawn  < 1 2", "first 1 3 < ", "first 1 2 < "}, all)
+	slices.Sort(ids)
+	assert.Len(t, slices.Compact(ids), 4)
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/routes/versions?family=ipv4-unicast&nlri="+p+"&before=x", nil).Code)
+}
+
+func TestOwnersOfAddresses(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "old", BootID: 1}))
+	e.peer("a", "10.0.0.1", "", func(p *metastore.Peer) { p.BGPID, p.Addresses = "10.9.9.9", []string{"10.255.0.1", "2001:db8::1"} })
+	e.peer("b", "10.0.0.2", "", func(p *metastore.Peer) {
+		p.Source, p.Address, p.ASN, p.BGPID = "bmp", "10.0.0.1", 65000, "10.8.8.8" // The neighbor's own ID.
+	})
+	e.peer("c", "10.0.0.3", "", func(p *metastore.Peer) { p.Collector = "old" })
+	require.NoError(t, e.meta.RevokeCollector(t.Context(), "old"))
+	type owner struct{ Address, Router string }
+	want := []owner{{"10.0.0.1", "a"}, {"10.255.0.1", "a"}, {"10.9.9.9", "a"}, {"2001:db8::1", "a"}}
+	assert.Equal(t, want, get[page[owner]](e, "/routers/owners?address=2001:db8::1,10.255.0.1,10.9.9.9,10.0.0.1,10.8.8.8,10.0.0.3,10.7.7.7").Items)
+	type collector struct {
+		ID       string
+		Sessions int
+	}
+	assert.ElementsMatch(t, []collector{{"col-1", 2}, {"old", 0}}, get[page[collector]](e, "/collectors").Items)
 }

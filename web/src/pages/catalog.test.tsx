@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type {
   Anomaly,
@@ -15,7 +15,7 @@ import type {
 } from "../lib/api";
 import { as, choose, closed, fill, open, press, pressIn, tick } from "../test/page";
 import { some } from "../test/some";
-import { last, on, recording, refuse, sent } from "../test/server";
+import { FakeStream, last, on, recording, refuse, sent } from "../test/server";
 
 const items = <T,>(op: string) => recording<{ items: T[] }>(op).items;
 
@@ -477,6 +477,26 @@ describe("the network", () => {
     expect(await screen.findByText("Every session is up")).toBeInTheDocument();
     expect(asked().at(-1)?.query.get("problems")).toBe("true");
   });
+  test("goes back when a later page runs empty, and does not say that all is well", async () => {
+    let down = 30;
+    on("GET /routers", (s: { query: URLSearchParams }) => {
+      const from = Number(s.query.get("offset"));
+      const rows = Array.from({ length: Math.min(25, Math.max(0, down - from)) }, (_, i) =>
+        router(`r${from + i}`, { down: 1 }),
+      );
+      return page(rows, down);
+    });
+    const { user } = await open("/network");
+    await user.click(screen.getByLabelText("Only problems"));
+    const listing = () =>
+      within(some(screen.getByRole("region", { name: "Routers" }).closest<HTMLElement>(".listing")));
+    await user.click(listing().getByRole("button", { name: "Next page" }));
+    expect(await screen.findByRole("button", { name: "r25" })).toBeInTheDocument();
+    down = 24;
+    act(() => FakeStream.all.at(-1)?.send({ topics: ["network"], routes: 0 }));
+    expect(await screen.findByRole("button", { name: "r3" }, { timeout: 6000 })).toBeInTheDocument();
+    expect(screen.queryByText("Every session is up")).toBeNull();
+  }, 10_000);
   test("searches the session log, and goes on to older ones", async () => {
     const [e] = items<PeerEvent>("GET /peers/events") as [PeerEvent];
     on("GET /peers/events", { items: Array.from({ length: 25 }, (_, i) => ({ ...e, id: 900 - i })) });

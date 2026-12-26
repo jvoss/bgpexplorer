@@ -54,9 +54,11 @@ function Form({ saved }: { saved: Colors }) {
   const save = useMutation({
     mutationFn: (to: Colors) =>
       call(client.PUT("/api/v1/theme", { body: same(to, DEFAULT.colors) ? {} : { colors: to } })),
-    onSuccess: (now) => {
+    onSuccess: (now, sent) => {
       queries.setQueryData(themeQuery.queryKey, now);
-      setDraft(undefined);
+      setBasis(sent);
+      // What was changed while it was being saved is still to be saved.
+      setDraft((d) => (d !== undefined && !same(d, sent) ? d : undefined));
     },
   });
   const edit = (to: Colors) => {

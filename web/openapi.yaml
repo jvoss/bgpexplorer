@@ -5322,6 +5322,9 @@ components:
             - withdrawn
             - back
           type: string
+        lasted_longer:
+          description: It may have been that way for longer than lasted_seconds
+          type: boolean
         lasted_seconds:
           description: How long it had been the way it was before, on the router that changed last
           format: double
@@ -12425,7 +12428,7 @@ paths:
           name: before
           schema:
             description: Continue after the version with this ID
-            maxLength: 20
+            maxLength: 41
             type: string
         - explode: false
           in: query

@@ -62,6 +62,11 @@ export function useServerPages<T, P extends PageOf<T> = PageOf<T>>(
     placeholderData: keepPreviousData,
     ...options,
   });
+  // What was on this page is gone, for example because routers recovered. An
+  // empty page after the first one would say that there is nothing at all.
+  if (cursors.length > 1 && !of.isPlaceholderData && of.data?.items.length === 0) {
+    setAt({ about, cursors: cursors.slice(0, -1) });
+  }
   const next = of.isPlaceholderData ? undefined : of.data?.next;
   return [
     of,

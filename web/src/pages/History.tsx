@@ -34,7 +34,7 @@ function Changes({ family, nlri }: { family: string; nlri: string }) {
     void navigate({ search: (s) => query({ ...s, ...change }), replace: true, resetScroll: false });
   const again = field === AGAIN;
   const events = useInfiniteQuery({
-    queryKey: ["events", "versions", family, nlri, rd, router, span, again],
+    queryKey: ["versions", family, nlri, rd, router, span, again],
     queryFn: ({ pageParam }) =>
       call(
         client.GET("/api/v1/routes/versions", {
@@ -179,7 +179,7 @@ const LOOKS = {
 
 function lastedWords(v: Version): string {
   if (v.lasted_seconds === undefined) return "";
-  const long = lasting(v.lasted_seconds * 1000);
+  const long = (v.lasted_longer === true ? "more than " : "") + lasting(v.lasted_seconds * 1000);
   if (v.kind === "back") return `after ${long} without a route`;
   return `after ${long}${v.kind === "withdrawn" ? " in place" : " the way it was"}`;
 }

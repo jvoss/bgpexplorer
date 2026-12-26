@@ -4613,6 +4613,8 @@ export interface components {
              * @enum {string}
              */
             kind: "first" | "changed" | "again" | "withdrawn" | "back";
+            /** @description It may have been that way for longer than lasted_seconds */
+            lasted_longer?: boolean;
             /**
              * Format: double
              * @description How long it had been the way it was before, on the router that changed last

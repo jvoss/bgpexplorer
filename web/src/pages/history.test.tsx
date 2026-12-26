@@ -61,6 +61,13 @@ describe("the history of a route", () => {
       expect.stringMatching(/^\/reach\?.*nlri=20\.0\.0\.0%2F18.*at=/),
     );
   });
+  test("does not claim to know since when", async () => {
+    on("GET /routes/versions", {
+      items: [version(5, "withdrawn", { lasted_seconds: 420, lasted_longer: true, before: route() })],
+    });
+    await open(URL_);
+    expect(within(some(entries()[0])).getByText(/after more than 7 min in place/)).toBeInTheDocument();
+  });
   test("is narrowed by field, and asks for what was sent again", async () => {
     on("GET /routes/versions", (s: { query: URLSearchParams }) => ({
       items: s.query.get("again") === "true" ? [version(9, "again", { before: route() })] : story(),

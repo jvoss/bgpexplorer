@@ -161,7 +161,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestStartupFailures(t *testing.T) {
-	c, err := server.LoadConfig(env(map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://127.0.0.1:1/x", "BGPX_POSTGRES_DSN": "postgres://127.0.0.1:1/x", "BGPX_ROLES": "api"}))
+	c, err := server.LoadConfig(env(map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://127.0.0.1:1/x", "BGPX_POSTGRES_DSN": "postgres://127.0.0.1:1/x", "BGPX_ROLES": "api", "BGPX_METRICS_LISTEN": "127.0.0.1:0"}))
 	require.NoError(t, err)
 	soon := func() context.Context {
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
@@ -179,7 +179,7 @@ func TestStartupFailures(t *testing.T) {
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "mechanism")
 	c.Kafka.Brokers, c.Roles, c.IngestCA, c.IngestCert, c.IngestKey = nil, []string{"ingest"}, "/nope", "/nope", "/nope"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "/nope")
-	c.IngestInsecure, c.IngestListen, c.MetricsListen = true, "256.0.0.1:1", "127.0.0.1:0"
+	c.IngestInsecure, c.IngestListen = true, "256.0.0.1:1"
 	require.ErrorContains(t, server.Run(t.Context(), c, quiet), "listen for collectors")
 }
 

@@ -22,16 +22,18 @@ type Topic =
  * milliseconds. The key is the first part of the query key.
  */
 const USES: Record<string, Partial<Record<Topic, number>>> = {
-  reach: { watched: 1_000, network: 2_000, health: 0 },
+  reach: { watched: 1_000, network: 2_000, vrfs: 0, health: 0 },
   router: { watched: 1_000, network: 2_000, health: 0 },
   compare: { watched: 1_000, network: 2_000, health: 0 },
   detail: { watched: 1_000, health: 0 },
   history: { watched: 1_000, health: 0 },
+  versions: { watched: 1_000, vrfs: 0, health: 0 },
+  matching: { routes: 15_000, health: 0 },
   vpns: { watched: 3_000, vrfs: 0, health: 0 },
-  routes: { routes: 3_000, health: 0 },
-  found: { routes: 3_000, health: 0 },
+  routes: { routes: 3_000, vrfs: 0, health: 0 },
+  found: { routes: 3_000, vrfs: 0, health: 0 },
   count: { routes: 5_000, health: 0 },
-  events: { routes: 1_000, health: 0 },
+  events: { routes: 1_000, vrfs: 0, health: 0 },
   overview: { routes: 5_000, network: 1_000, anomalies: 500, vrfs: 1_000, health: 0 },
   peers: { network: 1_000, routes: 20_000, health: 0 },
   routers: { network: 3_000, routes: 20_000, health: 0 },

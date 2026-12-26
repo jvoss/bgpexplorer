@@ -965,6 +965,7 @@ main > .tiles:not(.columns) > .tile.tile {
 }
 .most {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
   margin: 0;
   padding: 0;

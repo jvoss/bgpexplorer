@@ -11,7 +11,8 @@ const ROW = 34;
 const GAP = 14;
 const EXIT = 62;
 const THICKEST = 7;
-const SITES = 12;
+/** How tall the sites may be together before the rest waits for a click. */
+const TALL = 1000;
 /** A site with hundreds of routers draws this many, those with a problem first. The table lists all. */
 const CELLS = 48;
 const EXITS = 10;
@@ -65,10 +66,18 @@ export function fold(f: Fleet): { places: Place[]; at: (exit: number) => number;
   return { places: [...f.exits.slice(0, EXITS), other], at: (e) => Math.min(e, EXITS), folded: rest.length };
 }
 
+const lines = (n: number) => Math.ceil(Math.min(n, CELLS) / PER_LINE) * CELL + (n > CELLS ? 27 : 9);
+
+/** How many sites are shown at first. */
+export function fitting(list: { routers: Summary[] }[]): number {
+  let height = 0;
+  const over = list.findIndex((s) => (height += Math.max(ROW, lines(s.routers.length))) > TALL);
+  return over < 0 ? list.length : over;
+}
+
 /** Places sites, exits and the ribbons between them. Ribbons are as wide as routers are many. */
 export function layout(list: { name: string; routers: Summary[] }[], places: Place[], at: (exit: number) => number) {
   const total = list.reduce((n, s) => n + s.routers.length, 0);
-  const lines = (n: number) => Math.ceil(Math.min(n, CELLS) / PER_LINE) * CELL + (n > CELLS ? 27 : 9);
   const base = list.reduce((h, s) => h + Math.max(ROW, lines(s.routers.length)), 0);
   const width = Math.min(THICKEST, Math.max(0.6, (0.6 * base) / Math.max(1, total)));
   let top = 0;
@@ -144,7 +153,7 @@ export function FleetMap({ of, color, selected, onSelect, exit, onExit }: FleetM
   const as = useASLabels(neighbors(of.exits));
   const [all, setAll] = useState(false);
   const list = sites(of);
-  const shown = all ? list : list.slice(0, SITES);
+  const shown = all ? list : list.slice(0, fitting(list));
   const { places, at, folded } = fold(of);
   const { rows, ports, ribbons, height } = layout(shown, places, at);
   const other = folded > 0 ? places.length - 1 : -1;

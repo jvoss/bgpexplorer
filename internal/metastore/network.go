@@ -341,9 +341,12 @@ type AddressOwner struct {
 // AddressOwners tells which routers have these addresses, or a neighbor there.
 func (s *Store) AddressOwners(ctx context.Context, addresses []string) ([]AddressOwner, error) {
 	return collect[AddressOwner](ctx, s, `SELECT DISTINCT ON (address) address, router, neighbor_as FROM (
-		SELECT a AS address, router_name AS router, CASE WHEN p.router = a OR a = ANY(p.addresses) OR (bgp_id = a AND (source = 'bgp' OR rib = 'loc-rib')) THEN 0 ELSE asn END AS neighbor_as
-		FROM unnest($1::text[]) a JOIN peers p ON p.router = a OR a = ANY(p.addresses) OR (bgp_id = a AND (source = 'bgp' OR rib = 'loc-rib')) OR (source = 'bmp' AND p.address = a)
-		WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)) o ORDER BY address, neighbor_as > 0, router`, addresses)
+		SELECT a AS address, p.router_name AS router, p.neighbor_as FROM unnest($1::text[]) a CROSS JOIN LATERAL (
+			SELECT router_name, collector, 0::bigint AS neighbor_as FROM peers WHERE router = a
+			UNION ALL SELECT router_name, collector, 0 FROM peers WHERE addresses @> ARRAY[a]
+			UNION ALL SELECT router_name, collector, 0 FROM peers WHERE bgp_id = a AND (source = 'bgp' OR rib = 'loc-rib')
+			UNION ALL SELECT router_name, collector, asn FROM peers WHERE address = a AND source = 'bmp') p
+		WHERE p.collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)) o ORDER BY address, neighbor_as > 0, router`, addresses)
 }
 
 // PeersAt lists the peers there were at a time, with the state they had. Of

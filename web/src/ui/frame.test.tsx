@@ -118,6 +118,12 @@ describe("the key of the search", () => {
     expect(rows).toHaveFocus();
     rows.remove();
   });
+  test("works after ticking a box", async () => {
+    const { user } = await open("/network");
+    await user.click(screen.getByLabelText("Only problems"));
+    await user.keyboard("/");
+    expect(box()).toHaveFocus();
+  });
   test("does nothing behind a dialog, or with another key held", async () => {
     const { user } = await open("/vrfs");
     await user.keyboard("{Control>}/{/Control}{Alt>}/{/Alt}");

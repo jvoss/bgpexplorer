@@ -168,7 +168,7 @@ export function ChangeTiles({ hours }: { hours: Hours }) {
 /** The one chart that follows a search. */
 export function MatchingTile({ q, hours }: { q: string; hours: Hours }) {
   const marks = useQuery({
-    queryKey: ["history", "tile", q, hours],
+    queryKey: ["matching", q, hours],
     queryFn: async () => {
       const from = since(hours);
       const h = await call(

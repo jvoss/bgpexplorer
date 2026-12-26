@@ -94,6 +94,20 @@ describe("the theme", () => {
     expect(await screen.findByText(/Somebody else saved a theme meanwhile./)).toBeInTheDocument();
     expect(hex("Primary")).toHaveValue(preset("Petrol").light.primary);
   });
+  test("keeps what is changed while a theme is being saved", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    on("PUT /theme", () => new Promise((r) => (answer = r)));
+    const { user } = await page();
+    await press(user, "Petrol");
+    await press(user, "Save theme");
+    await waitFor(() => expect(last("PUT").body).toEqual({ colors: preset("Petrol") }));
+    await press(user, "High contrast");
+    on("GET /theme", { colors: preset("Petrol") });
+    act(() => answer({ colors: preset("Petrol") }));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--primary")).not.toBe(""));
+    expect(hex("Primary")).toHaveValue(preset("High contrast").light.primary);
+    expect(screen.queryByText(/Somebody else saved/)).toBeNull();
+  });
   test("is not for operators", async () => {
     as("operator");
     await page();

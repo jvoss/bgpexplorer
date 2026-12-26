@@ -8,7 +8,9 @@ import { stepTo, Suggestions, useSuggestions } from "./Suggest";
 /** Whether a key belongs to what somebody is doing: typing, choosing, or answering a dialog. */
 const busy = (at: EventTarget | null): boolean =>
   document.querySelector("dialog[open]") !== null ||
-  (at instanceof HTMLElement && (at.isContentEditable || at.closest("input, textarea, select, [role=menu]") !== null));
+  (at instanceof HTMLElement &&
+    (at.isContentEditable ||
+      at.closest("input:not([type=checkbox], [type=radio]), textarea, select, [role=menu]") !== null));
 
 interface SearchBoxProps {
   initial?: string;

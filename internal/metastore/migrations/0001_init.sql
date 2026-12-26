@@ -236,6 +236,11 @@ CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;
 
 CREATE INDEX peers_view ON peers (view);
 CREATE INDEX peers_router ON peers (router_name);
+-- Who has an address: one for each way to have it.
+CREATE INDEX peers_router_address ON peers (router);
+CREATE INDEX peers_address ON peers (address);
+CREATE INDEX peers_bgp_id ON peers (bgp_id);
+CREATE INDEX peers_addresses ON peers USING gin (addresses);
 
 -- Collectors whose routes all have to go, because their access was withdrawn or
 -- they were removed.

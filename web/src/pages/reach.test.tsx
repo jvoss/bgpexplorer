@@ -5,6 +5,7 @@ import { exact } from "../lib/scope";
 import { as, open } from "../test/page";
 import { on, recording, refuse, sent } from "../test/server";
 import { some } from "../test/some";
+import { fitting } from "../ui/FleetMap";
 import { moved } from "./reach/Since";
 
 const fleet = () => recording<Fleet>("GET /routes/routers");
@@ -210,4 +211,11 @@ test("a site with hundreds of routers draws the ones to look at, and says how ma
   expect(within(site).getAllByRole("button")).toHaveLength(48);
   expect(within(site).getByRole("button", { name: /^big299/ })).toBeInTheDocument();
   expect(within(site).getByText("and 252 more")).toBeInTheDocument();
+});
+
+test("the map shows as many sites as fit, and the rest when asked", () => {
+  const site = (n: number) => ({ name: "", routers: Array.from({ length: n }, () => some(fleet().routers[0])) });
+  expect(fitting(Array.from({ length: 24 }, () => site(2)))).toBe(24);
+  expect(fitting(Array.from({ length: 100 }, () => site(30)))).toBe(9);
+  expect(fitting([])).toBe(0);
 });

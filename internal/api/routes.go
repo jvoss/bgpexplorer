@@ -429,7 +429,7 @@ type versionsIn struct {
 	RD     string `query:"rd" maxLength:"64"`
 	Router string `query:"router" maxLength:"200" doc:"Only what this router knew"`
 	Again  bool   `query:"again" doc:"What was sent again without a difference, instead of changes"`
-	Before string `query:"before" maxLength:"20" doc:"Continue after the version with this ID"`
+	Before string `query:"before" maxLength:"41" doc:"Continue after the version with this ID"`
 	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
 }
 
@@ -447,9 +447,11 @@ func (s *Server) versions(ctx context.Context, in *versionsIn) (*out[list[Versio
 	if err != nil {
 		return nil, err
 	}
-	before, err := eventID(in.Before)
-	if err != nil {
-		return nil, err
+	var before routestore.VersionID
+	if in.Before != "" {
+		if before, err = routestore.ParseVersionID(in.Before); err != nil {
+			return nil, huma.Error422UnprocessableEntity("The version ID is not valid.")
+		}
 	}
 	vs, err := s.routes.Versions(ctx, f, from, to, before, in.Again, in.Limit)
 	if err != nil {
