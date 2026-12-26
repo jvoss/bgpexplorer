@@ -139,14 +139,15 @@ How both sides know each other: the collector makes a private key when it starts
 the first time, and keeps it in its volume. When it is approved, it remembers the key
 of the server, as SSH does, and from then on talks to no other. If you do not trust
 the network in between, compare both keys: the log of the collector shows its own
-and that of the server, and the page shows them too. Or set `BGPX_SERVER_KEY`, and
-the collector takes no other server from the start.
+and that of the server, and the page shows them too. If the log says that the collector
+was accepted, but the page does not show it, it talks to somebody else. To rule that
+out from the start, set `BGPX_SERVER_KEY`, and the collector takes no other server.
 
 | To | Do |
 | --- | --- |
 | Give it another name | It asks to be called like its machine. Change that when you approve it, or set `BGPX_COLLECTOR_NAME` |
 | Say who may ask | **Who may ask**: from everywhere, from some ranges, or nobody. Collectors that you approved stay connected |
-| Cut one off | **Revoke**. It loses the connection within seconds, lets its routers go and forgets its peers. Then all its routes are withdrawn, and the history stays. If somebody may have stolen it, also change the passwords of the BGP sessions that it had |
+| Cut one off | **Revoke**. It loses the connection within seconds, lets its routers go and forgets its peers. Then all its routes are withdrawn, and the history stays. If somebody may have stolen it, also change the passwords of the BGP and BMP sessions that it had |
 | Remove one | **Remove**, for good. A name that a certificate was ever used for stays, revoked, because that certificate would work again |
 | Replace the key of the server | **Who may ask**, **Key of this server**. Then start every collector once with the new key in `BGPX_SERVER_KEY` |
 | Move one, or set its machine up again | Move the volume, or start with an empty one, and approve it with **Take the place of the collector**, which keeps the settings |
@@ -256,10 +257,13 @@ then say what the collector does:
 
 Routers are managed in the web interface either way. **Revoke** cuts off a collector of
 the chart too, and it stays cut off. To remove one, take it out of the values first.
+A name that was revoked or removed once does not get in by itself again. If you bring
+it back, approve it like any other collector.
 
 How it gets in: before it starts, the chart works out a pass for its name from
-`BGPX_SECRET_KEY`. The collector proves that it has the pass, and never sees the
-secret key.
+`BGPX_SECRET_KEY`. The collector and the server prove to each other that they have
+it, and the collector never sees the secret key. **Who may ask** does not apply to
+passes.
 
 Routers must see the collector under a stable address, and the collector must
 see the routers' own addresses. Either use a LoadBalancer with

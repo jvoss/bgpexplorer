@@ -13,6 +13,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/osrg/gobgp/v4 v4.12.0
 	github.com/prometheus/client_golang v1.16.0
+	github.com/prometheus/client_model v0.3.0
 	github.com/stretchr/testify v1.12.1
 	github.com/twmb/franz-go v1.22.5
 	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261223045904-d440928ec96b
@@ -52,7 +53,6 @@ require (
 	github.com/paulmach/orb v0.14.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
-	github.com/prometheus/client_model v0.3.0 // indirect
 	github.com/prometheus/common v0.42.0 // indirect
 	github.com/prometheus/procfs v0.10.1 // indirect
 	github.com/sagikazarmark/locafero v0.7.0 // indirect

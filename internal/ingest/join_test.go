@@ -3,14 +3,17 @@ package ingest_test
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,6 +217,142 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
 	assert.Equal(t, join.Revoked, ask("kind-1", s.box.CollectorPass("kind-1")), "the administrator has the last word")
 	require.NoError(t, s.meta.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
 	assert.Equal(t, join.Waiting, ask("other-1", "wrong"))
+	require.NoError(t, s.meta.DeleteCollector(ctx, "kind-1"))
+	assert.Equal(t, join.Waiting, ask("kind-1", s.box.CollectorPass("kind-1")), "nor does it come back by itself after it was removed")
+}
+
+// TestOwnSettings moves a collector whose file says what it does.
+func TestOwnSettings(t *testing.T) {
+	s := newStack(t)
+	pass, path, dir, port := filepath.Join(t.TempDir(), "pass"), filepath.Join(t.TempDir(), "c.yaml"), t.TempDir(), freePort(t)
+	require.NoError(t, os.WriteFile(pass, []byte(s.box.CollectorPass("kind-1")), 0o600))
+	for _, place := range []string{"Old", "New"} {
+		require.NoError(t, os.WriteFile(path, []byte(strings.NewReplacer("PLACE", place, "ADDR", s.addr, "PASS", pass, "DIR", dir, "PORT", strconv.Itoa(port)).Replace(`
+id: kind-1
+location: PLACE
+server: {address: "ADDR", pass_file: PASS}
+spool: {dir: DIR}
+bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
+`)), 0o600))
+		cfg, err := collector.LoadConfig(path)
+		require.NoError(t, err)
+		_, stop := s.runs(cfg)
+		testbgp.Eventually(t, "it is in "+place, func() bool {
+			x := s.known("kind-1")
+			return x.Connected && x.Location == place && x.ConfigState == "applied" && x.Problem == ""
+		})
+		stop()
+		testbgp.Eventually(t, "it is gone", func() bool { return !s.known("kind-1").Connected })
+	}
+}
+
+// impostor answers in the place of the server, with a key of its own.
+func impostor(t *testing.T, answer *join.Answer) string {
+	t.Helper()
+	id, err := pki.NewIdentity()
+	require.NoError(t, err)
+	l, err := tls.Listen("tcp", "127.0.0.1:0", pki.Server(func() *pki.Identity { return id }, nil))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			if _, err := join.Read(c); err == nil {
+				_ = join.Write(c, answer)
+			}
+			_ = c.Close()
+		}
+	}()
+	return l.Addr().String()
+}
+
+// TestImpostorLearnsNothing lets somebody in between accept a collector.
+func TestImpostorLearnsNothing(t *testing.T) {
+	yes := impostor(t, &join.Answer{State: join.Accepted, ID: "kind-1"})
+	service := func(env map[string]string) (string, *collector.Service) {
+		dir := t.TempDir()
+		env["BGPX_DATA_DIR"], env["BGPX_METRICS_LISTEN"] = dir, "off"
+		cfg, err := collector.FromEnv(func(k string) string { return env[k] })
+		require.NoError(t, err)
+		if env["pass"] != "" {
+			cfg.Server.PassFile = env["pass"]
+		}
+		c, err := collector.NewService(cfg, slog.New(slog.DiscardHandler))
+		require.NoError(t, err)
+		return filepath.Join(dir, "server.key.pub"), c
+	}
+	run := func(c *collector.Service, d time.Duration) {
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		assert.NoError(t, c.Run(ctx))
+	}
+	pass := filepath.Join(t.TempDir(), "pass")
+	require.NoError(t, os.WriteFile(pass, []byte("a pass"), 0o600))
+	pinned, c := service(map[string]string{"BGPX_SERVER": yes, "BGPX_COLLECTOR_NAME": "kind-1", "pass": pass})
+	run(c, time.Second)
+	assert.NoFileExists(t, pinned, "it does not know the pass")
+
+	// Without a pass, whoever answered first stays the one that it asks.
+	var to atomic.Pointer[string]
+	first := impostor(t, &join.Answer{State: join.Waiting})
+	to.Store(&first)
+	lc := net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	var asked atomic.Int32
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			d := net.Dialer{}
+			on, err := d.DialContext(context.Background(), "tcp", *to.Load())
+			if err != nil {
+				_ = in.Close()
+				continue
+			}
+			to.Store(&yes) // From the second time on, it is somebody else.
+			asked.Add(1)
+			go func() { _, _ = io.Copy(on, in); _ = on.Close() }()
+			go func() { _, _ = io.Copy(in, on); _ = in.Close() }()
+		}
+	}()
+	pinned, c = service(map[string]string{"BGPX_SERVER": l.Addr().String(), "BGPX_COLLECTOR_NAME": "kind-1"})
+	run(c, 8*time.Second)
+	assert.Greater(t, asked.Load(), int32(1), "it asked again")
+	assert.NoFileExists(t, pinned)
+}
+
+// TestWaitingIsHealthy checks what Kubernetes looks at.
+func TestWaitingIsHealthy(t *testing.T) {
+	s := newStack(t)
+	at := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	dir := t.TempDir()
+	env := map[string]string{"BGPX_SERVER": s.addr, "BGPX_COLLECTOR_NAME": "fra-1", "BGPX_DATA_DIR": dir, "BGPX_METRICS_LISTEN": at}
+	cfg, err := collector.FromEnv(func(k string) string { return env[k] })
+	require.NoError(t, err)
+	c, _ := s.runs(cfg)
+	has := func(path, text string) bool {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+at+path, nil)
+		require.NoError(t, err)
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode == http.StatusOK && strings.Contains(string(b), text)
+	}
+	testbgp.Eventually(t, "a request", func() bool { asks, _ := s.meta.CollectorRequests(t.Context()); return len(asks) == 1 })
+	assert.True(t, has("/healthz", ""))
+	assert.True(t, has("/metrics", "go_goroutines"))
+	require.NoError(t, s.meta.AcceptCollector(t.Context(), c.Fingerprint(), local("fra-1", freePort(t)), false))
+	testbgp.Eventually(t, "its own metrics", func() bool { return has("/metrics", "bgpx_collector_connected 1") })
 }
 
 // TestCollectorKeepsToItsServer replaces the key of the server behind the back
@@ -374,4 +513,28 @@ func TestStrangersCannotLockOthersOut(t *testing.T) {
 		defer func() { _ = conn.Close() }()
 	}
 	assert.Equal(t, join.Accepted, ask())
+
+	// Nor by using up what one address may do. It has its own share by now.
+	key := s.serverKey()
+	testbgp.Eventually(t, "the server knows the key", func() bool {
+		for range 130 {
+			d := tls.Dialer{Config: stranger.Client(key, pki.ProtoKey, "h2")}
+			if conn, err := d.DialContext(t.Context(), "tcp", s.addr); err == nil {
+				// Reading waits until the server has made up its mind.
+				_ = conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+				_, _ = conn.Read(make([]byte, 1))
+				_ = conn.Close()
+			}
+		}
+		for range 20 { // One could be luck.
+			if ask() != join.Accepted {
+				return false
+			}
+		}
+		return true
+	})
+	testbgp.Eventually(t, "the stranger has to wait", func() bool {
+		a, err := join.Ask(t.Context(), s.addr, stranger, key, "", &join.Request{Name: "x"})
+		return err == nil && a.State == join.Busy
+	})
 }

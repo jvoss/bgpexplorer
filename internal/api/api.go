@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -85,13 +86,14 @@ type Server struct {
 	log    *slog.Logger
 	cfg    Config
 
-	requests *auth.Limiter
-	logins   *auth.Limiter // Failed logins, by address and by account.
-	inFlight *concurrency
-	hub      *live.Hub
-	closing  <-chan struct{}
-	health   *Health
-	cache    cache
+	requests    *auth.Limiter
+	logins      *auth.Limiter // Failed logins, by address and by account.
+	inFlight    *concurrency
+	hub         *live.Hub
+	closing     <-chan struct{}
+	health      *Health
+	cache       cache
+	communities atomic.Pointer[communityIndex]
 
 	duration *prometheus.HistogramVec
 }

@@ -81,10 +81,9 @@ func bmpRouter(n *pb.Neighbor) BMPRouter {
 func merge(file *Config, managed *pb.Config) (merged *Config, skipped []string) {
 	c := *file
 	if x := managed.GetSettings(); x != nil {
-		c.ID, c.Location = x.GetCollectorId(), x.GetLocation()
-		if file.alone() {
-			skipped = append(skipped, "bgp and bmp settings")
-		} else {
+		c.ID = x.GetCollectorId()
+		if !file.alone() { // Otherwise the file says the rest, and the server knows that it does.
+			c.Location = x.GetLocation()
 			c.configure(x)
 		}
 	}
@@ -268,6 +267,7 @@ func (c *Collector) status() *pb.ConfigStatus {
 	return &pb.ConfigStatus{Revision: c.managed.GetRevision(), Problem: strings.Join(problems, "; ")}
 }
 
+// apply puts a configuration to use, all of it or nothing.
 func (c *Collector) apply(cfg *Config) error {
 	routers, err := cfg.BMPRouters()
 	if err != nil {
@@ -284,7 +284,16 @@ func (c *Collector) apply(cfg *Config) error {
 	}
 	if c.station != nil {
 		if err := c.station.SetRouters(routers); err != nil {
-			return fmt.Errorf("reload BMP: %w", err)
+			err = fmt.Errorf("reload BMP: %w", err)
+			if c.speaker == nil {
+				return err
+			}
+			before, _ := merge(c.file, c.managed)
+			sc, undo := before.Speaker()
+			if undo == nil {
+				undo = c.speaker.Reload(sc.Neighbors)
+			}
+			return errors.Join(err, undo)
 		}
 	}
 	return nil

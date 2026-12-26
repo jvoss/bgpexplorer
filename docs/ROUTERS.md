@@ -236,6 +236,10 @@ A range shares one password. From an address with a password, the collector's
 kernel drops everything that is not signed with it, before the session opens.
 A more specific peer inside such a range needs a password too.
 
+Linux has room for about 150 passwords on a port. If a collector says that there is
+no room for more, raise `net.core.optmem_max` on its machine with `sysctl`, or give a
+range one password.
+
 BMP is not encrypted, and neither is BGP. Keep collectors close to their routers,
 on a management network. The way from there to the server is always encrypted.
 

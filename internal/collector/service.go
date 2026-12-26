@@ -13,11 +13,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 
 	"github.com/jvoss/bgpexplorer/internal/join"
+	"github.com/jvoss/bgpexplorer/internal/obs"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/version"
 )
@@ -34,19 +38,21 @@ const (
 // server if it has to, starts again when its settings change, and stops
 // listening to routers while the server does not accept it.
 type Service struct {
-	log *slog.Logger
-	id  *pki.Identity // Nil with certificates.
+	log  *slog.Logger
+	id   *pki.Identity        // Nil with certificates.
+	idle *prometheus.Registry // Metrics while it waits.
 
 	mu     sync.Mutex
 	file   *Config
 	now    *Collector
 	server string // Fingerprint of its key, once known.
+	met    string // The same of the first one that answered, before it approved.
 }
 
 // NewService returns a service for a validated configuration. It makes the
 // collector's key on the first run.
 func NewService(cfg *Config, log *slog.Logger) (*Service, error) {
-	s := &Service{file: cfg, log: log}
+	s := &Service{file: cfg, log: log, idle: obs.Registry()}
 	if !cfg.joins() {
 		return s, nil
 	}
@@ -136,8 +142,33 @@ func (s *Service) Reload(file *Config) error {
 	return nil
 }
 
-// Run works until the context ends.
+// Run works until the context ends. Metrics and health are there all the time:
+// one that waits for an administrator is healthy, and must not be restarted.
 func (s *Service) Run(ctx context.Context) error {
+	addr := s.config().Metrics.Listen
+	if addr == "" {
+		return s.run(ctx)
+	}
+	g, ctx := errgroup.WithContext(ctx)
+	ctx, stop := context.WithCancel(ctx)
+	g.Go(func() error {
+		return obs.Serve(ctx, addr, prometheus.GathererFunc(s.gather), func(context.Context) error { return nil })
+	})
+	g.Go(func() error { defer stop(); return s.run(ctx) })
+	return g.Wait() //nolint:wrapcheck // both say what it is about
+}
+
+func (s *Service) gather() ([]*dto.MetricFamily, error) {
+	s.mu.Lock()
+	reg := s.idle
+	if s.now != nil {
+		reg = s.now.reg
+	}
+	s.mu.Unlock()
+	return reg.Gather() //nolint:wrapcheck // for Prometheus
+}
+
+func (s *Service) run(ctx context.Context) error {
 	denied := false
 	for ctx.Err() == nil {
 		cfg := s.config()
@@ -148,7 +179,10 @@ func (s *Service) Run(ctx context.Context) error {
 				if cfg.ID, err = s.join(ctx); err != nil {
 					return nil //nolint:nilerr // the context ended
 				}
-				cfg.Server.Fingerprint = s.config().Server.Fingerprint
+				// That can take days, in which the file may have changed.
+				id := cfg.ID
+				cfg = s.config()
+				cfg.ID = id
 			}
 		} else if denied {
 			if err := s.probe(ctx, &cfg); err != nil {
@@ -156,6 +190,7 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 		}
 		denied = false
+		cfg.Metrics.Listen = "" // It is served here.
 		c, err := start(ctx, &cfg, s.id, s.log)
 		if err != nil {
 			return fmt.Errorf("start: %w", err)
@@ -222,7 +257,18 @@ func (s *Service) ask(ctx context.Context, cfg *Config) (*join.Answer, error) {
 		}
 		pass = strings.TrimSpace(string(b))
 	}
-	a, err := join.Ask(ctx, cfg.Server.Address, s.id, cfg.Server.Fingerprint, pass, &join.Request{Name: cfg.ID, Location: cfg.Location, Version: version.Version})
+	known := cfg.Server.Fingerprint
+	if known == "" && pass == "" {
+		s.mu.Lock()
+		known = s.met // What an administrator compares has to stay the same.
+		s.mu.Unlock()
+	}
+	a, err := join.Ask(ctx, cfg.Server.Address, s.id, known, pass, &join.Request{Name: cfg.ID, Location: cfg.Location, Version: version.Version})
+	if err == nil {
+		s.mu.Lock()
+		s.met = a.Server
+		s.mu.Unlock()
+	}
 	if err == nil && a.State == join.Accepted {
 		err = s.trust(cfg.Spool.Dir, a.Server)
 	}
@@ -305,7 +351,7 @@ func (s *Service) join(ctx context.Context) (string, error) {
 		case ctx.Err() != nil:
 			return "", ctx.Err() //nolint:wrapcheck // nothing to add
 		case err != nil:
-			s.log.Error("cannot ask the server to join", "server", cfg.Server.Address, "error", err)
+			s.log.Error("cannot ask the server to join", "server", cfg.Server.Address, "error", err, "key", s.id.Fingerprint)
 			wait = 2 * askEvery
 		case a.State == join.Accepted:
 			s.log.Info("the server accepted this collector", "id", a.ID, "key", s.id.Fingerprint, "server_key", a.Server)

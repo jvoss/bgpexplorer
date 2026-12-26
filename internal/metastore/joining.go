@@ -58,9 +58,10 @@ const (
 
 // Errors of joining.
 var (
-	ErrRevoked = errors.New("access was revoked")
-	ErrClosed  = errors.New("no requests are taken")
-	ErrTooMany = errors.New("too many collectors wait")
+	ErrRevoked     = errors.New("access was revoked")
+	ErrPassRevoked = errors.New("the pass for this name was revoked")
+	ErrClosed      = errors.New("no requests are taken")
+	ErrTooMany     = errors.New("too many collectors wait")
 )
 
 // Joining returns how collectors may ask to join.
@@ -140,8 +141,9 @@ func (s *Store) Admitted(ctx context.Context, id, fingerprint string) (bool, err
 }
 
 // AdmitCollector lets a key in under the name that it proved to have the pass
-// for. A collector that lost its volume goes on with the settings it had, but one
-// whose access was revoked does not come back this way.
+// for. A collector that lost its volume goes on with the settings it had. After its
+// access was revoked once, or its key refused, a pass is worth nothing:
+// ErrPassRevoked, or ErrRevoked while its access is withdrawn.
 func (s *Store) AdmitCollector(ctx context.Context, k *CollectorKey) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockJoining); err != nil {
@@ -161,6 +163,14 @@ func (s *Store) AdmitCollector(ctx context.Context, k *CollectorKey) error {
 				Scan(&c.Location, &c.ASN, &c.RouterID, &c.Listen, &c.BGPPort, &c.BMPPort, &c.MaxPrefixes); err != nil {
 				return wrap("find settings", err)
 			}
+		}
+		var over bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM collector_passes_revoked WHERE collector = $1)
+			OR EXISTS (SELECT 1 FROM collector_keys WHERE fingerprint = $2 AND state = 'refused')`, k.Name, k.Fingerprint).Scan(&over); err != nil {
+			return wrap("check pass", err)
+		}
+		if over {
+			return ErrPassRevoked
 		}
 		if err := insertKey(ctx, tx, k); err != nil {
 			return err
@@ -282,6 +292,19 @@ func acceptKey(ctx context.Context, tx pgx.Tx, fingerprint string, c *CollectorS
 		return ErrNotFound
 	}
 	return wrap("accept key", err)
+}
+
+// AcceptedKeys lists the keys of the collectors that may connect.
+func (s *Store) AcceptedKeys(ctx context.Context) ([]string, error) {
+	type row struct {
+		Fingerprint string `db:"fingerprint"`
+	}
+	rows, err := collect[row](ctx, s, "SELECT fingerprint FROM collector_keys WHERE state = 'accepted'")
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Fingerprint
+	}
+	return out, err
 }
 
 // CollectorRequests lists who asks to join, and who was refused.

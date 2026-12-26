@@ -46,7 +46,8 @@ type Store struct {
 }
 
 // Explain makes the store say what the communities of the routes that it returns
-// mean. f is called for each query and may return nil, for nothing.
+// mean. f is called for each query. Followers, such as alerts, get no meanings: they
+// may run where nobody knows them.
 func (s *Store) Explain(f func(context.Context) func(community string) string) { s.explain = f }
 
 // Open connects to ClickHouse using a DSN.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,8 +37,11 @@ type communityIndex struct {
 	*communities.Index
 	public int
 	loaded *time.Time
+	own    []communities.Entry
 }
 
+// communityIndex notices changes within seconds. The index is only built again if
+// there are any, because every query for routes needs it.
 func (s *Server) communityIndex(ctx context.Context) (communityIndex, error) {
 	return remember(ctx, &s.cache, "communities", 10*time.Second, func(ctx context.Context) (communityIndex, error) {
 		own, err := s.meta.Communities(ctx)
@@ -49,9 +53,19 @@ func (s *Server) communityIndex(ctx context.Context) (communityIndex, error) {
 			mine[i] = communities.Entry{Pattern: own[i].Pattern, Text: own[i].Text}
 		}
 		all, loaded, err := s.publicCommunities(ctx)
-		return communityIndex{communities.NewIndex(mine, all), len(all), loaded}, err
+		if err != nil {
+			return communityIndex{}, err
+		}
+		if old := s.communities.Load(); old != nil && slices.Equal(old.own, mine) && old.public == len(all) && same(old.loaded, loaded) {
+			return *old, nil
+		}
+		x := communityIndex{communities.NewIndex(mine, all), len(all), loaded, mine}
+		s.communities.Store(&x)
+		return x, nil
 	})
 }
+
+func same(a, b *time.Time) bool { return a == b || (a != nil && b != nil && a.Equal(*b)) }
 
 // standard knows only what everybody may.
 var standard = communities.NewIndex()

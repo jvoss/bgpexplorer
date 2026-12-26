@@ -58,8 +58,9 @@ type Server struct {
 	box      *alert.Box
 	beat     time.Duration
 	identity atomic.Pointer[pki.Identity]
-	asking   *auth.Limiter // Collectors that prove a key, by network.
-	lookups  chan struct{} // Places for database work that strangers cause.
+	asking   *auth.Limiter                   // Whoever proves a key, by network, or by key if it is known.
+	accepted atomic.Pointer[map[string]bool] // Keys of collectors, as of a moment ago.
+	lookups  chan struct{}                   // Places for database work that strangers cause.
 	requests chan struct{}
 
 	streams         prometheus.Gauge

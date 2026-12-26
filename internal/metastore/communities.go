@@ -72,10 +72,10 @@ func (s *Store) LoadPublicCommunities(ctx context.Context, es []communities.Entr
 
 // PublicCommunities returns the public list, and since when it is there.
 func (s *Store) PublicCommunities(ctx context.Context) (es []communities.Entry, loaded *time.Time, err error) {
-	es, err = collect[communities.Entry](ctx, s, "SELECT pattern, text FROM public_communities")
-	if err != nil {
-		return nil, nil, err
+	// The time first: a list that is newer than its time is only read once more.
+	if err := s.pool.QueryRow(ctx, "SELECT max(loaded_at) FROM public_communities_load").Scan(&loaded); err != nil {
+		return nil, nil, wrap("read communities", err)
 	}
-	err = s.pool.QueryRow(ctx, "SELECT max(loaded_at) FROM public_communities_load").Scan(&loaded)
-	return es, loaded, wrap("read communities", err)
+	es, err = collect[communities.Entry](ctx, s, "SELECT pattern, text FROM public_communities")
+	return es, loaded, err
 }

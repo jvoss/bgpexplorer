@@ -204,6 +204,7 @@ func TestConfig(t *testing.T) {
 		"families":                  {"vpnv4", "ipx"},
 		"bmp router":                {"address: 10.0.0.9", "address: x"},
 		"bmp router 10.0.0.9: read": {"DIR/bmp-pw", "DIR/nope"},
+		"there twice":               {"password_file: DIR/bmp-pw}", "password_file: DIR/bmp-pw}, {name: d, address: 10.0.0.9/32}"},
 		"longer than 80":            {"DIR/bmp-pw", "DIR/long"},
 		"bgp: ":                     {"  asn: 65000\n", "  asn: 0\n"},
 	} {

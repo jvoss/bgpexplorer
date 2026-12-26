@@ -114,6 +114,27 @@ func TestAdmittedByPass(t *testing.T) {
 	require.ErrorIs(t, err, metastore.ErrNotFound)
 	require.NoError(t, m.RevokeCollector(ctx, "kind-1"))
 	require.ErrorIs(t, admit("k3"), metastore.ErrRevoked)
+
+	// Whoever got hold of the pass does not come back, whatever happens to the name.
+	require.NoError(t, m.RestoreCollector(ctx, "kind-1"))
+	_, err = m.CollectorOf(ctx, "k2")
+	require.NoError(t, err, "its own key works again")
+	require.ErrorIs(t, admit("k3"), metastore.ErrPassRevoked, "restored")
+	require.NoError(t, m.DeleteCollector(ctx, "kind-1"))
+	require.ErrorIs(t, admit("k3"), metastore.ErrPassRevoked, "removed")
+	require.NoError(t, m.SetJoining(ctx, &metastore.Joining{Enabled: true, Ranges: []string{}}))
+	_, err = m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: "k4", Name: "kind-1", RemoteAddr: "192.0.2.1:99"})
+	require.NoError(t, err)
+	require.NoError(t, m.AcceptCollector(ctx, "k4", set, false))
+	require.ErrorIs(t, admit("k3"), metastore.ErrPassRevoked, "replaced by an administrator")
+	keys, err := m.AcceptedKeys(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"k4"}, keys)
+
+	_, err = m.AskToJoin(ctx, &metastore.CollectorKey{Fingerprint: "k5", Name: "kind-2", RemoteAddr: "192.0.2.1:99"})
+	require.NoError(t, err)
+	require.NoError(t, m.RefuseCollector(ctx, "k5"))
+	require.ErrorIs(t, m.AdmitCollector(ctx, &metastore.CollectorKey{Fingerprint: "k5", Name: "kind-2", RemoteAddr: "192.0.2.1:99"}), metastore.ErrPassRevoked, "a key that was denied")
 }
 
 func TestStrangersCannotFillTheList(t *testing.T) {

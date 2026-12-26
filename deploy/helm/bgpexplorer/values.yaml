@@ -106,7 +106,7 @@ networkPolicy:
   metricsFrom: []
   # Collectors outside of the cluster.
   collectorCIDRs: []
-  # Your routers. BMP has no authentication, so list them. Empty means anywhere.
+  # Your routers. Many cannot protect BMP with a password, so list them. Empty means anywhere.
   routerCIDRs: []
 
 monitoring:

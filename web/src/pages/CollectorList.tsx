@@ -142,7 +142,14 @@ function Replace({ name, on, onChange }: { name: string; on: boolean; onChange: 
   );
 }
 
-function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; onClose: () => void }) {
+interface Asked {
+  of: CollectorKey;
+  taken: Collector[];
+  server: string;
+  onClose: () => void;
+}
+
+function Accept({ of, taken, server, onClose }: Asked) {
   const [name, setName] = useState(of.name);
   const [replace, setReplace] = useState(false);
   // Most networks use one AS number for all of them.
@@ -187,6 +194,12 @@ function Accept({ of, taken, onClose }: { of: CollectorKey; taken: Collector[]; 
             <code className="fingerprint">{of.fingerprint}</code>
           </p>
           <p>It asks from {of.remote_address}.</p>
+          {server !== "" && (
+            <p>
+              Its log also shows the key of the server that it talks to. That has to be this one:{" "}
+              <code className="fingerprint">{server}</code>
+            </p>
+          )}
         </Notice>
         <TextField
           label="Name"
@@ -502,7 +515,7 @@ export function CollectorList({ children }: { children: ReactNode }) {
         </Dialog>
       )}
       {j !== undefined && open?.do === "rules" && <Rules of={j} onKey={() => show({ do: "key" })} onClose={close} />}
-      {open?.do === "accept" && <Accept of={open.key} taken={taken} onClose={close} />}
+      {open?.do === "accept" && <Accept of={open.key} taken={taken} server={j?.fingerprint ?? ""} onClose={close} />}
       {open?.do === "edit" && <Edit of={open.of} onClose={close} />}
       {open?.do === "revoke" && (
         <Confirm
@@ -514,8 +527,8 @@ export function CollectorList({ children }: { children: ReactNode }) {
           onClose={close}
         >
           It is cut off at once, lets its routers go, and its routes are withdrawn here. History stays. You can let it
-          in again later. If somebody may have stolen the machine, also change the passwords of the BGP sessions that it
-          had: it kept them on its disk.
+          in again later. If somebody may have stolen the machine, also change the passwords of the BGP and BMP sessions
+          that it had: it kept them on its disk.
         </Confirm>
       )}
       {open?.do === "remove" && (

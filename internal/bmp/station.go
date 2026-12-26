@@ -89,7 +89,9 @@ func (s *Station) SetTimeouts(message, idle time.Duration) {
 
 // Listen binds the station's addresses, all or none.
 func (s *Station) Listen(ctx context.Context, addrs ...string) error {
-	lc := net.ListenConfig{KeepAlive: keepAlive}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lc := net.ListenConfig{KeepAlive: keepAlive, Control: speaker.Protect(passwords(s.routers))}
 	lc.SetMultipathTCP(false) // It knows no TCP MD5.
 	var ls []*net.TCPListener
 	drop := func() {
@@ -110,12 +112,6 @@ func (s *Station) Listen(ctx context.Context, addrs ...string) error {
 			return fmt.Errorf("listener for %s is not TCP", addr)
 		}
 		ls = append(ls, tl)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := speaker.ApplyKeys(ls, nil, passwords(s.routers)); err != nil {
-		drop()
-		return fmt.Errorf("protect BMP: %w", err)
 	}
 	s.listeners = ls
 	return nil

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -418,4 +419,41 @@ func TestMD5(t *testing.T) {
 	assert.False(t, gets("127.0.0.31", "s3cret"))
 	assert.True(t, gets("127.0.31.9", ""), "no password any more")
 	require.NoError(t, st.SetRouters(nil))
+}
+
+// Linux has little room for keys on a socket.
+func TestTooManyPasswords(t *testing.T) {
+	many := func(password string) []bmp.Router {
+		rs := make([]bmp.Router, 0, 5000)
+		for i := range 5000 {
+			rs = append(rs, bmp.Router{Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 1, byte(i >> 8), byte(i)}), 32), Password: password})
+		}
+		return rs
+	}
+	st := bmp.New([]bmp.Router{{Prefix: netip.MustParsePrefix("127.0.0.41/32"), Password: "s3cret"}}, &testbgp.Recorder{}, slog.New(slog.DiscardHandler))
+	require.NoError(t, st.Listen(t.Context(), "127.0.0.1:0"))
+	go func() { _ = st.Serve(t.Context()) }()
+	err := st.SetRouters(many("x"))
+	if err == nil {
+		t.Skip("this machine has room for them")
+	}
+	require.ErrorContains(t, err, "net.core.optmem_max")
+	gets := func(from string) bool {
+		d := net.Dialer{Timeout: 700 * time.Millisecond, LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+		c, err := d.DialContext(t.Context(), "tcp", st.Addrs()[0].String())
+		if err != nil {
+			return false
+		}
+		_ = c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		_, err = c.Read(make([]byte, 1))
+		_ = c.Close()
+		return errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	assert.False(t, gets("127.0.0.41"), "the entry that is still in use still needs its password")
+	require.NoError(t, st.SetRouters(many("")))
+	for i := range 5000 {
+		if i%100 == 0 {
+			assert.True(t, gets(fmt.Sprintf("127.1.%d.%d", i>>8, i&255)), "no key is left behind")
+		}
+	}
 }

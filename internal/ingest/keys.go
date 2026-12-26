@@ -80,6 +80,7 @@ func (s *Server) Identify(ctx context.Context) {
 		switch {
 		case err == nil:
 			wait = identifyEach
+			s.learnKeys(ctx)
 			if old := s.identity.Swap(id); old == nil || old.Fingerprint != id.Fingerprint {
 				s.log.Info("collectors can join", "server_key", id.Fingerprint)
 			}
@@ -145,7 +146,7 @@ func (d *door) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 		_ = conn.Close()
 		return nil, nil, credentials.ErrConnDispatched
 	}
-	if !d.s.asking.Allow(near(remote)) {
+	if !d.s.allowed(fp, remote) {
 		_ = conn.Close()
 		return nil, nil, errors.New("too many connections")
 	}
@@ -155,6 +156,28 @@ func (d *door) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 		return nil, nil, err
 	}
 	return conn, keyInfo{TLSInfo: ti, collector: id, fingerprint: fp}, nil
+}
+
+// allowed limits how often somebody can cause work. Strangers count by where they
+// come from. Collectors that were accepted count by their key, so that a stranger
+// behind the same address cannot use up what they need to come back.
+func (s *Server) allowed(fp, remote string) bool {
+	if keys := s.accepted.Load(); keys != nil && (*keys)[fp] {
+		return s.asking.Allow(fp)
+	}
+	return s.asking.Allow(near(remote))
+}
+
+func (s *Server) learnKeys(ctx context.Context) {
+	fps, err := s.meta.AcceptedKeys(ctx)
+	if err != nil {
+		return // What it knows is good enough until the next time.
+	}
+	keys := make(map[string]bool, len(fps))
+	for _, fp := range fps {
+		keys[fp] = true
+	}
+	s.accepted.Store(&keys)
 }
 
 // near is what limits count by. Whoever has one IPv6 address has all of the /64.
@@ -169,7 +192,7 @@ func near(remote string) string {
 
 func (s *Server) answer(ctx context.Context, conn net.Conn, fp, remote string) {
 	busy := &join.Answer{State: join.Busy, Message: "The server is busy."}
-	if !s.asking.Allow(near(remote)) {
+	if !s.allowed(fp, remote) {
 		_ = join.Write(conn, busy)
 		return
 	}
@@ -218,8 +241,18 @@ func enter(ctx context.Context, places chan struct{}) bool {
 	}
 }
 
-// consider decides about a collector that asks to join.
+// consider decides about a collector that asks to join, and proves to one with a
+// pass that this is the server which the pass is from.
 func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote string) *join.Answer {
+	proven := s.proven(r, fp)
+	a := s.decide(ctx, r, fp, remote, proven)
+	if id := s.identity.Load(); proven && id != nil {
+		a.Proof = join.Welcome(s.box.CollectorPass(r.Name), r.Name, fp, id.Fingerprint)
+	}
+	return a
+}
+
+func (s *Server) decide(ctx context.Context, r *join.Request, fp, remote string, proven bool) *join.Answer {
 	log := s.log.With("key", fp, "name", r.Name, "remote", remote)
 	failed := func(err error) *join.Answer {
 		log.Error("could not answer a collector", "error", err)
@@ -235,8 +268,12 @@ func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote strin
 		return failed(err)
 	}
 	k := &metastore.CollectorKey{Fingerprint: fp, Name: r.Name, Location: r.Location, Version: r.Version, RemoteAddr: remote}
-	proven := s.proven(r, fp)
 	refused, err := s.askToJoin(ctx, k, proven)
+	over := errors.Is(err, metastore.ErrPassRevoked)
+	if over { // It is like any other then.
+		proven = false
+		refused, err = s.askToJoin(ctx, k, false)
+	}
 	switch {
 	case errors.Is(err, metastore.ErrRevoked):
 		return &join.Answer{State: join.Revoked, Message: "An administrator withdrew the access of this name."}
@@ -255,6 +292,8 @@ func (s *Server) consider(ctx context.Context, r *join.Request, fp, remote strin
 		return &join.Answer{State: join.Accepted, ID: r.Name}
 	case refused:
 		return &join.Answer{State: join.Refused, Message: "An administrator denied it."}
+	case over:
+		return &join.Answer{State: join.Waiting, Message: "A collector with this name was cut off or removed before, so its pass does not count any more. An administrator has to approve it."}
 	case r.Proof != "":
 		return &join.Answer{State: join.Waiting, Message: "Its pass is wrong, so an administrator has to approve it."}
 	}

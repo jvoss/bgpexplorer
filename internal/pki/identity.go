@@ -122,7 +122,7 @@ func (i *Identity) Client(server string, protocols ...string) *tls.Config {
 }
 
 // ErrWrongServer means that whoever answered does not have the server's key.
-var ErrWrongServer = errors.New("the server has another key than the one that this collector knows. Either this is not your server, or its key was replaced. In that case, set BGPX_SERVER_KEY to the new one")
+var ErrWrongServer = errors.New("the server has another key than the one that this collector knows. Either this is not your server, or its key was replaced. In that case, set BGPX_SERVER_KEY to the new one, or restart the collector if it was not approved yet")
 
 // Server takes collectors with keys besides those with certificates from an
 // authority. One of the two may be missing. Whether a key is accepted is for

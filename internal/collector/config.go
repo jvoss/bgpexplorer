@@ -338,6 +338,7 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		return nil, err
 	}
 	out := make([]bmp.Router, 0, len(c.BMP.Routers))
+	seen := map[netip.Prefix]bool{}
 	for _, r := range c.BMP.Routers {
 		p, err := parsePrefix(r.Address)
 		if err != nil {
@@ -354,6 +355,10 @@ func (c *Config) BMPRouters() ([]bmp.Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("bmp router %s: %w", r.Address, err)
 		}
+		if seen[p] {
+			return nil, fmt.Errorf("bmp router %s is there twice", r.Address)
+		}
+		seen[p] = true
 		out = append(out, bmp.Router{Password: password, Name: r.Name, Location: r.Location, Places: places, Prefix: p, Addresses: as})
 	}
 	return out, nil

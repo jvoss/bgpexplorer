@@ -73,6 +73,7 @@ describe("collectors", () => {
     await press(user, "Approve…");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(KEY)).toBeInTheDocument();
+    expect(within(dialog).getByText(/key of the server that it talks to/)).toBeInTheDocument();
     await fill(user, "AS number", "64500");
     expect(screen.getByLabelText("Router ID")).toHaveValue("192.0.2.9");
     await press(user, "Approve collector");

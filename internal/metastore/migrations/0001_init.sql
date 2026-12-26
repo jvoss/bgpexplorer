@@ -110,6 +110,14 @@ CREATE TABLE collector_keys (
     CHECK ((state = 'accepted') = (collector IS NOT NULL))
 );
 
+-- Names whose pass does not count any more, because the
+-- collector was cut off or removed once.
+-- Whoever got hold of it must not come back after the collector was removed,
+-- replaced or restored.
+CREATE TABLE collector_passes_revoked (
+    collector text PRIMARY KEY -- Which may not exist any more.
+);
+
 -- How collectors may ask to join, and what the server proves itself with.
 CREATE TABLE collector_joining (
     one     boolean PRIMARY KEY DEFAULT true CHECK (one),
@@ -506,6 +514,7 @@ END $$;
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live_settings AFTER DELETE OR UPDATE OF settings_at, revoked_at ON collectors FOR EACH STATEMENT EXECUTE FUNCTION announce_change('collectors');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OF state OR DELETE ON collector_keys FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
+CREATE TRIGGER live_names AFTER UPDATE ON collector_keys FOR EACH ROW WHEN ((OLD.name, OLD.location) IS DISTINCT FROM (NEW.name, NEW.location)) EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER UPDATE ON collector_joining FOR EACH STATEMENT EXECUTE FUNCTION announce_change('joining');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON peers FOR EACH STATEMENT EXECUTE FUNCTION announce_change('network');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON anomalies FOR EACH STATEMENT EXECUTE FUNCTION announce_change('anomalies');

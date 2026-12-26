@@ -68,7 +68,7 @@ func (s *Speaker) Listen(ctx context.Context) error {
 		if ap.Addr().Is6() {
 			network = "tcp6"
 		}
-		lc := net.ListenConfig{}
+		lc := net.ListenConfig{Control: Protect(keys(s.cfg.Neighbors))}
 		// Go listens with Multipath TCP by default, and the kernel refuses
 		// TCP MD5 keys on MPTCP sockets.
 		lc.SetMultipathTCP(false)
@@ -87,10 +87,6 @@ func (s *Speaker) Listen(ctx context.Context) error {
 			return fmt.Errorf("listener for %s is not TCP", ap)
 		}
 		s.listeners = append(s.listeners, tl)
-	}
-	if err := s.applyKeys(nil, s.cfg.Neighbors); err != nil {
-		s.closeListeners() // So that the caller can try again.
-		return err
 	}
 	return nil
 }
@@ -149,7 +145,7 @@ func (s *Speaker) Reload(neighbors []Neighbor) error {
 	if err := next.Validate(); err != nil {
 		return err
 	}
-	if err := s.applyKeys(s.cfg.Neighbors, neighbors); err != nil {
+	if err := ApplyKeys(s.listeners, keys(s.cfg.Neighbors), keys(neighbors)); err != nil {
 		return err
 	}
 	s.cfg = next
@@ -195,10 +191,6 @@ func (s *Speaker) closeListeners() {
 	s.listeners = nil
 }
 
-func (s *Speaker) applyKeys(old, neighbors []Neighbor) error {
-	return ApplyKeys(s.listeners, keys(old), keys(neighbors))
-}
-
 func keys(ns []Neighbor) map[netip.Prefix]string {
 	out := map[netip.Prefix]string{}
 	for i := range ns {
@@ -207,33 +199,68 @@ func keys(ns []Neighbor) map[netip.Prefix]string {
 	return out
 }
 
-// ApplyKeys syncs MD5 keys onto listening sockets. The kernel checks the key
-// during the handshake, so it has to be there before the peer dials. From an
-// address with a key it takes nothing else.
+// Protect sets MD5 keys on a socket before it listens, as the Control of a
+// net.ListenConfig, so that no connection can get in before them. The kernel
+// checks the key during the handshake. From an address with a key it takes
+// nothing else.
+func Protect(keys map[netip.Prefix]string) func(network, address string, c syscall.RawConn) error {
+	return func(network, _ string, c syscall.RawConn) error {
+		var err error
+		return errors.Join(c.Control(func(fd uintptr) { err = setKeys(int(fd), nil, keys, network == "tcp6") }), err)
+	}
+}
+
+// ApplyKeys changes the MD5 keys of listening sockets. If it fails, those that
+// were there still are, and nobody gets in unsigned who could not before.
 func ApplyKeys(listeners []*net.TCPListener, old, now map[netip.Prefix]string) error {
-	want := map[netip.Prefix]string{}
-	for p, key := range old {
-		if key != "" {
-			want[p] = ""
+	for i, l := range listeners {
+		if err := withFD(l, func(fd int) error { return setKeys(fd, old, now, onIPv6(l)) }); err != nil {
+			for _, before := range listeners[:i] {
+				_ = withFD(before, func(fd int) error { return setKeys(fd, now, old, onIPv6(before)) })
+			}
+			return err
 		}
 	}
+	return nil
+}
+
+func onIPv6(l *net.TCPListener) bool {
+	a, ok := l.Addr().(*net.TCPAddr)
+	return ok && a.AddrPort().Addr().Unmap().Is6()
+}
+
+// setKeys adds and changes keys first, which can fail, because the kernel has a
+// limit. Only then it removes those that are not needed any more.
+func setKeys(fd int, old, now map[netip.Prefix]string, v6 bool) error {
+	set := func(p netip.Prefix, key string) error {
+		if p.Addr().Is6() && !v6 {
+			return nil
+		}
+		err := setMD5(fd, p, key, v6)
+		if key == "" && errors.Is(err, syscall.ENOENT) {
+			return nil // One that is gone needs no removal.
+		}
+		return err
+	}
+	var done []netip.Prefix
 	for p, key := range now {
-		if key != "" {
-			want[p] = key
-		}
-	}
-	for _, l := range listeners {
-		la, ok := l.Addr().(*net.TCPAddr)
-		if !ok {
+		if key == "" || old[p] == key {
 			continue
 		}
-		v6 := la.AddrPort().Addr().Unmap().Is6()
-		for p, key := range want {
-			if p.Addr().Is6() && !v6 {
-				continue
+		done = append(done, p)
+		if err := set(p, key); err != nil {
+			for _, p := range done {
+				_ = set(p, old[p])
 			}
-			err := withFD(l, func(fd int) error { return setMD5(fd, p, key, v6) })
-			if err != nil && (key != "" || !errors.Is(err, syscall.ENOENT)) { // One that is gone needs no removal.
+			if errors.Is(err, syscall.ENOMEM) {
+				err = fmt.Errorf("%w. The kernel has no room for so many passwords. Raise net.core.optmem_max, or let routers share a range with one password", err)
+			}
+			return err
+		}
+	}
+	for p, key := range old {
+		if key != "" && now[p] == "" {
+			if err := set(p, ""); err != nil {
 				return err
 			}
 		}

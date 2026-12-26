@@ -37,7 +37,7 @@ func Registry() *prometheus.Registry {
 
 // Serve runs the internal metrics and health endpoint until the context ends.
 // Keep it off public interfaces; it has no authentication.
-func Serve(ctx context.Context, addr string, reg *prometheus.Registry, ready func(context.Context) error) error {
+func Serve(ctx context.Context, addr string, reg prometheus.Gatherer, ready func(context.Context) error) error {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

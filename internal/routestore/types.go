@@ -85,12 +85,7 @@ const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collecto
 var storedColumns = strings.NewReplacer("ts, seq, kind, withdrawn, changed_at,", "seq, withdrawn,", " as_path,", " as_path_text,").Replace(routeColumns)
 
 // finish fills derived fields after a scan.
-func (s *Store) finish(ctx context.Context, rs []Route) {
-	var means func(string) string
-	if s.explain != nil && len(rs) > 0 {
-		means = s.explain(ctx)
-	}
-	known := map[string]string{} // Many routes share a few communities.
+func finish(rs []Route) {
 	for i := range rs {
 		r := &rs[i]
 		r.ID = strconv.FormatUint(r.Seq, 10)
@@ -106,22 +101,42 @@ func (s *Store) finish(ctx context.Context, rs []Route) {
 		for j, a := range r.RawAttributes {
 			r.OtherAttributes[j] = bgpdecode.Describe(a)
 		}
-		if means == nil {
+	}
+}
+
+// meanings says what communities mean. Routes with the same ones share the
+// answer, because hundreds of routers send the same route.
+func (s *Store) meanings(ctx context.Context, rs []Route) {
+	if s.explain == nil || len(rs) == 0 {
+		return
+	}
+	means := s.explain(ctx)
+	known, sets := map[string]string{}, map[string]map[string]string{}
+	for i := range rs {
+		r := &rs[i]
+		if len(r.Communities)+len(r.LargeCommunities) == 0 {
 			continue
 		}
-		for _, c := range slices.Concat(r.Communities, r.LargeCommunities) {
-			text, ok := known[c]
-			if !ok {
-				text = means(c)
-				known[c] = text
-			}
-			if text != "" {
-				if r.Meanings == nil {
-					r.Meanings = map[string]string{}
+		all := strings.Join(r.Communities, " ") + " " + strings.Join(r.LargeCommunities, " ")
+		set, ok := sets[all]
+		if !ok {
+			for _, c := range slices.Concat(r.Communities, r.LargeCommunities) {
+				text, ok := known[c]
+				if !ok {
+					text = means(c)
+					known[c] = text
 				}
-				r.Meanings[c] = text
+				if text == "" {
+					continue
+				}
+				if set == nil {
+					set = map[string]string{}
+				}
+				set[c] = text
 			}
+			sets[all] = set
 		}
+		r.Meanings = set
 	}
 }
 

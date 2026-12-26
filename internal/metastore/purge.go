@@ -108,6 +108,9 @@ func (s *Store) RevokeCollector(ctx context.Context, id string) error {
 		if err := purge(ctx, tx, id, "the collector's access was revoked"); err != nil {
 			return err
 		}
+		if err := revokePass(ctx, tx, id); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, "UPDATE collectors SET revoked_at = coalesce(revoked_at, now()), connected = false WHERE id = $1", id)
 		return wrap("revoke collector", err)
 	}); err != nil {
@@ -116,13 +119,14 @@ func (s *Store) RevokeCollector(ctx context.Context, id string) error {
 	return s.Elect(ctx)
 }
 
-// RestoreCollector gives it back.
+// RestoreCollector gives it back to the key or certificate that it had. A pass for
+// the name stays revoked.
 func (s *Store) RestoreCollector(ctx context.Context, id string) error {
 	return s.exec(ctx, "UPDATE collectors SET revoked_at = NULL WHERE id = $1 AND revoked_at IS NOT NULL", id)
 }
 
 // DeleteCollector forgets a retired collector, its key, its peers and their
-// routes.
+// routes. If it still runs, it has to ask again, also with a pass.
 func (s *Store) DeleteCollector(ctx context.Context, id string) error {
 	if err := s.tx(ctx, func(tx pgx.Tx) error {
 		if err := lockCollector(ctx, tx, id); err != nil {
@@ -131,12 +135,22 @@ func (s *Store) DeleteCollector(ctx context.Context, id string) error {
 		if err := purge(ctx, tx, id, "the collector was removed"); err != nil {
 			return err
 		}
+		if err := revokePass(ctx, tx, id); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, "DELETE FROM collectors WHERE id = $1", id)
 		return wrap("delete collector", err)
 	}); err != nil {
 		return err
 	}
 	return s.Elect(ctx)
+}
+
+// revokePass makes sure that a collector which was cut off or removed does not
+// come back by itself.
+func revokePass(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "INSERT INTO collector_passes_revoked (collector) VALUES ($1) ON CONFLICT DO NOTHING", id)
+	return wrap("revoke pass", err)
 }
 
 func lockCollector(ctx context.Context, tx pgx.Tx, id string) error {
