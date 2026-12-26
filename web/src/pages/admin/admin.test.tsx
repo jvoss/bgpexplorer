@@ -187,6 +187,7 @@ describe("groups and access rules", () => {
     await press(user, "Add ACME-BRANCH");
     expect(await within(screen.getByRole("dialog")).findByRole("list", { name: "Chosen VRFs" })).toBeInTheDocument();
     await tick(user, /See changes/);
+    await tick(user, /what communities mean/);
     await press(user, "Add rule");
     expect(await screen.findByText("Not a prefix.")).toBeInTheDocument();
     expect(last("POST").body).toMatchObject({
@@ -197,6 +198,7 @@ describe("groups and access rules", () => {
       ranges: ["10.0.0.0/8", "20.0.0.0/8"],
       vrfs: [2],
       history: true,
+      communities: true,
     });
     await press(user, /^Remove/);
     on("GET /vrfs", { items: [], total: 0 });

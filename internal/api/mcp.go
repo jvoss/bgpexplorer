@@ -153,26 +153,27 @@ func (d *mcpDestination) params(more ...string) []string {
 }
 
 type briefPath struct {
-	Destination      string   `json:"destination"`
-	RD               string   `json:"rd,omitempty"`
-	ASPath           string   `json:"as_path"`
-	NextHop          string   `json:"next_hop"`
-	From             string   `json:"received_from,omitempty"`
-	LocalPref        *uint32  `json:"local_pref,omitempty"`
-	MED              *uint32  `json:"med,omitempty"`
-	Communities      []string `json:"communities,omitempty"`
-	LargeCommunities []string `json:"large_communities,omitempty"`
-	RouteTargets     []string `json:"route_targets,omitempty"`
-	Labels           []uint32 `json:"labels,omitempty"`
-	ChangedAt        string   `json:"changed_at"`
-	Routers          int      `json:"routers,omitempty"`
-	Used             bool     `json:"used,omitempty"`
-	Reason           string   `json:"why_not,omitempty"`
+	Destination      string            `json:"destination"`
+	RD               string            `json:"rd,omitempty"`
+	ASPath           string            `json:"as_path"`
+	NextHop          string            `json:"next_hop"`
+	From             string            `json:"received_from,omitempty"`
+	LocalPref        *uint32           `json:"local_pref,omitempty"`
+	MED              *uint32           `json:"med,omitempty"`
+	Communities      []string          `json:"communities,omitempty"`
+	LargeCommunities []string          `json:"large_communities,omitempty"`
+	Meanings         map[string]string `json:"community_meanings,omitempty"`
+	RouteTargets     []string          `json:"route_targets,omitempty"`
+	Labels           []uint32          `json:"labels,omitempty"`
+	ChangedAt        string            `json:"changed_at"`
+	Routers          int               `json:"routers,omitempty"`
+	Used             bool              `json:"used,omitempty"`
+	Reason           string            `json:"why_not,omitempty"`
 }
 
 func brief(r *routestore.Route) briefPath {
 	return briefPath{Destination: r.NLRI, RD: r.RD, ASPath: r.ASPath, NextHop: r.NextHop, From: r.PeerAddr, LocalPref: r.LocalPref, MED: r.MED, Communities: r.Communities,
-		LargeCommunities: r.LargeCommunities, RouteTargets: r.RouteTargets, Labels: r.Labels, ChangedAt: r.ChangedAt.UTC().Format(time.RFC3339)}
+		LargeCommunities: r.LargeCommunities, Meanings: r.Meanings, RouteTargets: r.RouteTargets, Labels: r.Labels, ChangedAt: r.ChangedAt.UTC().Format(time.RFC3339)}
 }
 
 func (a *agent) lookupRoute(ctx context.Context, in *mcpDestination) (any, error) {

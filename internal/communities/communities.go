@@ -132,9 +132,25 @@ type Index struct {
 	rules map[string][]rule
 }
 
-// NewIndex builds an index. An earlier list goes before a later one.
+// wellKnown is what the standards say, by the names that routes carry.
+var wellKnown = []Entry{
+	{"no-export", "Must not leave this AS or confederation"},
+	{"no-advertise", "Must not be advertised to any peer"},
+	{"no-export-subconfed", "Must not leave this member AS"},
+	{"no-peer", "Should not be advertised to bilateral peers"},
+	{"blackhole", "Asks neighbors to discard the traffic"},
+	{"graceful-shutdown", "The path is about to go away, prefer others"},
+	{"llgr-stale", "Kept beyond a restart, the path may be outdated"},
+	{"no-llgr", "Must not be kept beyond a restart"},
+}
+
+// NewIndex builds an index. An earlier list goes before a later one, and all of
+// them before the standards.
 func NewIndex(sets ...[]Entry) *Index {
 	x := &Index{exact: map[string]string{}, rules: map[string][]rule{}}
+	for _, e := range wellKnown {
+		x.exact[e.Pattern] = e.Text // Nothing in a list has such a name.
+	}
 	for _, set := range sets {
 		var own []rule
 		for _, e := range set {

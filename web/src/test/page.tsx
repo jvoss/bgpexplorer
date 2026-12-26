@@ -15,7 +15,9 @@ export function as(role: Me["role"], limits?: Partial<NonNullable<Me["limits"]>>
     name: role === "guest" ? "" : "ada",
     role,
     via: role === "guest" ? "guest" : "session",
-    ...(limits !== undefined && { limits: { global: false, vrfs: [], search: false, history: false, ...limits } }),
+    ...(limits !== undefined && {
+      limits: { global: false, vrfs: [], search: false, history: false, communities: false, ...limits },
+    }),
   });
 }
 

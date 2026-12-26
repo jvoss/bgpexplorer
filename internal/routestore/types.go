@@ -1,7 +1,9 @@
 package routestore
 
 import (
+	"context"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +58,7 @@ type Route struct {
 	Aggregator       string                     `ch:"aggregator" json:"aggregator,omitempty"`
 	Communities      []string                   `ch:"communities" json:"communities"`
 	LargeCommunities []string                   `ch:"large_communities" json:"large_communities"`
+	Meanings         map[string]string          `ch:"-" json:"community_meanings,omitempty" doc:"What its standard and large communities mean, as far as somebody explained them"`
 	ExtCommunities   []string                   `ch:"ext_communities" json:"ext_communities"`
 	RouteTargets     []string                   `ch:"route_targets" json:"route_targets"`
 	OriginatorID     string                     `ch:"originator_id" json:"originator_id,omitempty"`
@@ -82,7 +85,12 @@ const routeColumns = `ts, seq, kind, withdrawn, changed_at, session_id, collecto
 var storedColumns = strings.NewReplacer("ts, seq, kind, withdrawn, changed_at,", "seq, withdrawn,", " as_path,", " as_path_text,").Replace(routeColumns)
 
 // finish fills derived fields after a scan.
-func finish(rs []Route) {
+func (s *Store) finish(ctx context.Context, rs []Route) {
+	var means func(string) string
+	if s.explain != nil && len(rs) > 0 {
+		means = s.explain(ctx)
+	}
+	known := map[string]string{} // Many routes share a few communities.
 	for i := range rs {
 		r := &rs[i]
 		r.ID = strconv.FormatUint(r.Seq, 10)
@@ -97,6 +105,22 @@ func finish(rs []Route) {
 		r.OtherAttributes = make([]bgpdecode.OtherAttribute, len(r.RawAttributes))
 		for j, a := range r.RawAttributes {
 			r.OtherAttributes[j] = bgpdecode.Describe(a)
+		}
+		if means == nil {
+			continue
+		}
+		for _, c := range slices.Concat(r.Communities, r.LargeCommunities) {
+			text, ok := known[c]
+			if !ok {
+				text = means(c)
+				known[c] = text
+			}
+			if text != "" {
+				if r.Meanings == nil {
+					r.Meanings = map[string]string{}
+				}
+				r.Meanings[c] = text
+			}
 		}
 	}
 }

@@ -39,6 +39,11 @@ a VRF. Lists come in pages: send `next_cursor` back as `cursor`. One caller gets
 20 requests a second, with bursts of 100, and 8 at the same time. After a 429,
 wait as long as `Retry-After` says.
 
+Routes come with `community_meanings`: what their standard and large communities
+mean, from your own list, the public one, and the standards. Set your own on the
+page "Communities" or with `/communities/own`. `GET /communities?community=`
+explains any others.
+
 Other systems can also write: VRFs (`/vrfs/import`), AS names, community
 meanings, peers, monitors, and [planned maintenance](MONITORING.md).
 

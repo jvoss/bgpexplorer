@@ -53,6 +53,24 @@ func (s *Server) communityIndex(ctx context.Context) (communityIndex, error) {
 	})
 }
 
+// standard knows only what everybody may.
+var standard = communities.NewIndex()
+
+// explain says what communities mean, for the routes that a query returns. The
+// texts are written for colleagues and may name customers, so with limited
+// access the rule has to allow them.
+func (s *Server) explain(ctx context.Context) func(string) string {
+	if v := scoped(ctx); v != nil && !v.rule.Communities {
+		return standard.Find
+	}
+	x, err := s.communityIndex(ctx)
+	if err != nil {
+		s.log.Warn("could not read what communities mean", "error", err)
+		return standard.Find // Routes without the rest are better than none.
+	}
+	return x.Find
+}
+
 // publicCommunities reads the long list only when it was replaced.
 func (s *Server) publicCommunities(ctx context.Context) ([]communities.Entry, *time.Time, error) {
 	type loaded struct {

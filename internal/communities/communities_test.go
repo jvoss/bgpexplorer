@@ -33,7 +33,7 @@ func TestFind(t *testing.T) {
 	for c, want := range map[string]string{
 		"174:22001": "Vienna", "174:3002": "Peer number 2 of the first region", "174:3502": "Peer in region 5", "174:9": "",
 		"65000:0:6939": "Do not announce to AS6939", "65000:3:6939": "Prepend 3 times to AS6939",
-		"65000:150": "Customer pop", "65000:201": "", "6939:1914:2": "Continent: Africa", "": "", "no-export": "",
+		"65000:150": "Customer pop", "65000:201": "", "6939:1914:2": "Continent: Africa", "": "", "no-export": "Must not leave this AS or confederation",
 	} {
 		assert.Equal(t, want, x.Find(c), c)
 	}

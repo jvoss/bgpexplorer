@@ -38,6 +38,7 @@ const EMPTY: AccessRuleInput = {
   vrfs: [],
   search: true,
   history: false,
+  communities: false,
 };
 
 /** Says in a few words what a rule opens. */
@@ -49,7 +50,13 @@ export function opens(r: AccessRuleInput): string {
     what.push(r.private ? `${where}, with private addresses` : where);
   }
   if (r.vrfs.length > 0) what.push(plural(r.vrfs.length, "VRF"));
-  const how = [r.search ? "search" : "look up one address", r.history ? "history" : ""].filter(Boolean).join(", ");
+  const how = [
+    r.search ? "search" : "look up one address",
+    r.history ? "history" : "",
+    r.communities ? "community meanings" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
   return `${what.join(" and ")}: ${how}`;
 }
 
@@ -183,6 +190,7 @@ export function RuleForm({ rule, group, onClose }: RuleFormProps) {
         vrfs: v.vrfs,
         search: v.search,
         history: v.history,
+        communities: v.communities ?? false,
       };
       return rule === undefined
         ? call(client.POST("/api/v1/access-rules", { body }))
@@ -198,7 +206,7 @@ export function RuleForm({ rule, group, onClose }: RuleFormProps) {
     e.preventDefault();
     save.mutate();
   };
-  const check = (key: "global" | "private" | "search" | "history" | "enabled", text: string) => (
+  const check = (key: "global" | "private" | "search" | "history" | "communities" | "enabled", text: string) => (
     <label className="check">
       <input type="checkbox" checked={v[key]} onChange={(e) => change({ [key]: e.target.checked })} />
       {text}
@@ -268,6 +276,7 @@ export function RuleForm({ rule, group, onClose }: RuleFormProps) {
               <p className="hint">Looking up one address always works.</p>
               {check("search", "Search and browse routes")}
               {check("history", "See changes and go back in time")}
+              {check("communities", "Read what communities mean, in the words of your own list")}
             </fieldset>
             <p className="hint">
               For these routes they see the names, addresses and locations of your routers, and every BGP attribute.

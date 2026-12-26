@@ -35,6 +35,7 @@ var limitedOps = map[string]func(*metastore.AccessRule) bool{
 	"search-destinations": func(r *metastore.AccessRule) bool { return r.Search },
 	"count-routes":        func(r *metastore.AccessRule) bool { return r.Search },
 	"route-history":       func(r *metastore.AccessRule) bool { return r.History },
+	"communities":         func(r *metastore.AccessRule) bool { return r.Communities },
 	"own-keys":            signedIn,
 	"create-own-key":      signedIn,
 	"revoke-own-key":      signedIn,
@@ -218,17 +219,18 @@ func (s *Server) registerAccess(api huma.API, mux *http.ServeMux) {
 
 // AccessRuleInput is what an administrator sets.
 type AccessRuleInput struct {
-	Name    string         `json:"name" minLength:"1" maxLength:"100"`
-	Enabled bool           `json:"enabled"`
-	Guests  bool           `json:"guests" doc:"Applies to whoever did not sign in. There can be one such rule"`
-	Groups  []string       `json:"groups" maxItems:"100" doc:"Groups of the identity provider. * means everyone who signs in there"`
-	Role    string         `json:"role" enum:"limited,viewer,operator,admin"`
-	Global  bool           `json:"global" doc:"See the global table"`
-	Private bool           `json:"private" doc:"Also see private and reserved addresses in the global table"`
-	Ranges  []netip.Prefix `json:"ranges" maxItems:"200" doc:"See only these ranges of the global table. Empty means all"`
-	VRFs    []int64        `json:"vrfs" maxItems:"200" doc:"See the routes that these VRFs import"`
-	Search  bool           `json:"search" doc:"Search and browse, not only look up one address"`
-	History bool           `json:"history" doc:"See changes, and routes at a past time"`
+	Name        string         `json:"name" minLength:"1" maxLength:"100"`
+	Enabled     bool           `json:"enabled"`
+	Guests      bool           `json:"guests" doc:"Applies to whoever did not sign in. There can be one such rule"`
+	Groups      []string       `json:"groups" maxItems:"100" doc:"Groups of the identity provider. * means everyone who signs in there"`
+	Role        string         `json:"role" enum:"limited,viewer,operator,admin"`
+	Global      bool           `json:"global" doc:"See the global table"`
+	Private     bool           `json:"private" doc:"Also see private and reserved addresses in the global table"`
+	Ranges      []netip.Prefix `json:"ranges" maxItems:"200" doc:"See only these ranges of the global table. Empty means all"`
+	VRFs        []int64        `json:"vrfs" maxItems:"200" doc:"See the routes that these VRFs import"`
+	Search      bool           `json:"search" doc:"Search and browse, not only look up one address"`
+	History     bool           `json:"history" doc:"See changes, and routes at a past time"`
+	Communities bool           `json:"communities,omitempty" doc:"See what communities mean, in the words of your own list"`
 }
 
 type accessIn struct{ Body AccessRuleInput }
@@ -252,7 +254,7 @@ func (s *Server) saveAccess(ctx context.Context, id int64, in *AccessRuleInput) 
 		if !in.Global && len(in.VRFs) == 0 {
 			return nil, huma.Error422UnprocessableEntity("Limited access needs the global table or at least one VRF.")
 		}
-		r.Global, r.Private, r.VRFs, r.Search, r.History = in.Global, in.Private, in.VRFs, in.Search, in.History
+		r.Global, r.Private, r.VRFs, r.Search, r.History, r.Communities = in.Global, in.Private, in.VRFs, in.Search, in.History, in.Communities
 		for _, p := range in.Ranges {
 			if !p.IsValid() || p.Addr().Is4In6() {
 				return nil, huma.Error422UnprocessableEntity("Every range must be a prefix, for example 198.51.100.0/24.")

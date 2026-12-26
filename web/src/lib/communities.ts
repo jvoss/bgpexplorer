@@ -33,12 +33,12 @@ function load(community: string): Promise<string> {
 
 /** Says what a community means: what you wrote, else what the standards or the public list say. */
 export function useCommunity(community: string): string {
-  const { full } = useAccess();
+  const { communities } = useAccess();
   const { data } = useQuery({
     queryKey: ["community", community],
     queryFn: () => load(community),
     staleTime: Infinity,
-    enabled: full && /^\d+(:\d+){1,2}$/.test(community),
+    enabled: communities && /^\d+(:\d+){1,2}$/.test(community),
   });
   return (data === "" ? undefined : data) ?? communityHelp(community) ?? "";
 }

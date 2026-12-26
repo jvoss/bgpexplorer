@@ -34,8 +34,8 @@ function CommunityForm({ of, onClose }: { of: CommunityName | undefined; onClose
           label="Community"
           value={pattern}
           onChange={setPattern}
-          placeholder="64500:100"
-          hint="Standard or large. For many at once, write a range as in 64500:100-199, x for one digit, or nnn for any number"
+          placeholder="64500:100 or 64500:1:100"
+          hint="A standard community has two numbers, a large one three. For many at once, write a range as in 64500:100-199, x for one digit, or nnn for any number"
           required
         />
         <TextField
@@ -121,7 +121,7 @@ export function Communities() {
     <>
       <div className="head">
         <h1>Communities</h1>
-        <p>What communities mean, shown beside them on every route.</p>
+        <p>What standard and large communities mean. Pages and the API show it with every route.</p>
       </div>
       {editing !== undefined && <CommunityForm of={editing.of} onClose={() => setEditing(undefined)} />}
       {removing !== undefined && (
@@ -168,6 +168,11 @@ export function Communities() {
                         ) : (
                           <span className="addr">{c.pattern}</span>
                         ),
+                    },
+                    {
+                      head: "Kind",
+                      sort: (c) => c.pattern.split(":").length,
+                      cell: (c) => (c.pattern.split(":").length === 3 ? "Large" : "Standard"),
                     },
                     { head: "Meaning", wide: true, sort: (c) => c.text, cell: (c) => c.text },
                     ...(operator

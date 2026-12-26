@@ -2197,6 +2197,8 @@ export interface components {
             ours?: boolean;
         };
         AccessRule: {
+            /** @description See what communities mean, in the words of your own list */
+            communities: boolean;
             enabled: boolean;
             /** @description See the global table, which is the internet as the routers know it */
             global: boolean;
@@ -2224,6 +2226,8 @@ export interface components {
             vrfs: number[];
         };
         AccessRuleInput: {
+            /** @description See what communities mean, in the words of your own list */
+            communities?: boolean;
             enabled: boolean;
             /** @description See the global table */
             global: boolean;
@@ -2825,6 +2829,8 @@ export interface components {
             updated_by?: string;
         };
         Limits: {
+            /** @description Sees what communities mean */
+            communities: boolean;
             global: boolean;
             history: boolean;
             search: boolean;
@@ -3896,6 +3902,10 @@ export interface components {
             cluster_list: string[];
             collector: string;
             communities: string[];
+            /** @description What its standard and large communities mean, as far as somebody explained them */
+            community_meanings?: {
+                [key: string]: string;
+            };
             encapsulation?: string;
             esi?: string;
             /** Format: int32 */

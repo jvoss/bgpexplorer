@@ -124,6 +124,7 @@ func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.H
 			Buckets: []float64{.005, .025, .1, .25, .5, 1, 2.5, 5, 10, 30}}, []string{"operation", "status"}),
 	}
 	s.auth.KeysPauseAfter = cfg.KeysPauseAfter
+	d.Routes.Explain(s.explain)
 	reg.MustRegister(s.duration)
 	mux := http.NewServeMux()
 	s.register(mux)

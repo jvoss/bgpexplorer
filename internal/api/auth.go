@@ -38,10 +38,11 @@ type me struct {
 
 // Limits is what an access rule opens.
 type Limits struct {
-	Global  bool     `json:"global"`
-	VRFs    []string `json:"vrfs"`
-	Search  bool     `json:"search"`
-	History bool     `json:"history"`
+	Global      bool     `json:"global"`
+	VRFs        []string `json:"vrfs"`
+	Search      bool     `json:"search"`
+	History     bool     `json:"history"`
+	Communities bool     `json:"communities" doc:"Sees what communities mean"`
 }
 
 type sessionOut struct {
@@ -65,7 +66,7 @@ func (s *Server) registerAuth(api huma.API) {
 			p := caller(ctx)
 			m := me{Name: p.Name, Role: p.Role, Via: p.Via}
 			if v := scoped(ctx); v != nil {
-				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History}
+				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History, Communities: v.rule.Communities}
 			}
 			return &out[me]{m}, nil
 		})

@@ -21,7 +21,9 @@ func TestPublicView(t *testing.T) {
 	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
 	now := time.Now()
 	const v4 = "ipv4-unicast"
-	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.1.0.0/16", testdb.Path("65001 7777", 65001, 7777))
+	e.feed.Announce(now.Add(-time.Hour), v4, "", "20.1.0.0/16", testdb.Path("65001 7777", 65001, 7777), func(_ *pb.Route, a *pb.Attributes) {
+		a.Communities, a.LargeCommunities = []string{"65000:77", "no-export"}, []string{"65000:1:77"}
+	})
 	e.feed.Announce(now.Add(-time.Hour), v4, "", "30.0.0.0/8")
 	e.feed.Announce(now.Add(-time.Hour), v4, "", "0.0.0.0/0")
 	e.feed.Announce(now.Add(-time.Hour), v4, "", "10.66.0.0/16")
@@ -78,7 +80,7 @@ func TestPublicView(t *testing.T) {
 		assert.Equal(t, want, code, "%s: %s", path, body)
 	}
 
-	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{}})
+	set(map[string]any{"enabled": true, "search": true, "history": true, "communities": true, "ranges": []string{}})
 	// Whatever a guest asks, nothing internal comes back.
 	from := now.Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	for _, path := range []string{
@@ -122,7 +124,7 @@ func TestPublicView(t *testing.T) {
 			}
 		}
 	}
-	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "me", "as-names", "router-views", "router-view", "compare-routers", "search-destinations", "count-routes", "route-history"}, open)
+	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "me", "as-names", "router-views", "router-view", "compare-routers", "communities", "search-destinations", "count-routes", "route-history"}, open)
 
 	set(map[string]any{"enabled": true, "search": true, "history": true, "ranges": []string{"20.0.0.0/8"}})
 	_, body = ask("/routes/destinations")
@@ -147,6 +149,29 @@ func TestPublicView(t *testing.T) {
 		assert.NotContains(t, body, secret)
 	}
 	assert.Contains(t, body, "Example Net")
+
+	// So does what communities mean, until the rule opens it.
+	for pattern, text := range map[string]string{"65000:7x": "Customer ACME, city $0", "65000:1:77": "Premium of ACME"} {
+		require.Equal(t, 204, e.as(auth.Operator, "POST", "/communities/own", map[string]any{"pattern": pattern, "text": text}).Code)
+	}
+	paths := []string{"/routes/routers?address=20.1.2.3", "/routes/router?address=20.1.2.3&router=rr1"}
+	for _, open := range []bool{false, true} {
+		set(map[string]any{"search": true, "history": true, "communities": open, "ranges": []string{}})
+		_, body = ask("/auth/me")
+		assert.Contains(t, body, fmt.Sprintf(`"communities":%t`, open))
+		code, body = ask("/communities?community=65000:77")
+		assert.Equal(t, map[bool]int{false: 401, true: 200}[open], code, body)
+		code, _ = ask("/communities/own")
+		assert.Equal(t, 401, code, "the whole list stays inside")
+		for _, path := range paths {
+			_, body = ask(path)
+			assert.Contains(t, body, `"no-export":"Must not leave this AS or confederation"`, path)
+			for _, text := range []string{`"65000:77":"Customer ACME, city 7"`, `"65000:1:77":"Premium of ACME"`} {
+				assert.Equal(t, open, strings.Contains(body, text), "%s: %s", path, text)
+			}
+			assert.Contains(t, e.as(auth.Viewer, "GET", path, nil).Body.String(), "Premium of ACME")
+		}
+	}
 
 	set(map[string]any{"private": true, "search": true, "history": false, "ranges": []string{}})
 	_, body = ask("/routes/destinations")
@@ -236,7 +261,7 @@ func TestGroupAccess(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	_, body := ask("/auth/me")
-	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false}}`, body)
+	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false}}`, body)
 	for _, path := range []string{"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=vrf:ACME", "/routes/routers?address=10.1.0.1&vrf=acme"} {
 		code, body := ask(path)
 		assert.Equal(t, 200, code, body)

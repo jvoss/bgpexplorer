@@ -41,8 +41,13 @@ var ErrBadPattern = errors.New("AS path expression is not a valid regular expres
 
 // Store is a ClickHouse-backed route store. It is safe for concurrent use.
 type Store struct {
-	conn driver.Conn
+	conn    driver.Conn
+	explain func(context.Context) func(community string) string
 }
+
+// Explain makes the store say what the communities of the routes that it returns
+// mean. f is called for each query and may return nil, for nothing.
+func (s *Store) Explain(f func(context.Context) func(community string) string) { s.explain = f }
 
 // Open connects to ClickHouse using a DSN.
 func Open(ctx context.Context, dsn string) (*Store, error) {

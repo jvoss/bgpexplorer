@@ -59,7 +59,7 @@ signed in.
 An access rule under Administration, Access rules applies to guests, or to one
 or more groups. It gives a role, or limited access: the global table (with or
 without private addresses, and only within ranges if you like), chosen VRFs,
-searching, and history. If several rules match, the most powerful one counts.
+searching, history, and what communities mean. If several rules match, the most powerful one counts.
 
 A public looking glass is one rule for guests. A customer portal is one rule for
 each customer's group, limited to their VRFs. Guests have limits of their own on
@@ -71,6 +71,9 @@ Know what a limited rule shows and what it does not:
   the global table, the answer also lists routers that lack the route.
 - Of your own AS names, only those marked as your own networks are shown. Names
   and notes that you gave to customers stay inside.
+- What communities mean is hidden unless the rule allows it, because the texts of
+  your own list may name customers. With it, anybody the rule applies to can also
+  look up the meaning of any community. The well-known ones are always explained.
 - A rule names VRFs, and shows what they import at the moment. Operators can
   change the import targets of a VRF, so they can also widen what such a rule
   shows. The audit log records it.

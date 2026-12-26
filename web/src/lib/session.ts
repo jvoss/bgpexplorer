@@ -27,6 +27,7 @@ export interface Access {
   vrfs: string[];
   search: boolean;
   history: boolean;
+  communities: boolean;
 }
 
 /** What to offer. The server decides in the end. */
@@ -34,7 +35,8 @@ export function useAccess(): Access {
   const { data } = useQuery(meQuery);
   const guest = data?.role === "guest";
   const limits = data?.limits;
-  if (limits === undefined) return { full: true, guest, global: true, vrfs: [], search: true, history: true };
+  if (limits === undefined)
+    return { full: true, guest, global: true, vrfs: [], search: true, history: true, communities: true };
   return { full: false, guest, ...limits };
 }
 

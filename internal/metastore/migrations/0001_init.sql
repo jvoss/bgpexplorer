@@ -385,6 +385,7 @@ CREATE TABLE access_rules (
     vrfs            bigint[] NOT NULL DEFAULT '{}',
     search          boolean NOT NULL DEFAULT false,
     history         boolean NOT NULL DEFAULT false,
+    communities     boolean NOT NULL DEFAULT false,
     updated_by      text NOT NULL,
     updated_at      timestamptz NOT NULL DEFAULT now(),
     CHECK (NOT guests OR role = 'limited')

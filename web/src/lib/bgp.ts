@@ -241,7 +241,8 @@ export function byEgress(f: Fleet): Fleet {
   };
 }
 
-const COMPARED: [keyof Route, string][] = [
+type Attribute = Exclude<keyof Route, "community_meanings">;
+const COMPARED: [Attribute, string][] = [
   ["next_hop", "Next hop"],
   ["as_path", "AS path"],
   ["local_pref", "Local preference"],
@@ -272,7 +273,7 @@ export interface Difference {
   to: string;
 }
 
-const text = (v: Route[keyof Route]): string =>
+const text = (v: Route[Attribute]): string =>
   (Array.isArray(v)
     ? v.map((x) => (typeof x === "object" ? `${x.name ?? `type ${x.type}`} ${x.raw}` : String(x))).join(" ")
     : String(v ?? "")) || "none";

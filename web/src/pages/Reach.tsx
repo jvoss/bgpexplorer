@@ -12,7 +12,7 @@ import { Choice, Copy, Empty, Load, Status, Table } from "../ui/base";
 import { useExitColors } from "../ui/exits";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
-import { AS, Find, RouteLink, ASPath } from "../ui/route";
+import { AS, Community, Find, RouteLink, ASPath } from "../ui/route";
 import { Compare } from "../ui/Compare";
 import { InNetBox } from "../ui/NetBox";
 import { Outside } from "../ui/Outside";
@@ -400,7 +400,19 @@ function Paths({ of, color, at }: { of: Fleet; color: RoutersProps["color"]; at:
           },
           { head: "Local pref", num: true, cell: (p) => p.route.local_pref ?? "" },
           { head: "MED", num: true, cell: (p) => p.route.med ?? "" },
-          { head: "Communities", wide: true, cell: (p) => p.route.communities.join(" ") },
+          {
+            head: "Communities",
+            wide: true,
+            cell: (p) => (
+              <ul className="plain">
+                {[...p.route.communities, ...p.route.large_communities].map((c) => (
+                  <li key={c}>
+                    <Community of={c} />
+                  </li>
+                ))}
+              </ul>
+            ),
+          },
         ]}
       />
     </section>

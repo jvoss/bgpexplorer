@@ -130,6 +130,9 @@ components:
     AccessRule:
       additionalProperties: false
       properties:
+        communities:
+          description: See what communities mean, in the words of your own list
+          type: boolean
         enabled:
           type: boolean
         global:
@@ -193,12 +196,16 @@ components:
         - vrfs
         - search
         - history
+        - communities
         - updated_by
         - updated_at
       type: object
     AccessRuleInput:
       additionalProperties: false
       properties:
+        communities:
+          description: See what communities mean, in the words of your own list
+          type: boolean
         enabled:
           type: boolean
         global:
@@ -1552,6 +1559,9 @@ components:
     Limits:
       additionalProperties: false
       properties:
+        communities:
+          description: Sees what communities mean
+          type: boolean
         global:
           type: boolean
         history:
@@ -1567,6 +1577,7 @@ components:
         - vrfs
         - search
         - history
+        - communities
       type: object
     ListASName:
       additionalProperties: false
@@ -3960,6 +3971,11 @@ components:
           items:
             type: string
           type: array
+        community_meanings:
+          additionalProperties:
+            type: string
+          description: What its standard and large communities mean, as far as somebody explained them
+          type: object
         encapsulation:
           type: string
         esi:

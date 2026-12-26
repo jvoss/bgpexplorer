@@ -167,7 +167,7 @@ func (s *Store) Routes(ctx context.Context, f *Filter, after string, limit int) 
 		rows = rows[:limit]
 		next = encodeCursor(&rows[limit-1])
 	}
-	finish(rows)
+	s.finish(ctx, rows)
 	return nonNil(rows), next, nil
 }
 
@@ -211,7 +211,7 @@ func (s *Store) History(ctx context.Context, f *Filter, from, to time.Time, befo
 	if err := s.selectInto(ctx, &rows, sql, q); err != nil {
 		return nil, err
 	}
-	finish(rows)
+	s.finish(ctx, rows)
 	return nonNil(rows), nil
 }
 
@@ -251,7 +251,7 @@ func (s *Store) Follow(ctx context.Context, f *Filter, after Position, until tim
 			next = Position{rows[i].InsertedAt, rows[i].Seq, rows[i].KeyHash}
 		}
 	}
-	finish(out)
+	s.finish(ctx, out)
 	return out, next, nil
 }
 
