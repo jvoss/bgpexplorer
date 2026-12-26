@@ -114,8 +114,11 @@ exit
 
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput()
-	require.NoError(t, err, "docker %s: %s", args[0], out)
+	cmd := exec.CommandContext(t.Context(), "docker", args...)
+	var said strings.Builder // Apart from the answer: it has the progress when an image is not there yet.
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	require.NoError(t, err, "docker %s: %s%s", args[0], out, &said)
 	return strings.TrimSpace(string(out))
 }
 

@@ -9,7 +9,7 @@ unset BIND HTTP_PORT HTTPS_PORT INGEST_PORT METRICS_PORT PUBLIC_URL
 tmp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=bgpx-compose-test
 box=bgpx-compose-test-collector
-# shellcheck disable=SC2329 # The trap calls it.
+# shellcheck disable=SC2317,SC2329 # The trap calls it.
 cleanup() {
   code=$?
   [[ $code -eq 0 ]] || (cd "$tmp" && docker compose logs --tail 40) || true
