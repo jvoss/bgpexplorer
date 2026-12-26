@@ -1057,6 +1057,9 @@ components:
           items:
             type: string
           type: array
+        table:
+          description: The VRF, as routers report it over BMP. Empty for the global table and for VPN routes
+          type: string
       required:
         - family
         - nlri
@@ -1328,6 +1331,14 @@ components:
           items:
             $ref: "#/components/schemas/Summary"
           type: array
+        table:
+          description: The answer is about this VRF, as routers report it over BMP
+          type: string
+        tables:
+          description: VRFs that routers report and that have the address, at most 20. Only for an address without a VRF. When the answer has no route and this lists several, name one of them as vrf
+          items:
+            $ref: "#/components/schemas/TableUse"
+          type: array
         vrf_count:
           format: int64
           type: integer
@@ -1337,6 +1348,7 @@ components:
             $ref: "#/components/schemas/Membership"
           type: array
       required:
+        - tables
         - vrfs
         - vrf_count
         - routers
@@ -2000,6 +2012,11 @@ components:
           format: int64
           minimum: 0
           type: integer
+        tables:
+          description: VRFs that routers report over BMP and that have it, by name, at most three
+          items:
+            type: string
+          type: array
         used_paths:
           description: Distinct paths that routers say they use, whatever their next hop. 0 when they only report what they received, or offer with ADD-PATH
           format: int64
@@ -2030,6 +2047,7 @@ components:
         - next_hops
         - changed_at
         - vrfs
+        - tables
       type: object
     ListedRoute:
       additionalProperties: false
@@ -2202,6 +2220,11 @@ components:
             - bgp
             - bmp
           type: string
+        tables:
+          description: VRFs that routers report over BMP and that have it, by name, at most three
+          items:
+            type: string
+          type: array
         time:
           description: When this row was recorded
           format: date-time
@@ -2243,6 +2266,7 @@ components:
         - cluster_list
         - other_attributes
         - vrfs
+        - tables
       type: object
     Load-public-as-namesRequest:
       additionalProperties: false
@@ -4015,6 +4039,9 @@ components:
           type: boolean
         up:
           type: boolean
+        vrf_name:
+          description: What the router calls the VRF, if it says so
+          type: string
         vrf_rd:
           type: string
       required:
@@ -5145,6 +5172,23 @@ components:
           type: string
       required:
         - enabled
+      type: object
+    TableUse:
+      additionalProperties: false
+      properties:
+        name:
+          description: What the routers call it. Without a name its distinguisher, with the router where only that knows the number
+          type: string
+        prefix:
+          description: The longest match there
+          type: string
+        routers:
+          format: int64
+          type: integer
+      required:
+        - name
+        - prefix
+        - routers
       type: object
     TallyBucket:
       additionalProperties: false
@@ -12222,13 +12266,13 @@ paths:
             description: IP address or prefix. Each router uses its own longest match
             maxLength: 64
             type: string
-        - description: Look in this VRF of the catalog instead of the global table
+        - description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
           explode: false
           in: query
           name: vrf
           schema:
-            description: Look in this VRF of the catalog instead of the global table
-            maxLength: 100
+            description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
+            maxLength: 300
             type: string
         - description: Only the routers at this location
           explode: false
@@ -12702,13 +12746,13 @@ paths:
             description: IP address or prefix
             maxLength: 64
             type: string
-        - description: Look only in this VRF of the catalog
+        - description: Look only in this VRF, of the catalog or as routers report it
           explode: false
           in: query
           name: vrf
           schema:
-            description: Look only in this VRF of the catalog
-            maxLength: 100
+            description: Look only in this VRF, of the catalog or as routers report it
+            maxLength: 300
             type: string
         - description: Look only at what this router announced
           explode: false
@@ -12780,13 +12824,13 @@ paths:
             description: IP address or prefix. Each router uses its own longest match
             maxLength: 64
             type: string
-        - description: Look in this VRF of the catalog instead of the global table
+        - description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
           explode: false
           in: query
           name: vrf
           schema:
-            description: Look in this VRF of the catalog instead of the global table
-            maxLength: 100
+            description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
+            maxLength: 300
             type: string
         - description: Only the routers at this location
           explode: false
@@ -12887,13 +12931,13 @@ paths:
             description: IP address or prefix. Each router uses its own longest match
             maxLength: 64
             type: string
-        - description: Look in this VRF of the catalog instead of the global table
+        - description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
           explode: false
           in: query
           name: vrf
           schema:
-            description: Look in this VRF of the catalog instead of the global table
-            maxLength: 100
+            description: Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address
+            maxLength: 300
             type: string
         - description: Only the routers at this location
           explode: false

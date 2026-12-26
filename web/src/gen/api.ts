@@ -2785,6 +2785,8 @@ export interface components {
             prefix?: string;
             /** @description Route distinguishers of the paths */
             rds: string[];
+            /** @description The VRF, as routers report it over BMP. Empty for the global table and for VPN routes */
+            table?: string;
         };
         DestinationPage: {
             items: components["schemas"]["ListedDestination"][];
@@ -2915,6 +2917,10 @@ export interface components {
             /** @description Distinct paths in use, most used first */
             paths: components["schemas"]["PathUse"][];
             routers: components["schemas"]["Summary"][];
+            /** @description The answer is about this VRF, as routers report it over BMP */
+            table?: string;
+            /** @description VRFs that routers report and that have the address, at most 20. Only for an address without a VRF. When the answer has no route and this lists several, name one of them as vrf */
+            tables: components["schemas"]["TableUse"][];
             /** Format: int64 */
             vrf_count: number;
             /** @description VRFs of the catalog that import the route, at most three. Limited accounts learn only of their own */
@@ -3166,6 +3172,8 @@ export interface components {
              * @description Routers with a matching path
              */
             routers: number;
+            /** @description VRFs that routers report over BMP and that have it, by name, at most three */
+            tables: string[];
             /**
              * Format: int64
              * @description Distinct paths that routers say they use, whatever their next hop. 0 when they only report what they received, or offer with ADD-PATH
@@ -3257,6 +3265,8 @@ export interface components {
             router_name: string;
             /** @enum {string} */
             source: "bgp" | "bmp";
+            /** @description VRFs that routers report over BMP and that have it, by name, at most three */
+            tables: string[];
             /**
              * Format: date-time
              * @description When this row was recorded
@@ -4122,6 +4132,8 @@ export interface components {
             /** @description False while the initial table is still arriving */
             synced: boolean;
             up: boolean;
+            /** @description What the router calls the VRF, if it says so */
+            vrf_name?: string;
             vrf_rd?: string;
         };
         PeeringCandidate: {
@@ -4637,6 +4649,14 @@ export interface components {
              * @enum {string}
              */
             scope?: "" | "all" | "mine";
+        };
+        TableUse: {
+            /** @description What the routers call it. Without a name its distinguisher, with the router where only that knows the number */
+            name: string;
+            /** @description The longest match there */
+            prefix: string;
+            /** Format: int64 */
+            routers: number;
         };
         TallyBucket: {
             /**
@@ -12341,7 +12361,7 @@ export interface operations {
             query: {
                 /** @description IP address or prefix. Each router uses its own longest match */
                 address?: string;
-                /** @description Look in this VRF of the catalog instead of the global table */
+                /** @description Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address */
                 vrf?: string;
                 /** @description Only the routers at this location */
                 location?: string;
@@ -12720,7 +12740,7 @@ export interface operations {
             query: {
                 /** @description IP address or prefix */
                 address: string;
-                /** @description Look only in this VRF of the catalog */
+                /** @description Look only in this VRF, of the catalog or as routers report it */
                 vrf?: string;
                 /** @description Look only at what this router announced */
                 router?: string;
@@ -12793,7 +12813,7 @@ export interface operations {
             query: {
                 /** @description IP address or prefix. Each router uses its own longest match */
                 address?: string;
-                /** @description Look in this VRF of the catalog instead of the global table */
+                /** @description Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address */
                 vrf?: string;
                 /** @description Only the routers at this location */
                 location?: string;
@@ -12872,7 +12892,7 @@ export interface operations {
             query?: {
                 /** @description IP address or prefix. Each router uses its own longest match */
                 address?: string;
-                /** @description Look in this VRF of the catalog instead of the global table */
+                /** @description Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address */
                 vrf?: string;
                 /** @description Only the routers at this location */
                 location?: string;

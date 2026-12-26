@@ -18,8 +18,10 @@ import { CollectorState } from "./CollectorList";
 
 function shows(p: Peer): string {
   if (p.source === "bgp") return "BGP, the best paths it advertises";
-  if (p.rib === "loc-rib") return "BMP, its own routing table";
-  return `BMP, ${RIBS[p.rib as keyof typeof RIBS].name} of AS${p.asn} ${p.address}`;
+  const vrf = p.vrf_name ?? p.vrf_rd;
+  const where = vrf === undefined ? "" : ` in VRF ${vrf}`;
+  if (p.rib === "loc-rib") return `BMP, its own routing table${where}`;
+  return `BMP, ${RIBS[p.rib as keyof typeof RIBS].name} of AS${p.asn} ${p.address}${where}`;
 }
 
 function state(r: RouterInfo) {

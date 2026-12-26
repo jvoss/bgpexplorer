@@ -30,6 +30,7 @@ type Filter struct {
 	Match     Match
 	NLRI      string
 	RD        string
+	AnyRD     string // Of the route, or of the VRF that a router reports.
 	Collector string
 	PeerID    string
 	Router    string   // Address or name.
@@ -48,6 +49,9 @@ type Filter struct {
 	Communities  []string   // All must be present, of any kind.
 	RouteTargets []string   // Any may be present.
 	MoreTargets  [][]string // Any of each.
+	VRFs         []VRF      // All of them.
+	Global       bool       // Not in a VRF that a router reports.
+	InVRF        bool       // In a VPN, or in such a VRF.
 	ExcludeRDs   []string
 	Numbers      []Comparison
 	Texts        map[string]string // By column: one of TextColumns.
@@ -61,6 +65,41 @@ type Filter struct {
 	Scope *Scope
 
 	At time.Time // Zero means now.
+}
+
+// Table is the table of a VRF that a router reports over BMP.
+type Table struct{ Router, RD string }
+
+// VRF is what tells that a route is in a VRF: one of its route targets, or the
+// table that it is in.
+type VRF struct {
+	Targets []string
+	Tables  []Table
+}
+
+func (v *VRF) condition(q *query) string {
+	either := make([]string, 0, 2)
+	if len(v.Targets) > 0 { // On a route of the global table they mean nothing.
+		either = append(either, "((rd != '' OR peer_rd != '') AND hasAny(route_targets, ["+q.list(v.Targets)+"]))")
+	}
+	if len(v.Tables) > 0 {
+		either = append(either, inTables(q, v.Tables))
+	}
+	if len(either) == 0 {
+		return "0"
+	}
+	return "(" + strings.Join(either, " OR ") + ")"
+}
+
+// inTables takes as many tables as there are routers, so like in skip they
+// travel as one value.
+func inTables(q *query, ts []Table) string {
+	list := make([]string, len(ts))
+	for i, t := range ts {
+		list[i] = "(" + literal(t.Router) + ", " + literal(t.RD) + ")"
+	}
+	return "(toString(router_name), toString(peer_rd)) IN (SELECT (w.1, w.2) FROM (SELECT arrayJoin(" +
+		q.arg("Array(Tuple(String, String))", raw("["+strings.Join(list, ",")+"]")) + ") AS w))"
 }
 
 // Comparison restricts a number, such as the MED.
@@ -126,6 +165,16 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 	eq("nlri", f.NLRI)
 	eq("rd", f.RD)
+	if f.AnyRD != "" {
+		p := q.str(f.AnyRD)
+		add("(rd = " + p + " OR peer_rd = " + p + ")")
+	}
+	if f.Global {
+		add("rd = ''", "peer_rd = ''")
+	}
+	if f.InVRF {
+		add("(family IN (" + q.list(vpnFamilies[:3]) + ") OR peer_rd != '')")
+	}
 	eq("collector", f.Collector)
 	eq("peer_id", f.PeerID)
 	eq("rib", f.RIB)
@@ -181,6 +230,9 @@ func (f *Filter) conditions(q *query) (key, content []string) {
 	}
 	if len(f.RouteTargets) > 0 {
 		has("hasAny(route_targets, [" + q.list(f.RouteTargets) + "])")
+	}
+	for i := range f.VRFs {
+		has(f.VRFs[i].condition(q))
 	}
 	for _, rts := range f.MoreTargets {
 		has("hasAny(route_targets, [" + q.list(rts) + "])")

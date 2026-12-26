@@ -199,6 +199,41 @@ func TestViewsAddPathAndVRF(t *testing.T) {
 	assert.Equal(t, "peer closed the session", rec.Reasons()[0])
 }
 
+// FRR numbers the VRFs that have no distinguisher, and names them only in the
+// Peer Up of their Loc-RIB.
+func TestNameOfVRF(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("r1"))
+	c := dial(t, st)
+	u, _ := update(0)
+	name := func(text string) gobmp.BMPInfoTLVInterface {
+		return gobmp.NewBMPInfoTLVString(gobmp.BMP_INIT_TLV_TYPE_VRF_TABLE_NAME, text)
+	}
+	for i, x := range []struct {
+		vrf       uint64
+		tlv, want string
+	}{
+		{5, "AS1050", "AS1050"},
+		{6, " a\"b\x00\xffc\n", "abc"},
+		{7, strings.Repeat("x", 300), strings.Repeat("x", 100)},
+		{0, "global", ""}, // Of the global table, which has no other name.
+	} {
+		own := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_LOCAL_RIB, 0, x.vrf, ip("0.0.0.0"), 65000, ip("10.0.0.9"), 0)
+		from := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_L3VPN, 0, x.vrf, ip("192.0.2.1"), 1050, ip("10.0.0.1"), 0)
+		send(t, c,
+			gobmp.NewBMPPeerUpNotification(*own, ip("0.0.0.0"), 0, 0, open("10.0.0.9", 0), open("10.0.0.9", 0), name(x.tlv)),
+			monitoring(t, own, u, nil),
+			// The table of a neighbor in the same VRF has no name of its own.
+			gobmp.NewBMPPeerUpNotification(*from, ip("192.0.2.2"), 179, 40000, open("10.0.0.9", 0), open("10.0.0.1", 0)),
+			monitoring(t, from, u, nil),
+		)
+		testbgp.Eventually(t, "routes", func() bool { return len(rec.All()) == 2*i+2 })
+		for _, r := range rec.All()[2*i:] {
+			assert.Equal(t, x.want, r.Peer.GetVrfName(), r.Peer.GetRib())
+		}
+	}
+}
+
 func TestLocRIBAndSessionLoss(t *testing.T) {
 	rec := &testbgp.Recorder{}
 	st := start(t, rec, lo("r"))

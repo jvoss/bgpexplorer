@@ -23,6 +23,10 @@ interface HeadProps {
 
 /** What the answer says about the routing tables, in the words of a label. */
 function tables({ family, nlri, rd, vrf }: Destination, of: Fleet | undefined): Tables {
+  if (of?.table !== undefined) {
+    const rds = of.paths.flatMap((p) => p.route.peer_rd ?? []);
+    return { family: "ipv4-unicast", nlri: "", global: false, peer_rds: [...new Set(rds)], tables: [of.table] };
+  }
   if (vrf !== undefined) return { family: "vpnv4", nlri: "", vrfs: [vrf], vrf_count: 1 };
   const peers = (of?.paths ?? []).map((p) => p.route.peer_rd);
   return {
@@ -134,13 +138,18 @@ export function Membership({ target, of, at }: Pick<HeadProps, "target" | "at"> 
             <span>
               VRF <Find q={term("vrf", tag.name)}>{tag.name}</Find>
             </span>
+          ) : of.table !== undefined ? (
+            <span>
+              VRF <Find q={term("vrf", of.table)}>{of.table}</Find>
+            </span>
           ) : (
             tag.name
           )}
         </p>
         {main?.customer !== undefined && main.customer !== "" && <p>Customer {main.customer}</p>}
         {tag.kind === "none" && <p>No VRF of the catalog imports its route targets.</p>}
-        {tag.kind === "reported" && <p>A router reports it in a VRF that the catalog does not know.</p>}
+        {tag.kind === "reported" && <p>Your routers report this VRF over BMP.</p>}
+        {of.table !== undefined && target.vrf === undefined && <p>The global table has no route to this address.</p>}
         {at !== undefined && main !== undefined && <p className="hint">By the VRFs of today.</p>}
       </div>
       {main !== undefined && (

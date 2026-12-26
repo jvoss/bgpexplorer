@@ -158,12 +158,13 @@ func (s *Server) settle(ctx context.Context, p auth.Principal) (auth.Principal, 
 func (s *Server) catalog(ctx context.Context) search.Lookup {
 	l := search.Catalog(ctx, s.meta)
 	if v := scoped(ctx); v != nil {
-		l.VRF = func(name string) ([]string, error) {
+		l.VRF = func(name string) (routestore.VRF, error) {
 			if x := v.vrf(name); x != nil {
-				return x.Import, nil
+				return routestore.VRF{Targets: x.Import}, nil
 			}
-			return nil, search.ErrUnknownVRF
+			return routestore.VRF{}, search.ErrUnknownVRF
 		}
+		l.Reported = nil
 	}
 	return l
 }

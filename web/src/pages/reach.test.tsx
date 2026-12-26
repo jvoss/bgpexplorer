@@ -223,3 +223,30 @@ test("the map shows as many sites as fit, and the rest when asked", () => {
   expect(fitting(Array.from({ length: 100 }, () => site(30)))).toBe(9);
   expect(fitting([])).toBe(0);
 });
+
+describe("VRFs that only routers know", () => {
+  const table = (name: string, routers = 1) => ({ name, prefix: "1.1.1.0/24", routers });
+  test("answer where the global table has nothing", async () => {
+    on("GET /routes/routers", { ...fleet(), table: "AS1050", tables: [table("AS1050")] });
+    await open("/reach?address=1.1.1.1");
+    const where = within(screen.getByRole("region", { name: "Routing table" }));
+    expect(where.getByRole("link", { name: "AS1050" })).toBeInTheDocument();
+    expect(where.getByText("The global table has no route to this address.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "In other VRFs" })).toBeNull();
+  });
+  test("are offered when there are several", async () => {
+    const none = { ...seven([gone], 0), paths: [], vrfs: [], vrf_count: 0 };
+    on("GET /routes/routers", { ...none, tables: [table("AS1050", 2), table("0:5 on r3")] });
+    await open("/reach?address=1.1.1.1");
+    expect(screen.getByRole("heading", { name: "Choose a VRF" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "0:5 on r3" })).toHaveAttribute(
+      "href",
+      "/reach?address=1.1.1.1&vrf=0%3A5+on+r3",
+    );
+  });
+  test("are listed beside the answer of the global table", async () => {
+    on("GET /routes/routers", { ...fleet(), tables: [table("AS1050")] });
+    await open("/reach?address=1.1.1.1");
+    expect(screen.getByRole("heading", { name: "The same address in other VRFs" })).toBeInTheDocument();
+  });
+});

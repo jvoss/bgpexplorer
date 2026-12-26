@@ -135,6 +135,11 @@ const maxHops = 16
 // destination in one routing table; each router then uses its own longest
 // match. Peers add routers that have no route and resolve next hops.
 func Build(routes []routestore.Route, peers []metastore.Peer) Result {
+	return BuildIn(routes, peers, func(p *metastore.Peer) bool { return p.VRFRD == "" })
+}
+
+// BuildIn does so for the table of a VRF. in tells which peers show that table.
+func BuildIn(routes []routestore.Route, peers []metastore.Peer, in func(*metastore.Peer) bool) Result {
 	nodes := map[string]*node{}
 	get := func(name, addr, collector string) *node {
 		if name == "" {
@@ -155,7 +160,7 @@ func Build(routes []routestore.Route, peers []metastore.Peer) Result {
 		n := get(p.RouterName, p.Router, p.Collector)
 		// A session that nobody watches any more says nothing about now.
 		n.Up = n.Up || p.LiveCopies > 0
-		if p.Synced && p.VRFRD == "" {
+		if p.Synced && in(p) {
 			switch p.RIB {
 			case "loc-rib":
 				n.decides = true

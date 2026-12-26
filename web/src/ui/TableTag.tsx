@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { term } from "../lib/scope";
 import { Icon, type IconName } from "./Icon";
 import { Find } from "./route";
@@ -10,6 +11,8 @@ export interface Tables {
   /** Of a peer that is a VRF, as routers report over BMP. */
   peer_rd?: string | undefined;
   peer_rds?: string[];
+  /** What those VRFs are called. */
+  tables?: string[];
   global?: boolean;
   vrfs?: string[];
   /** Missing when the answer cannot know. */
@@ -23,6 +26,8 @@ export interface Tag {
   /** How many more VRFs import it, and those with a name. */
   more?: number;
   others?: string[];
+  /** Names of VRFs that routers report. */
+  tables?: string[];
 }
 
 const LAYER2: Record<string, string> = { "l2vpn-evpn": "EVPN", "l2vpn-vpls": "VPLS" };
@@ -39,7 +44,11 @@ export function tablesOf(r: Tables): Tag[] {
     const more = (r.vrf_count ?? 1) - 1;
     return [...global, { kind: "vrf", name: first, ...at, ...(more > 0 && { more, others }) }];
   }
-  if (unicast) return reported.length === 0 ? global : [...global, { kind: "reported", name: "VRF", ...at }];
+  if (unicast) {
+    const tables = r.tables ?? [];
+    if (reported.length + tables.length === 0) return global;
+    return [...global, { kind: "reported", name: "VRF", ...at, ...(tables.length > 0 && { tables }) }];
+  }
   if (r.vrf_count === undefined) return [{ kind: "vpn", name: "VPN", ...at }];
   const layer2 = LAYER2[r.family];
   return layer2 === undefined || r.nlri.startsWith("[5]")
@@ -50,7 +59,7 @@ export function tablesOf(r: Tables): Tag[] {
 const LOOKS: Record<Tag["kind"], { icon: IconName; title: string }> = {
   global: { icon: "globe", title: "The table of the internet, outside every VPN" },
   vrf: { icon: "vrf", title: "This VRF of the catalog imports the route" },
-  reported: { icon: "vrf", title: "A router reports it in a VRF. The catalog does not know which" },
+  reported: { icon: "vrf", title: "Routers report it in this VRF, over BMP" },
   none: { icon: "warning", title: "No VRF of the catalog imports its route targets." },
   l2: { icon: "network", title: "It belongs to a bridge domain, not to a VRF" },
   vpn: { icon: "vrf", title: "Inside a VPN. This list does not say in which VRF" },
@@ -76,7 +85,14 @@ export function TableTag({ of, link = true, large = false }: TableTagProps) {
                 VRF <strong>{link ? <Find q={term("vrf", t.name)}>{t.name}</Find> : t.name}</strong>
               </>
             ) : (
-              t.name
+              <>
+                {t.name}
+                {t.tables?.map((name, i) => (
+                  <Fragment key={name}>
+                    {i > 0 && ","} <strong>{link ? <Find q={term("vrf", name)}>{name}</Find> : name}</strong>
+                  </Fragment>
+                ))}
+              </>
             )}
           </span>
           {t.more !== undefined && <More count={t.more} names={t.others ?? []} />}

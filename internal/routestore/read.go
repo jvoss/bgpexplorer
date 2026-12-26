@@ -151,8 +151,9 @@ func (s *Store) Routes(ctx context.Context, f *Filter, after string, limit int) 
 	if f.Match == MatchLongest {
 		// A VRF imports into one table whatever the family or distinguisher, so
 		// with route targets the longest match is taken across all of them.
-		table := "PARTITION BY family, rd"
-		if len(f.RouteTargets) > 0 {
+		// Otherwise a VRF that a router reports is a table of its own.
+		table := "PARTITION BY family, rd, " + ownTable
+		if len(f.RouteTargets)+len(f.VRFs) > 0 {
 			table = ""
 		}
 		sql = "SELECT * EXCEPT best FROM (SELECT *, max(prefix_len) OVER (" + table + ") AS best FROM (" + sql + ")) WHERE prefix_len = best"

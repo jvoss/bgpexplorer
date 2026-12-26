@@ -208,6 +208,21 @@ router bgp 64500
   bmp monitor ipv4 unicast loc-rib
 ```
 
+`bmp import-vrf-view NAME` under the targets adds the table of a VRF. FRRouting
+leaves out the next hop of IPv4 routes that it learned over IPv6 (RFC 8950), so
+none is shown. Its development version has that fixed.
+
+### VRFs over BMP
+
+A VRF needs no route targets and no entry under "VRFs" to be found. Its name
+comes with the Loc-RIB, so turn that on for each VRF. FRRouting sends it from
+version 10.0. Then `vrf:NAME` searches it on every router that has a VRF of this
+name. Without a name, the distinguisher stands in. One like `0:5` is a number
+that the router made up, so it appears as `0:5 on ROUTER`.
+
+An address is looked up in the global table first. If that has no route and one
+VRF does, the answer is about this VRF and says so. If several do, you choose.
+
 ## Peers
 
 First [connect a collector](INSTALL.md#collectors), under "Collectors". It has the AS

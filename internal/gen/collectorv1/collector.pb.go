@@ -789,8 +789,9 @@ type Peer struct {
 	SessionId     uint64                 `protobuf:"varint,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"` // Unix nanoseconds when the session established.
 	LocalAsn      uint32                 `protobuf:"varint,11,opt,name=local_asn,json=localAsn,proto3" json:"local_asn,omitempty"`
 	Families      []string               `protobuf:"bytes,12,rep,name=families,proto3" json:"families,omitempty"`
-	Addresses     []string               `protobuf:"bytes,13,rep,name=addresses,proto3" json:"addresses,omitempty"` // Other addresses of the router, such as loopbacks.
-	Location      string                 `protobuf:"bytes,14,opt,name=location,proto3" json:"location,omitempty"`   // Where the router stands, from the configuration.
+	Addresses     []string               `protobuf:"bytes,13,rep,name=addresses,proto3" json:"addresses,omitempty"`            // Other addresses of the router, such as loopbacks.
+	Location      string                 `protobuf:"bytes,14,opt,name=location,proto3" json:"location,omitempty"`              // Where the router stands, from the configuration.
+	VrfName       string                 `protobuf:"bytes,15,opt,name=vrf_name,json=vrfName,proto3" json:"vrf_name,omitempty"` // What the router calls the VRF behind distinguisher.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -919,6 +920,13 @@ func (x *Peer) GetAddresses() []string {
 func (x *Peer) GetLocation() string {
 	if x != nil {
 		return x.Location
+	}
+	return ""
+}
+
+func (x *Peer) GetVrfName() string {
+	if x != nil {
+		return x.VrfName
 	}
 	return ""
 }
@@ -1893,7 +1901,7 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"attributes\x18\x04 \x03(\v2\x18.collector.v1.AttributesR\n" +
 	"attributes\x12+\n" +
 	"\x06routes\x18\x05 \x03(\v2\x13.collector.v1.RouteR\x06routes\x121\n" +
-	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\xf4\x02\n" +
+	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\x8f\x03\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
@@ -1911,7 +1919,8 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"\tlocal_asn\x18\v \x01(\rR\blocalAsn\x12\x1a\n" +
 	"\bfamilies\x18\f \x03(\tR\bfamilies\x12\x1c\n" +
 	"\taddresses\x18\r \x03(\tR\taddresses\x12\x1a\n" +
-	"\blocation\x18\x0e \x01(\tR\blocation\"\xb3\x02\n" +
+	"\blocation\x18\x0e \x01(\tR\blocation\x12\x19\n" +
+	"\bvrf_name\x18\x0f \x01(\tR\avrfName\"\xb3\x02\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\rR\x04peer\x12\x1e\n" +
 	"\n" +

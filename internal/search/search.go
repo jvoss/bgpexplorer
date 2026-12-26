@@ -44,20 +44,16 @@ var ErrUnknownLocation = errors.New("unknown location")
 
 // Lookup resolves the names a query may use.
 type Lookup struct {
-	VRF      func(name string) ([]string, error) // Import targets.
+	VRF      func(name string) (routestore.VRF, error)
+	Reported func() (bool, error)                // Whether routers report VRFs over BMP.
 	Location func(name string) ([]string, error) // Addresses of the routers there.
 }
 
 // Catalog looks names up in the metadata store.
 func Catalog(ctx context.Context, m *metastore.Store) Lookup {
 	return Lookup{
-		VRF: func(name string) ([]string, error) {
-			v, err := m.VRFByName(ctx, name)
-			if errors.Is(err, metastore.ErrNotFound) {
-				return nil, ErrUnknownVRF
-			}
-			return v.Import, err
-		},
+		VRF:      func(name string) (routestore.VRF, error) { return FindVRF(ctx, m, name) },
+		Reported: func() (bool, error) { return m.AnyTables(ctx) },
 		Location: func(name string) ([]string, error) {
 			rs, err := m.RoutersAt(ctx, name)
 			if err == nil && len(rs) == 0 {
@@ -66,6 +62,28 @@ func Catalog(ctx context.Context, m *metastore.Store) Lookup {
 			return rs, err
 		},
 	}
+}
+
+// FindVRF looks for a VRF in the catalog, and among those that routers report.
+// One name means one VRF.
+func FindVRF(ctx context.Context, m *metastore.Store, name string) (routestore.VRF, error) {
+	v, err := m.VRFByName(ctx, name)
+	unknown := errors.Is(err, metastore.ErrNotFound)
+	if err != nil && !unknown {
+		return routestore.VRF{}, fmt.Errorf("find VRF: %w", err)
+	}
+	ts, err := m.TablesNamed(ctx, name)
+	if err != nil {
+		return routestore.VRF{}, fmt.Errorf("find reported VRF: %w", err)
+	}
+	if unknown && len(ts) == 0 {
+		return routestore.VRF{}, ErrUnknownVRF
+	}
+	out := routestore.VRF{Targets: v.Import}
+	for _, t := range ts {
+		out.Tables = append(out.Tables, routestore.Table(t))
+	}
+	return out, nil
 }
 
 var (
@@ -122,8 +140,8 @@ func Parse(text string, names Lookup) (*routestore.Filter, error) {
 			continue
 		}
 		if key == "table" {
-			if tables, ok = tableFamilies[strings.ToLower(value)]; !ok {
-				return nil, bad("%q is not a table. Use global, vpn or evpn.", value)
+			if tables, err = table(f, strings.ToLower(value), names); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -141,6 +159,27 @@ var tableFamilies = map[string][]string{
 	"global": {"ipv4-unicast", "ipv6-unicast", "ipv4-labeled", "ipv6-labeled"},
 	"vpn":    {"vpnv4", "vpnv6", "l2vpn-evpn"}, // EVPN carries IP prefixes of VRFs too.
 	"evpn":   {"l2vpn-evpn", "l2vpn-vpls"},
+}
+
+// table picks a kind of table and returns its families. Without any, they do
+// not tell.
+func table(f *routestore.Filter, name string, names Lookup) ([]string, error) {
+	families, ok := tableFamilies[name]
+	if !ok {
+		return nil, bad("%q is not a table. Use global, vpn or evpn.", name)
+	}
+	f.Global = name == "global"
+	if name != "vpn" || names.Reported == nil {
+		return families, nil
+	}
+	// Routers report VRFs in the families of the global table. To look there is
+	// slow, so only where there are any.
+	some, err := names.Reported()
+	if err != nil || !some {
+		return families, err
+	}
+	f.InVRF = true
+	return nil, nil
 }
 
 func limit(f *routestore.Filter, tables []string) error {
@@ -207,18 +246,22 @@ func withTargets(f *routestore.Filter, rts []string) {
 	f.MoreTargets = append(f.MoreTargets, rts)
 }
 
-func inVRF(f *routestore.Filter, name string, vrf func(string) ([]string, error)) error {
-	rts, err := vrf(name)
+func inVRF(f *routestore.Filter, name string, vrf func(string) (routestore.VRF, error)) error {
+	v, err := vrf(name)
 	if errors.Is(err, ErrUnknownVRF) {
-		return bad("There is no VRF named %q in the catalog.", name)
+		return bad("There is no VRF named %q.", name)
 	}
 	if err != nil {
 		return err
 	}
-	if len(rts) == 0 {
+	switch {
+	case len(v.Tables) > 0:
+		f.VRFs = append(f.VRFs, v)
+	case len(v.Targets) == 0:
 		return bad("VRF %q has no import route targets.", name)
+	default:
+		withTargets(f, v.Targets)
 	}
-	withTargets(f, rts)
 	return nil
 }
 
@@ -313,7 +356,7 @@ var keys = map[string]setter{
 		if err != nil {
 			return bad("%q is not a route distinguisher. Use a form like 65000:100 or 10.0.0.1:100.", v)
 		}
-		f.RD = rd
+		f.AnyRD = rd
 		return nil
 	},
 	"vrf":       nil, // Handled by inVRF, which needs the catalog.

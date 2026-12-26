@@ -37,6 +37,8 @@ ip link add h1 type dummy; ip link set h1 master br10; ip link set h1 up
 bridge fdb add 00:50:56:aa:bb:01 dev h1 master static
 ip link add br50 type bridge; ip link set br50 master RED; ip link set br50 up
 ip link add vx50 type vxlan id 50001 local 10.255.0.1 dstport 4789 nolearning; ip link set vx50 master br50; ip link set vx50 up
+ip link add AS1050 type vrf table 1050; ip link set AS1050 up
+ip link add lite type dummy; ip link set lite master AS1050; ip addr add 10.5.0.1/24 dev lite; ip link set lite up
 `
 
 const config = `frr defaults traditional
@@ -78,6 +80,7 @@ router bgp 65000
  bmp targets explorer
   bmp monitor ipv4 unicast loc-rib
   bmp monitor ipv6 unicast loc-rib
+  bmp import-vrf-view AS1050
   bmp connect BMPHOST port BMPPORT min-retry 100 max-retry 500
  exit
 exit
@@ -103,6 +106,13 @@ router bgp 65000 vrf RED
  address-family l2vpn evpn
   advertise ipv4 unicast
   advertise ipv6 unicast
+ exit-address-family
+exit
+router bgp 65000 vrf AS1050
+ bgp router-id 10.5.0.1
+ no bgp network import-check
+ address-family ipv4 unicast
+  network 1.1.1.0/24
  exit-address-family
 exit
 route-map MARK permit 10
@@ -218,6 +228,13 @@ func TestFRR(t *testing.T) {
 	assert.Contains(t, mac.Attrs.GetRouteTargets(), "65000:10010")
 
 	assert.Equal(t, "loc-rib", find("bmp", "ipv4-unicast", "203.0.113.0/24").Peer.GetRib())
+
+	// A VRF without a distinguisher or route targets has a number that FRRouting
+	// made up, and its name.
+	testbgp.Eventually(t, "route of a plain VRF", func() bool { return find("bmp", "ipv4-unicast", "1.1.1.0/24") != nil })
+	lite := find("bmp", "ipv4-unicast", "1.1.1.0/24")
+	assert.Regexp(t, `^0:\d+$`, lite.Peer.GetDistinguisher())
+	assert.Equal(t, "AS1050", lite.Peer.GetVrfName())
 
 	docker(t, "exec", id, "vtysh", "-c", "configure terminal", "-c", "router bgp 65000", "-c", "address-family ipv4 unicast", "-c", "no network 203.0.113.0/24")
 	testbgp.Eventually(t, "withdrawal", func() bool { _, ok := rec.Find("ipv4-unicast", "", "203.0.113.0/24", true); return ok })

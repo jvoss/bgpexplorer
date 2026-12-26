@@ -105,6 +105,15 @@ func (s *Server) suggest(ctx context.Context, in *suggestIn) (*out[list[Suggesti
 		for i := range vs {
 			found = append(found, Suggestion{searchTerm("vrf", vs[i].Name), "vrf", vs[i].Name, vs[i].Customer})
 		}
+		ts, err := s.meta.FindTables(ctx, value, in.Limit)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		for n, i := len(vs), 0; i < len(ts) && n < in.Limit; i++ {
+			if !slices.ContainsFunc(vs, func(v metastore.VRF) bool { return strings.EqualFold(v.Name, ts[i].Name) }) {
+				found, n = append(found, Suggestion{searchTerm("vrf", ts[i].Name), "vrf", ts[i].Name, "Reported by " + routers(metastore.Place{Routers: ts[i].Routers})}), n+1
+			}
+		}
 	}
 	if !chosen || key == "location" {
 		ls, err := s.meta.FindLocations(ctx, value, in.Limit)

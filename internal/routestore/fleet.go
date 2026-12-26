@@ -26,9 +26,14 @@ type DestinationSummary struct {
 	Targets     []string  `ch:"vpn_rts" json:"-"`
 	Global      bool      `ch:"in_global" json:"global" doc:"Whether some router has it in the global table"`
 	PeerRDs     []string  `ch:"peer_rds" json:"peer_rds" doc:"Distinguishers of VRFs that routers report over BMP and that have it, at most three"`
+	Reported    []string  `ch:"reported" json:"-"` // Router and distinguisher of some of these VRFs.
 	NextHopList []string  `ch:"hops" json:"next_hops" doc:"The first next hops, at most three"`
 	ChangedAt   time.Time `ch:"last_change" json:"changed_at"`
 }
+
+// ownTable tells the VRFs that routers report from each other and from the
+// global table. A distinguisher can be a number that only its router knows.
+const ownTable = "if(peer_rd = '', '', concat(toString(router_name), ' ', toString(peer_rd)))"
 
 const groupKey = "family, prefix_addr, prefix_len, nlri, rd"
 
@@ -50,7 +55,11 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 		}
 		page = fmt.Sprintf(" AND (%s) > (%s, toIPv6(%s), %s, %s, %s)", groupKey, q.str(c.Family), q.str(c.Addr), q.arg("UInt8", c.Len), q.str(c.NLRI), q.str(c.RD))
 	}
-	keys, err := s.state(ctx, q, f, groupKey)
+	columns := groupKey
+	if f.Match == MatchLongest {
+		columns += ", router_name, peer_rd"
+	}
+	keys, err := s.state(ctx, q, f, columns)
 	if err != nil {
 		return nil, "", err
 	}
@@ -61,14 +70,15 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	// In the order of the key, ClickHouse stops reading when the page is full.
 	pick := fmt.Sprintf("SELECT DISTINCT %[1]s FROM (%[2]s) WHERE 1%[3]s ORDER BY %[1]s LIMIT %[4]d", groupKey, keys, page, limit+1)
 	if f.Match == MatchLongest {
-		pick = fmt.Sprintf("SELECT * FROM (SELECT DISTINCT %[1]s FROM (%[2]s) WHERE 1%[3]s QUALIFY prefix_len = max(prefix_len) OVER (PARTITION BY family, rd)) ORDER BY %[1]s LIMIT %[4]d", groupKey, keys, page, limit+1)
+		pick = fmt.Sprintf("SELECT * FROM (SELECT DISTINCT %[1]s FROM (SELECT *, max(prefix_len) OVER (PARTITION BY family, rd, %[5]s) AS best FROM (%[2]s)) WHERE prefix_len = best%[3]s) ORDER BY %[1]s LIMIT %[4]d", groupKey, keys, page, limit+1, ownTable)
 	}
 	sql := fmt.Sprintf(`SELECT %[1]s, uniqExact(router_name) AS routers, count() AS paths, topK(3)(as_path) AS as_paths, uniqExact(as_path) AS as_path_n,
 		uniqExact(next_hop) AS next_hops, arraySort(groupUniqArrayIf(5)(origin_as, origin_as != 0)) AS origins,
 		arraySort(groupUniqArrayArray(10)(route_targets)) AS rts, max(changed_at) AS last_change,
 		arraySort(groupUniqArrayArrayIf(10000)(route_targets, rd != '' OR peer_rd != '')) AS vpn_rts,
 		countIf(rd = '' AND peer_rd = '') > 0 AS in_global,
-		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops,
+		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds,
+		groupUniqArrayIf(1000)(concat(toString(router_name), '\n', toString(peer_rd)), peer_rd != '') AS reported, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops,
 		uniqExactIf(%[4]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used
 		FROM (SELECT *, max(rib = 'loc-rib') OVER (PARTITION BY %[1]s, router_name) AS decides,
 			uniqExactIf((%[4]s, next_hop), source = 'bgp') OVER (PARTITION BY %[1]s, router_name) AS offers FROM (%[2]s) WHERE (%[1]s) IN (%[3]s))

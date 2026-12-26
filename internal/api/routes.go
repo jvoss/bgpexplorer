@@ -80,14 +80,6 @@ func (s *Server) filter(ctx context.Context, in *QueryInput) (*routestore.Filter
 	return f, nil
 }
 
-func (s *Server) vrfByName(ctx context.Context, name string) (metastore.VRF, error) {
-	v, err := s.meta.VRFByName(ctx, name)
-	if errors.Is(err, metastore.ErrNotFound) {
-		return v, search.ErrUnknownVRF
-	}
-	return v, err
-}
-
 // related returns the catalog entries that the routes' targets belong to.
 func (s *Server) related(ctx context.Context, rs []routestore.Route) ([]metastore.VRF, error) {
 	seen, rts := map[string]bool{}, []string{}
@@ -197,6 +189,7 @@ type Destination struct {
 	Family     string   `json:"family"`
 	NLRI       string   `json:"nlri"`
 	Prefix     string   `json:"prefix,omitempty"`
+	Table      string   `json:"table,omitempty" doc:"The VRF, as routers report it over BMP. Empty for the global table and for VPN routes"`
 	RDs        []string `json:"rds" doc:"Route distinguishers of the paths"`
 	Paths      []Path   `json:"paths"`
 	Origins    []Origin `json:"origins"`
@@ -261,7 +254,7 @@ const maxPaths = 1000
 
 type lookupIn struct {
 	Address string    `query:"address" required:"true" maxLength:"64" doc:"IP address or prefix"`
-	VRF     string    `query:"vrf" maxLength:"100" doc:"Look only in this VRF of the catalog"`
+	VRF     string    `query:"vrf" maxLength:"300" doc:"Look only in this VRF, of the catalog or as routers report it"`
 	Router  string    `query:"router" maxLength:"100" doc:"Look only at what this router announced"`
 	At      time.Time `query:"at"`
 }
@@ -273,17 +266,14 @@ func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destinatio
 	}
 	f.At, f.Router = in.At, in.Router
 	if in.VRF != "" {
-		v, err := s.vrfByName(ctx, in.VRF)
+		v, err := s.catalog(ctx).VRF(in.VRF)
 		if errors.Is(err, search.ErrUnknownVRF) {
-			return nil, huma.Error404NotFound("There is no VRF with this name in the catalog.")
+			return nil, huma.Error404NotFound("There is no VRF with this name.")
 		}
 		if err != nil {
 			return nil, s.failure(ctx, err)
 		}
-		if len(v.Import) == 0 {
-			return items([]Destination{}), nil // A VRF that imports nothing has no routes.
-		}
-		f.RouteTargets = v.Import
+		f.VRFs = []routestore.VRF{v} // One that imports nothing has no routes.
 	}
 	if err := s.once(ctx, f, in.At, false); err != nil {
 		return nil, s.failure(ctx, err)
@@ -296,19 +286,23 @@ func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destinatio
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	return items(s.destinations(rs, vrfs, in.VRF != "")), nil
+	names, err := s.tableNames(ctx, rs)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	return items(s.destinations(rs, vrfs, names, in.VRF != "")), nil
 }
 
 // destinations groups paths by routing table entry. Inside a VRF, routes with
 // different distinguishers compete for the same entry.
-func (s *Server) destinations(rs []routestore.Route, vrfs []metastore.VRF, merge bool) []Destination {
-	type key struct{ family, rd, nlri string }
+func (s *Server) destinations(rs []routestore.Route, vrfs []metastore.VRF, names tableNames, merge bool) []Destination {
+	type key struct{ family, rd, nlri, table string }
 	groups := map[key][]routestore.Route{}
 	var keys []key
 	for i := range rs {
-		k := key{rs[i].Family, rs[i].RD, rs[i].NLRI}
+		k := key{rs[i].Family, rs[i].RD, rs[i].NLRI, names.of(&rs[i])}
 		if merge {
-			k = key{rs[i].Family, "", rs[i].Prefix}
+			k = key{rs[i].Family, "", rs[i].Prefix, ""}
 		}
 		if _, ok := groups[k]; !ok {
 			keys = append(keys, k)
@@ -316,11 +310,13 @@ func (s *Server) destinations(rs []routestore.Route, vrfs []metastore.VRF, merge
 		groups[k] = append(groups[k], rs[i])
 	}
 	slices.SortFunc(keys, func(a, b key) int {
-		return cmp.Or(cmp.Compare(a.family, b.family), cmp.Compare(a.rd, b.rd), cmp.Compare(a.nlri, b.nlri))
+		return cmp.Or(cmp.Compare(a.family, b.family), cmp.Compare(a.rd, b.rd), cmp.Compare(a.nlri, b.nlri), cmp.Compare(a.table, b.table))
 	})
 	ds := make([]Destination, 0, len(keys))
 	for _, k := range keys {
-		ds = append(ds, s.destination(groups[k], vrfs))
+		d := s.destination(groups[k], vrfs)
+		d.Table = names.of(&groups[k][0])
+		ds = append(ds, d)
 	}
 	return ds
 }
@@ -514,7 +510,7 @@ func (s *Server) diff(ctx context.Context, in *diffIn) (*out[list[routestore.Cha
 // ViewsInput names a destination in one routing table.
 type ViewsInput struct {
 	Address  string    `query:"address" maxLength:"64" doc:"IP address or prefix. Each router uses its own longest match"`
-	VRF      string    `query:"vrf" maxLength:"100" doc:"Look in this VRF of the catalog instead of the global table"`
+	VRF      string    `query:"vrf" maxLength:"300" doc:"Look in this VRF, of the catalog or as routers report it. Without it, the global table goes first, and then the only VRF that routers report with the address"`
 	Location string    `query:"location" maxLength:"100" doc:"Only the routers at this location"`
 	Family   string    `query:"family" maxLength:"40" doc:"With nlri: compare one exact route instead of an address"`
 	NLRI     string    `query:"nlri" maxLength:"400"`
@@ -528,18 +524,19 @@ var (
 )
 
 func (s *Server) routerViews(ctx context.Context, in *ViewsInput) (*out[FleetOut], error) {
-	res, err := s.views(ctx, in)
+	res, at, err := s.views(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	f := res.Fleet()
-	if err := s.answer(ctx, in, &f); err != nil {
+	if err := s.answer(ctx, in, at, &f); err != nil {
 		return nil, s.failure(ctx, err)
 	}
 	o, err := s.fleetOut(ctx, res, &f)
 	if err != nil {
 		return nil, err
 	}
+	o.Table, o.Tables = at.name, at.others
 	return &out[FleetOut]{*o}, nil
 }
 
@@ -550,7 +547,7 @@ type compareIn struct {
 }
 
 func (s *Server) compareRouters(ctx context.Context, in *compareIn) (*out[perspective.Comparison], error) {
-	res, err := s.views(ctx, &in.ViewsInput)
+	res, _, err := s.views(ctx, &in.ViewsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +576,7 @@ type viewIn struct {
 }
 
 func (s *Server) routerView(ctx context.Context, in *viewIn) (*out[perspective.View], error) {
-	res, err := s.views(ctx, &in.ViewsInput)
+	res, _, err := s.views(ctx, &in.ViewsInput)
 	if err != nil {
 		return nil, err
 	}
@@ -597,25 +594,26 @@ func (s *Server) routerView(ctx context.Context, in *viewIn) (*out[perspective.V
 	return nil, huma.Error404NotFound("No router has this name.")
 }
 
-func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result, error) {
+func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result, *whichTable, error) {
 	f, err := s.viewFilter(ctx, in)
 	if err != nil {
-		return nil, s.fail(ctx, err)
+		return nil, nil, s.fail(ctx, err)
 	}
 	f.At = in.At
 	if err := s.once(ctx, f, in.At, false); err != nil {
-		return nil, s.failure(ctx, err)
+		return nil, nil, s.failure(ctx, err)
 	}
 	const enough = 200000 // Covering routes times views, for a few thousand routers.
 	rs, more, err := s.routes.Routes(ctx, f, "", enough)
 	if err != nil {
-		return nil, s.failure(ctx, err)
+		return nil, nil, s.failure(ctx, err)
 	}
 	if more != "" { // A partial answer would blame routers for routes that were left out.
-		return nil, huma.Error422UnprocessableEntity("Too many routes cover this destination. Name an exact route.")
+		return nil, nil, huma.Error422UnprocessableEntity("Too many routes cover this destination. Name an exact route.")
 	}
-	if in.NLRI == "" && in.VRF == "" { // A monitored VRF table is not the global one.
-		rs = slices.DeleteFunc(rs, func(r routestore.Route) bool { return r.PeerRD != "" })
+	rs, at, err := s.whichTable(ctx, in, f, rs)
+	if err != nil {
+		return nil, nil, s.failure(ctx, err)
 	}
 	var ps []metastore.Peer
 	if in.At.IsZero() {
@@ -624,13 +622,11 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 		ps, err = s.meta.PeersAt(ctx, in.At)
 	}
 	if err != nil {
-		return nil, s.failure(ctx, err)
+		return nil, nil, s.failure(ctx, err)
 	}
 	// Only routers that exchange this kind of route can lack one.
-	ps = slices.DeleteFunc(ps, func(p metastore.Peer) bool {
-		return len(p.Families) > 0 && !slices.ContainsFunc(p.Families, func(x string) bool { return slices.Contains(f.Families, x) })
-	})
-	res := perspective.Build(rs, ps)
+	ps = slices.DeleteFunc(ps, func(p metastore.Peer) bool { return !at.concerns(&p, f.Families) })
+	res := perspective.BuildIn(rs, ps, at.shows)
 	// Of a VPN, limited callers learn only about the routers that carry it,
 	// and not from an error either whether a location exists.
 	if v := scoped(ctx); v != nil && (!v.rule.Global || in.VRF != "") {
@@ -638,10 +634,10 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 	}
 	if in.Location != "" {
 		if res.At(in.Location); len(res.Routers) == 0 {
-			return nil, huma.Error422UnprocessableEntity("No router that carries this kind of route is at this location.")
+			return nil, nil, huma.Error422UnprocessableEntity("No router that carries this kind of route is at this location.")
 		}
 	}
-	return &res, nil
+	return &res, at, nil
 }
 
 type destinationsIn struct {
@@ -748,10 +744,16 @@ func (s *Server) anyViewFilter(ctx context.Context, in *ViewsInput) (*routestore
 	if in.VRF == "" {
 		return f, nil
 	}
-	v, err := s.vrfByName(ctx, in.VRF)
-	if errors.Is(err, search.ErrUnknownVRF) || err == nil && len(v.Import) == 0 {
-		return nil, huma.Error404NotFound("The catalog has no VRF with this name that imports routes.")
+	v, err := s.catalog(ctx).VRF(in.VRF)
+	if errors.Is(err, search.ErrUnknownVRF) || err == nil && len(v.Targets)+len(v.Tables) == 0 {
+		return nil, huma.Error404NotFound("There is no VRF with this name that imports routes or that a router reports.")
 	}
-	f.Families, f.RouteTargets = vpnTables, v.Import
+	f.Families, f.VRFs = nil, []routestore.VRF{v}
+	if len(v.Targets) > 0 {
+		f.Families = vpnTables
+	}
+	if len(v.Tables) > 0 {
+		f.Families = slices.Concat(f.Families, want)
+	}
 	return f, err
 }
