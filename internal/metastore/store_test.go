@@ -487,3 +487,56 @@ func TestWhatALostSessionCosts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{3, 1, 0}, []int{rs[0].Sessions, rs[0].Down, rs[0].Lost}, "the other collector still sees it")
 }
+
+// Whoever changes a router can say that a session is gone for good.
+func TestRemovedSessions(t *testing.T) {
+	s, ctx := testdb.Meta(t), t.Context()
+	require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	p := map[string]*metastore.Peer{}
+	for _, id := range []string{"up", "old", "older", "busy"} {
+		p[id] = &metastore.Peer{Collector: "c1", ID: id, Source: "bmp", Router: "10.0.0.1", RouterName: "r1", Address: id, Families: []string{}, Since: time.Now(), SessionID: 1}
+		require.NoError(t, s.PeerUp(ctx, p[id]))
+	}
+	for _, id := range []string{"old", "older", "busy"} {
+		require.NoError(t, s.PeerDown(ctx, p[id], time.Now(), "gone"))
+	}
+	busy := metastore.Sweep{Collector: "c1", PeerID: "busy", Before: 2, Seq: 1}
+	require.NoError(t, s.QueueSweep(ctx, &busy, false))
+	_, err := s.RecordAnomalies(ctx, []metastore.Anomaly{
+		{Fingerprint: "a", Kind: "session-down", Severity: "critical", Title: "old", Collector: "c1", PeerID: "old", LastSeen: time.Now()},
+		{Fingerprint: "b", Kind: "session-down", Severity: "critical", Title: "older", Collector: "c1", PeerID: "older", LastSeen: time.Now()},
+	})
+	require.NoError(t, err)
+	remove := func(router, id string) int {
+		t.Helper()
+		n, err := s.RemovePeers(ctx, router, "c1", id, "ann")
+		require.NoError(t, err)
+		return n
+	}
+	left := func() (ids []string) {
+		t.Helper()
+		ps, err := s.PeersOf(ctx, "r1")
+		require.NoError(t, err)
+		for i := range ps {
+			ids = append(ids, ps[i].ID)
+		}
+		return ids
+	}
+	assert.Zero(t, remove("r1", "up"), "it works")
+	assert.Zero(t, remove("r2", "old"), "of another router")
+	assert.Equal(t, 1, remove("r1", "old"))
+	assert.ElementsMatch(t, []string{"up", "older", "busy"}, left())
+	open, err := s.Anomalies(ctx, metastore.AnomalyFilter{Status: "open", Limit: 9})
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, "older", open[0].Title)
+
+	assert.Equal(t, 1, remove("r1", ""), "all but the one whose routes are still being withdrawn")
+	assert.ElementsMatch(t, []string{"up", "busy"}, left())
+	require.NoError(t, s.SweepsDone(ctx, []metastore.Sweep{busy}))
+	assert.Equal(t, 1, remove("r1", ""))
+
+	p["old"].SessionID = 2
+	require.NoError(t, s.PeerUp(ctx, p["old"]))
+	assert.ElementsMatch(t, []string{"up", "old"}, left(), "the router reports it again")
+}

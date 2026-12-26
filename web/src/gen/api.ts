@@ -130,7 +130,31 @@ export interface paths {
         get: operations["alert-log"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear alerts from the log for everybody. Destinations are not told
+         * @description Requires the operator role.
+         */
+        delete: operations["clear-alerts"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/log/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear one entry of the log with all alerts that it stands for
+         * @description Requires the operator role.
+         */
+        delete: operations["clear-alert"];
         options?: never;
         head?: never;
         patch?: never;
@@ -195,7 +219,7 @@ export interface paths {
         put: operations["update-alert-rule"];
         post?: never;
         /**
-         * Delete an alert rule
+         * Delete an alert rule. What it opened at a destination that keeps track is closed there
          * @description Requires the operator role.
          */
         delete: operations["delete-alert-rule"];
@@ -1660,7 +1684,11 @@ export interface paths {
         get: operations["peers"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Forget sessions of a router that are down. They come back if the router reports them again
+         * @description Requires the operator role.
+         */
+        delete: operations["remove-peers"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2553,6 +2581,10 @@ export interface components {
             time: string;
             /** Format: int64 */
             withdraws: number;
+        };
+        Cleared: {
+            /** Format: int64 */
+            cleared: number;
         };
         CollectorInfo: {
             /** Format: int64 */
@@ -4229,6 +4261,10 @@ export interface components {
             prefix: string;
             trust_anchor?: string;
         };
+        Removed: {
+            /** Format: int64 */
+            removed: number;
+        };
         "Reset-passwordRequest": {
             password: string;
             /** @description Also revoke the personal API keys of the account. Otherwise they keep working */
@@ -4422,7 +4458,7 @@ export interface components {
             monitors?: number[];
             /** @description Search terms, for route events */
             query?: string;
-            /** @description Router names, for session events */
+            /** @description Router names, for session and route events */
             routers?: string[];
         };
         "Set-collector-joiningRequest": {
@@ -5357,6 +5393,8 @@ export interface operations {
     "alert-log": {
         parameters: {
             query?: {
+                /** @description Only those of the rule with this ID, which may be deleted */
+                rule?: number;
                 /** @description Continue below this ID */
                 before?: number;
                 limit?: number;
@@ -5375,6 +5413,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ListAlertLogEntry"];
                 };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "clear-alerts": {
+        parameters: {
+            query: {
+                /** @description The ID of the newest alert to clear. Later ones stay */
+                until: number;
+                /** @description Only those of the rule with this ID, which may be deleted */
+                rule?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cleared"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "clear-alert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Unauthorized */
             401: {
@@ -5688,7 +5861,10 @@ export interface operations {
     };
     "delete-alert-rule": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also clear its alerts from the log */
+                clear?: boolean;
+            };
             header?: never;
             path: {
                 id: number;
@@ -11430,6 +11606,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListPeerInfo"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "remove-peers": {
+        parameters: {
+            query: {
+                /** @description The name of the router */
+                router: string;
+                /** @description With id, only this session */
+                collector?: string;
+                /** @description With collector, only this session. Without both, all that are down */
+                id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Removed"];
                 };
             };
             /** @description Unauthorized */

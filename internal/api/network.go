@@ -19,6 +19,7 @@ import (
 func (s *Server) registerNetwork(api huma.API) {
 	const tag = "Network"
 	add(api, auth.Viewer, http.MethodGet, "/peers", "peers", "List peers with their live route counts", tag, s.peers)
+	add(api, auth.Operator, http.MethodDelete, "/peers", "remove-peers", "Forget sessions of a router that are down. They come back if the router reports them again", tag, s.removePeers)
 	add(api, auth.Viewer, http.MethodGet, "/routers", "routers", "List routers with their sessions added up", tag, s.routers)
 	add(api, auth.Viewer, http.MethodGet, "/routers/owners", "address-owners", "Which routers have these addresses, or a neighbor there", tag, func(ctx context.Context, in *struct {
 		Addresses []string `query:"address" required:"true" minItems:"1" maxItems:"200" doc:"Separated by commas"`
@@ -67,6 +68,29 @@ func (s *Server) peers(ctx context.Context, in *struct {
 		}
 	}
 	return items(infos), nil
+}
+
+type removed struct {
+	Removed int `json:"removed"`
+}
+
+func (s *Server) removePeers(ctx context.Context, in *struct {
+	Router    string `query:"router" required:"true" minLength:"1" maxLength:"200" doc:"The name of the router"`
+	Collector string `query:"collector" maxLength:"200" doc:"With id, only this session"`
+	ID        string `query:"id" maxLength:"200" doc:"With collector, only this session. Without both, all that are down"`
+}) (*out[removed], error) {
+	if (in.Collector == "") != (in.ID == "") {
+		return nil, huma.Error422UnprocessableEntity("Name both the collector and the session, or neither.")
+	}
+	n, err := s.meta.RemovePeers(ctx, in.Router, in.Collector, in.ID, caller(ctx).Name)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if n == 0 {
+		return nil, huma.Error409Conflict("Nothing to remove. The session is up or already gone, or its routes are still being withdrawn. Try again in a minute.")
+	}
+	s.audit(ctx, "session.remove", in.Router, map[string]any{"collector": in.Collector, "id": in.ID, "sessions": n})
+	return &out[removed]{removed{n}}, nil
 }
 
 func (s *Server) peerEvents(ctx context.Context, in *struct {

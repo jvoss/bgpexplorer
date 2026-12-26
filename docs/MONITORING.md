@@ -43,7 +43,10 @@ A monitor is a condition of your own on any search:
 | Your prefixes on the internet | Somebody else announces them, they disappear, or go through the wrong upstream |
 
 The last kind follows [RIPE RIS Live](https://ris-live.ripe.net) and keeps only
-updates for the prefixes that you name.
+updates for the prefixes that you name. To hear when the internet stops seeing a
+prefix, fill in **Visible to at least %**. Without it only wrong origins and
+upstreams count. When enough of the internet sees the prefix again, the anomaly
+resolves, which a rule can send too.
 
 ## Alerts
 
@@ -54,6 +57,15 @@ understands its format such as Mattermost, Microsoft Teams, Discord, and Kafka.
 
 If a destination fails, the rule keeps its place and goes on from there later.
 Nothing is skipped.
+
+**Clearing.** The list on the Alerts page is shared. Operators can clear one alert,
+those of one rule, or all. That changes nothing else: an anomaly stays open, and so
+does an incident at a destination.
+
+**Pausing or deleting a rule** ends what it opened in PagerDuty, Alertmanager and
+Alerta, because nobody would report the end any more. If a destination does not
+answer, this is tried again for a day. A rule that is turned on again starts from
+that moment.
 
 **Maintenance.** Plan work under Alerts for routers, locations or everything.
 Alerts about them wait. At the end, those that are still true are sent, also

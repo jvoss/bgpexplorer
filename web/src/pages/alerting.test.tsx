@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type { AlertDestination, AlertLogEntry, Maintenance, Monitor, Rule } from "../lib/api";
 import { as, choose, closed, fill, open, press, pressIn, tick } from "../test/page";
-import { last, on, recording, refuse } from "../test/server";
+import { last, on, recording, refuse, type Sent, sent } from "../test/server";
 import { describeRule } from "./Alerts";
 
 const target: AlertDestination = {
@@ -93,9 +93,11 @@ describe("alert rules", () => {
     await waitFor(() => expect(last("PUT").body).toMatchObject({ enabled: false, destination_id: 7 }));
     await pressIn(user, "Off", "Resume");
     await pressIn(user, /^Watch/, "Delete");
+    await tick(user, /Also clear its alerts/);
     await press(user, "Delete rule");
     await closed();
     expect(last("DELETE").path).toBe("/alerts/rules/3");
+    expect(last("DELETE").query.get("clear")).toBe("false");
   });
   test("say so when pausing fails", async () => {
     on("PUT /alerts/rules/{id}", refuse(409, "Somebody else changed it."));
@@ -185,6 +187,50 @@ describe("the live list", () => {
     expect(await screen.findByRole("dialog", { name: "12 alerts within a minute" })).toBeInTheDocument();
     await press(user, "Close");
     await closed();
+  });
+  test("can be cleared, one alert, one rule or all", async () => {
+    const [a] = recording<{ items: AlertLogEntry[] }>("GET /alerts/log").items as [AlertLogEntry];
+    let all = [
+      { ...a, id: 9, rule_id: 1, rule: "Watch", title: "New", count: 1 },
+      { ...a, id: 8, rule_id: 77, rule: "firehose", title: "Old", count: 1 },
+      { ...a, id: 7, rule_id: 77, rule: "firehose", title: "Older", count: 1 },
+    ];
+    on("GET /alerts/rules", { items: [rule({ id: 1, name: "Watch" })] });
+    on("GET /alerts/log", (s: Sent) => {
+      const of = Number(s.query.get("rule") ?? 0);
+      return { items: all.filter((x) => of === 0 || x.rule_id === of) };
+    });
+    on("DELETE /alerts/log/{id}", () => {
+      all = all.filter((x) => x.id !== 9);
+    });
+    on("DELETE /alerts/log", refuse(500, "Oops."));
+    const { user } = await open("/alerts");
+    await pressIn(user, /New/, "Clear");
+    await waitFor(() => expect(screen.queryByText("New")).toBeNull());
+    expect(last("DELETE").path).toBe("/alerts/log/9");
+
+    await choose(user, "Show alerts of", "firehose, deleted");
+    await waitFor(() => expect(sent.some((s) => s.query.get("rule") === "77")).toBe(true));
+    await screen.findByText("Older");
+    await press(user, "Clear all");
+    expect(await screen.findByRole("dialog", { name: "Clear the alerts of firehose?" })).toBeInTheDocument();
+    await press(user, "Clear alerts");
+    expect(await screen.findByText("Oops.")).toBeInTheDocument();
+    on("DELETE /alerts/log", () => {
+      all = [];
+      return { cleared: 2 };
+    });
+    await press(user, "Clear alerts");
+    await closed();
+    expect(Object.fromEntries(last("DELETE").query)).toEqual({ until: "8", rule: "77" });
+    expect(await screen.findByText("No alert so far")).toBeInTheDocument();
+    await choose(user, "Show alerts of", "Every rule");
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+  });
+  test("only operators clear it", async () => {
+    as("viewer");
+    await open("/alerts");
+    expect(screen.queryByRole("button", { name: /^Clear/ })).toBeNull();
   });
   test("is empty at first", async () => {
     on("GET /alerts/log", { items: [] });

@@ -232,6 +232,12 @@ of the collector. Otherwise it names itself as the next hop.
 Over BMP, a router can leave out such a next hop. Then pages say that it does not
 report one.
 
+## Sessions that are gone for good
+
+A session or table that you took off a router stays in the list as down, because
+nobody but you knows that it was meant. Open the router under **Network** and
+choose **Remove**. If the router reports it again, it comes back by itself.
+
 ## Protecting sessions
 
 A collector accepts only the addresses that its peers name, and a peer can also

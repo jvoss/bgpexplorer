@@ -407,11 +407,13 @@ function Rules({
     onSuccess: refresh,
   });
   const [removing, setRemoving] = useState<Rule>();
+  const [clear, setClear] = useState(true);
   const remove = useMutation({
-    mutationFn: (id: number) => call(client.DELETE("/api/v1/alerts/rules/{id}", { params: { path: { id } } })),
+    mutationFn: (id: number) =>
+      call(client.DELETE("/api/v1/alerts/rules/{id}", { params: { path: { id }, query: { clear } } })),
     onSuccess: async () => {
       setRemoving(undefined);
-      await refresh();
+      await Promise.all([refresh(), queries.invalidateQueries({ queryKey: ["alert-log"] })]);
     },
   });
   return (
@@ -426,7 +428,11 @@ function Rules({
           onConfirm={() => remove.mutate(removing.id)}
           onClose={() => setRemoving(undefined)}
         >
-          Events that match it are no longer sent.
+          Events that match it are no longer sent. What it opened in PagerDuty, Alertmanager or Alerta is closed there.
+          <label className="check">
+            <input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> Also clear its alerts
+            from this page
+          </label>
         </Confirm>
       )}
       <Table
@@ -512,19 +518,86 @@ function Alike({ of, onClose }: { of: AlertLogEntry; onClose: () => void }) {
 }
 
 /** Alerts as they fire. The server pushes them, so there is nothing to reload. */
-function Log({ rules }: { rules: number }) {
+function Log({ rules }: { rules: Rule[] }) {
+  const operator = useCan("operator");
+  const queries = useQueryClient();
   const [opened] = useState(() => Date.now());
-  const [query, pages] = useServerPages<AlertLogEntry>(["alert-log"], (cursor, limit) =>
-    call(client.GET("/api/v1/alerts/log", { params: { query: { before: Number(cursor), limit } } })).then((l) => ({
-      items: l.items,
-      next: l.items.length === limit ? String(l.items.at(-1)?.id ?? 0) : undefined,
-    })),
+  const [only, setOnly] = useState<{ id: number; name: string }>();
+  const [clearing, setClearing] = useState<number>(); // The newest alert that was on the page.
+  const of = only !== undefined && { rule: only.id };
+  const [query, pages] = useServerPages<AlertLogEntry>(["alert-log", only?.id], (cursor, limit) =>
+    call(client.GET("/api/v1/alerts/log", { params: { query: { before: Number(cursor), limit, ...of } } })).then(
+      (l) => ({
+        items: l.items,
+        next: l.items.length === limit ? String(l.items.at(-1)?.id ?? 0) : undefined,
+      }),
+    ),
   );
   const [alike, setAlike] = useState<AlertLogEntry>();
-  if (rules === 0) return null;
+  const refresh = () => queries.invalidateQueries({ queryKey: ["alert-log"] });
+  const clearOne = useMutation({
+    mutationFn: (id: number) => call(client.DELETE("/api/v1/alerts/log/{id}", { params: { path: { id } } })),
+    onSettled: refresh, // Somebody else may have been faster.
+  });
+  const clearAll = useMutation({
+    mutationFn: (until: number) => call(client.DELETE("/api/v1/alerts/log", { params: { query: { until, ...of } } })),
+    onSuccess: async () => {
+      setClearing(undefined);
+      await refresh();
+    },
+  });
+  const shown = query.data?.items ?? [];
+  // Deleted rules can still have alerts here.
+  const names = new Map([
+    ...shown.map((a) => [a.rule_id, a.rule] as const),
+    ...rules.map((r) => [r.id, r.name] as const),
+  ]);
+  if (only !== undefined && !names.has(only.id)) names.set(only.id, only.name);
+  if (names.size === 0) return null;
+  // Later pages do not hold the newest alert, so they offer no button for all.
+  const newest = pages.back === undefined ? shown[0]?.id : undefined;
   return (
     <section>
-      <h2>Live</h2>
+      <div className="head">
+        <h2>Live</h2>
+        <div className="actions">
+          <select
+            aria-label="Show alerts of"
+            value={only === undefined ? "" : String(only.id)}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setOnly(id === 0 ? undefined : { id, name: names.get(id) ?? "" });
+            }}
+          >
+            <option value="">Every rule</option>
+            {[...names].map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+                {!rules.some((r) => r.id === id) && ", deleted"}
+              </option>
+            ))}
+          </select>
+          {operator && newest !== undefined && (
+            <button type="button" onClick={() => setClearing(newest)}>
+              Clear all
+            </button>
+          )}
+        </div>
+      </div>
+      {clearOne.error !== null && <Notice tone="critical">{errorText(clearOne.error)}</Notice>}
+      {clearing !== undefined && (
+        <Confirm
+          title={only === undefined ? "Clear every alert?" : `Clear the alerts of ${only.name}?`}
+          action="Clear alerts"
+          busy={clearAll.isPending}
+          error={clearAll.error}
+          onConfirm={() => clearAll.mutate(clearing)}
+          onClose={() => setClearing(undefined)}
+        >
+          They leave this page for everybody, also those on later pages. Anomalies stay open, and what was sent to a
+          destination stays there.
+        </Confirm>
+      )}
       {alike !== undefined && <Alike of={alike} onClose={() => setAlike(undefined)} />}
       <Load of={query}>
         {(l) =>
@@ -568,6 +641,23 @@ function Log({ rules }: { rules: number }) {
                 { head: "Rule", cell: (a) => a.rule },
                 { head: "Sent to", cell: (a) => a.destination ?? "This page" },
                 { head: "Time", cell: (a) => stamp(a.time) },
+                ...(operator
+                  ? [
+                      {
+                        head: "Actions",
+                        cell: (a: AlertLogEntry) => (
+                          <button
+                            type="button"
+                            className="link"
+                            disabled={clearOne.isPending}
+                            onClick={() => clearOne.mutate(a.id)}
+                          >
+                            Clear
+                          </button>
+                        ),
+                      },
+                    ]
+                  : []),
               ]}
             />
           )
@@ -600,7 +690,7 @@ export function Alerts() {
       {form !== undefined && form !== "destination" && (
         <RuleForm rule={form === "rule" ? undefined : form} destinations={known} onClose={() => setForm(undefined)} />
       )}
-      <Log rules={rules.data?.items.length ?? 0} />
+      <Log rules={rules.data?.items ?? []} />
       <section>
         <div className="head">
           <h2>Rules</h2>

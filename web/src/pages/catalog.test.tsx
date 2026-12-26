@@ -15,7 +15,7 @@ import type {
 } from "../lib/api";
 import { as, choose, closed, fill, open, press, pressIn, tick } from "../test/page";
 import { some } from "../test/some";
-import { FakeStream, last, on, recording, refuse, sent } from "../test/server";
+import { FakeStream, last, on, recording, refuse, type Sent, sent } from "../test/server";
 
 const items = <T,>(op: string) => recording<{ items: T[] }>(op).items;
 
@@ -466,6 +466,44 @@ describe("the network", () => {
     expect(sent.findLast((s) => s.path === "/peers")?.query.get("router")).toBe("part");
     await press(user, "Close");
     expect(screen.queryByRole("region", { name: "Sessions of part" })).toBeNull();
+  });
+  test("forgets sessions that are gone for good", async () => {
+    let peers = [
+      { ...p, id: "1", collector: "a", up: true },
+      { ...p, id: "2", collector: "a", up: false, down_reason: "router closed this table" },
+      { ...p, id: "3", collector: "a", up: false },
+    ];
+    on("GET /routers", page([router("r1", { sessions: 3, down: 2, lost: 2 })]));
+    on("GET /peers", () => ({ items: peers }));
+    on("DELETE /peers", refuse(409, "Nothing to remove."));
+    const { user } = await open("/network");
+    await pressIn(user, /^r1/, "r1");
+    await screen.findByRole("region", { name: "Sessions of r1" });
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
+    await pressIn(user, /router closed this table/, "Remove");
+    await press(user, "Remove");
+    expect(await screen.findByText("Nothing to remove.")).toBeInTheDocument();
+    await press(user, "Cancel");
+    await closed();
+    on("DELETE /peers", (s: Sent) => {
+      const n = peers.length;
+      peers = peers.filter((x) => (s.query.has("id") ? x.id !== s.query.get("id") : x.up));
+      return { removed: n - peers.length };
+    });
+    await pressIn(user, /router closed this table/, "Remove");
+    await press(user, "Remove");
+    await closed();
+    expect(Object.fromEntries(last("DELETE").query)).toEqual({ router: "r1", collector: "a", id: "2" });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1));
+
+    peers = peers.map((x) => ({ ...x, up: false }));
+    act(() => FakeStream.all.at(-1)?.send({ topics: ["network"], routes: 0 }));
+    await screen.findByRole("button", { name: "Remove all 2 that are down" });
+    await press(user, /^Remove all 2/);
+    await press(user, "Remove");
+    await closed();
+    expect(Object.fromEntries(last("DELETE").query)).toEqual({ router: "r1" });
+    expect(screen.queryByRole("region", { name: "Sessions of r1" })).toBeNull();
   });
   test("has the server search, sort and turn the pages of its routers", async () => {
     on("GET /routers", (s: { query: URLSearchParams }) => {

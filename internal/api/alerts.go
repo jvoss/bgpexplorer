@@ -37,23 +37,41 @@ func (s *Server) registerAlerts(api huma.API) {
 	}) (*out[metastore.AlertRule], error) {
 		return s.saveRule(ctx, in.ID, &in.Body)
 	})
-	add(api, auth.Operator, http.MethodDelete, "/alerts/rules/{id}", "delete-alert-rule", "Delete an alert rule", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
-		return s.deleted(ctx, "alert.rule.delete", in.ID, s.meta.DeleteAlertRule(ctx, in.ID))
+	add(api, auth.Operator, http.MethodDelete, "/alerts/rules/{id}", "delete-alert-rule", "Delete an alert rule. What it opened at a destination that keeps track is closed there", tag, func(ctx context.Context, in *struct {
+		IDInput
+		Clear bool `query:"clear" doc:"Also clear its alerts from the log"`
+	}) (*empty, error) {
+		return s.deleted(ctx, "alert.rule.delete", in.ID, s.meta.DeleteAlertRule(ctx, in.ID, in.Clear))
 	})
 	add(api, auth.Viewer, http.MethodGet, "/alerts/destinations", "alert-destinations", "List alert destinations", tag, func(ctx context.Context, _ *empty) (*out[list[metastore.AlertDestination]], error) {
 		ds, err := s.meta.AlertDestinations(ctx)
 		return items(ds), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/alerts/log", "alert-log", "List alerts that rules raised, newest first", tag, func(ctx context.Context, in *struct {
+		Rule   int64 `query:"rule" minimum:"0" doc:"Only those of the rule with this ID, which may be deleted"`
 		Before int64 `query:"before" minimum:"0" doc:"Continue below this ID"`
 		Limit  int   `query:"limit" default:"100" minimum:"1" maximum:"500"`
 	}) (*out[list[metastore.AlertLogEntry]], error) {
-		es, err := s.meta.AlertLog(ctx, in.Before, in.Limit)
+		es, err := s.meta.AlertLog(ctx, in.Rule, in.Before, in.Limit)
 		return items(es), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/alerts/log/{id}/alike", "alert-log-alike", "List the alerts that one entry of the log stands for", tag, func(ctx context.Context, in *IDInput) (*out[list[metastore.AlertLogEntry]], error) {
 		es, err := s.meta.AlertsLike(ctx, in.ID, 1000)
 		return items(es), s.failure(ctx, err)
+	})
+	add(api, auth.Operator, http.MethodDelete, "/alerts/log", "clear-alerts", "Clear alerts from the log for everybody. Destinations are not told", tag, func(ctx context.Context, in *struct {
+		Until int64 `query:"until" required:"true" minimum:"1" doc:"The ID of the newest alert to clear. Later ones stay"`
+		Rule  int64 `query:"rule" minimum:"0" doc:"Only those of the rule with this ID, which may be deleted"`
+	}) (*out[cleared], error) {
+		n, err := s.meta.ClearAlerts(ctx, in.Rule, in.Until)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		s.audit(ctx, "alert.log.clear", "", map[string]any{"rule": in.Rule, "until": in.Until, "alerts": n})
+		return &out[cleared]{cleared{n}}, nil
+	})
+	add(api, auth.Operator, http.MethodDelete, "/alerts/log/{id}", "clear-alert", "Clear one entry of the log with all alerts that it stands for", tag, func(ctx context.Context, in *IDInput) (*empty, error) {
+		return s.deleted(ctx, "alert.log.clear", in.ID, s.meta.ClearAlertsLike(ctx, in.ID))
 	})
 	// Destinations decide where data leaves the system, so only
 	// administrators add them.
@@ -62,6 +80,10 @@ func (s *Server) registerAlerts(api huma.API) {
 		return s.deleted(ctx, "alert.destination.delete", in.ID, s.meta.DeleteAlertDestination(ctx, in.ID))
 	})
 	add(api, auth.Admin, http.MethodPost, "/alerts/destinations/{id}/test", "test-alert-destination", "Send a test alert", tag, s.testDestination)
+}
+
+type cleared struct {
+	Cleared int64 `json:"cleared"`
 }
 
 func (s *Server) deleted(ctx context.Context, action string, id int64, err error) (*empty, error) {

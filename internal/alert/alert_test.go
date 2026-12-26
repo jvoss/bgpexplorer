@@ -189,7 +189,8 @@ func TestRulesDeliverMatchingEventsOnce(t *testing.T) {
 	l.rule("leaks", "anomaly", dest, metastore.Selector{MinSeverity: "warning", Events: []string{"open", "resolved"}})
 	l.rule("sessions", "session", dest, metastore.Selector{Events: []string{"down"}, Routers: []string{"rr1"}})
 	require.NoError(t, l.meta.ImportVRFs(ctx, []metastore.VRF{{Name: "RED", Import: []string{"65000:1"}}}))
-	l.rule("red", "route", dest, metastore.Selector{Query: "vrf:RED"})
+	l.rule("red", "route", dest, metastore.Selector{Query: "vrf:RED", Routers: []string{"rr1"}})
+	l.rule("with another router", "route", dest, metastore.Selector{Query: "vrf:RED", Routers: []string{"rr2"}})
 
 	_, err := l.meta.RecordAnomalies(ctx, []metastore.Anomaly{
 		{Fingerprint: "1", Kind: "route-leak", Severity: "critical", Title: "Big leak", LastSeen: time.Now()},
@@ -396,7 +397,7 @@ func TestLog(t *testing.T) {
 	var got []metastore.AlertLogEntry
 	require.Eventually(t, func() bool {
 		require.NoError(t, l.d.Run(t.Context(), time.Now()))
-		got, err = l.meta.AlertLog(t.Context(), 0, 10)
+		got, err = l.meta.AlertLog(t.Context(), 0, 0, 10)
 		require.NoError(t, err)
 		return len(got) == 1
 	}, 10*time.Second, 100*time.Millisecond)
@@ -415,7 +416,7 @@ func TestLog(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		require.NoError(t, l.d.Run(t.Context(), time.Now()))
-		got, err = l.meta.AlertLog(t.Context(), 0, 10)
+		got, err = l.meta.AlertLog(t.Context(), 0, 0, 10)
 		require.NoError(t, err)
 		return len(got) == 3
 	}, 10*time.Second, 100*time.Millisecond)
@@ -424,9 +425,115 @@ func TestLog(t *testing.T) {
 	all, err := l.meta.AlertsLike(t.Context(), got[i].ID, 100)
 	require.NoError(t, err)
 	assert.Len(t, all, 30)
-	rest, err := l.meta.AlertLog(t.Context(), got[0].ID, 10)
+	rest, err := l.meta.AlertLog(t.Context(), 0, got[0].ID, 10)
 	require.NoError(t, err)
 	assert.Len(t, rest, 2, "the next page goes on where the first ended")
+
+	// A page can be cleared without losing what came since.
+	page, other := got[0].RuleID, int64(999)
+	n, err := l.meta.ClearAlerts(t.Context(), other, got[0].ID)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	none, err := l.meta.AlertLog(t.Context(), other, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	require.NoError(t, l.meta.ClearAlertsLike(t.Context(), got[i].ID))
+	require.ErrorIs(t, l.meta.ClearAlertsLike(t.Context(), got[i].ID), metastore.ErrNotFound)
+	rest, err = l.meta.AlertLog(t.Context(), page, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rest, 2, "all 30 are gone")
+	n, err = l.meta.ClearAlerts(t.Context(), page, rest[1].ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	require.NoError(t, l.meta.DeleteAlertRule(t.Context(), page, true))
+	rest, err = l.meta.AlertLog(t.Context(), 0, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rest)
+}
+
+// PagerDuty and the like keep an alert open until they hear of its end. A rule
+// that no longer watches would never tell them.
+func TestRulesThatStopCloseTheirAlerts(t *testing.T) {
+	l := newLab(t)
+	ctx := t.Context()
+	h := newHook(t)
+	dest := l.destination(alert.Webhook, &alert.Target{URL: h.URL, Token: "k", Format: alert.FormatPagerDuty})
+	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
+	peer := &metastore.Peer{Collector: "c1", ID: "p1", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: time.Now(), SessionID: 1}
+	require.NoError(t, l.meta.PeerUp(ctx, peer))
+	paused := l.rule("paused", "anomaly", dest, metastore.Selector{})
+	deleted := l.rule("deleted", "anomaly", dest, metastore.Selector{MinSeverity: "critical"})
+	l.rule("sessions", "session", dest, metastore.Selector{Events: []string{"down"}})
+
+	open := func() map[string]bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		out := map[string]bool{}
+		for _, b := range h.bodies {
+			var v struct {
+				Action string `json:"event_action"`
+				Key    string `json:"dedup_key"`
+			}
+			require.NoError(t, json.Unmarshal(b, &v))
+			if v.Action == "trigger" {
+				out[v.Key] = true
+			} else {
+				delete(out, v.Key)
+			}
+		}
+		return out
+	}
+	until := func(want int, why string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			require.NoError(t, l.d.Run(ctx, time.Now()))
+			return len(open()) == want
+		}, 15*time.Second, 200*time.Millisecond, why)
+	}
+	report := func(fingerprint, severity string) {
+		t.Helper()
+		_, err := l.meta.RecordAnomalies(ctx, []metastore.Anomaly{{Fingerprint: fingerprint, Kind: "x", Severity: severity, Title: fingerprint, LastSeen: time.Now()}})
+		require.NoError(t, err)
+	}
+	report("1", "critical")
+	report("2", "warning")
+	require.NoError(t, l.meta.PeerDown(ctx, peer, time.Now(), "gone"))
+	until(4, "two of the first rule, one of the second, and the session")
+
+	n, err := l.meta.RemovePeers(ctx, "rr1", "c1", "p1", "ann")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	until(3, "nobody waits for a removed session")
+
+	require.NoError(t, l.meta.DeleteAlertRule(ctx, deleted.ID, false))
+	h.mu.Lock()
+	h.status = 503
+	h.mu.Unlock()
+	require.NoError(t, l.d.Run(ctx, time.Now()), "one that does not answer is tried again")
+	assert.Len(t, open(), 3)
+	h.mu.Lock()
+	h.status = 204
+	h.mu.Unlock()
+	_, err = l.meta.DelayClosing(ctx, dest, 0)
+	require.NoError(t, err)
+	until(2, "the rule is gone")
+
+	paused.Enabled = false
+	_, err = l.meta.SaveAlertRule(ctx, &paused)
+	require.NoError(t, err)
+	until(0, "the rule is paused")
+	left, err := l.meta.AlertsToClose(ctx, 9)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+
+	// On again, it opens what is new, and that stays open.
+	paused.Enabled = true
+	_, err = l.meta.SaveAlertRule(ctx, &paused)
+	require.NoError(t, err)
+	report("3", "warning")
+	until(1, "it watches again")
+	require.NoError(t, l.d.Run(ctx, time.Now()))
+	assert.Len(t, open(), 1)
 }
 
 // During maintenance nobody is bothered. What is still wrong afterwards counts.

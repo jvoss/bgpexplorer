@@ -436,6 +436,33 @@ func (s *Store) PeerDown(ctx context.Context, p *Peer, at time.Time, reason stri
 	})
 }
 
+// RemovePeers forgets sessions of a router that are down: one, or without an ID
+// all of them. A session whose routes are still being withdrawn stays, because
+// that needs to know whether another collector sees them. It returns how many
+// are gone. One that the router reports again comes back.
+func (s *Store) RemovePeers(ctx context.Context, router, collector, id, by string) (int, error) {
+	var gone []Copy
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM peers p WHERE router_name = $1 AND NOT up AND ($3 = '' OR (collector = $2 AND id = $3))
+			AND NOT EXISTS (SELECT 1 FROM sweeps w WHERE w.collector = p.collector AND w.peer_id = p.id) RETURNING collector, id`, router, collector, id)
+		if err != nil {
+			return wrap("remove sessions", err)
+		}
+		if gone, err = pgx.CollectRows(rows, pgx.RowToStructByName[Copy]); err != nil || len(gone) == 0 {
+			return wrap("remove sessions", err)
+		}
+		b := &pgx.Batch{}
+		for _, c := range gone {
+			b.Queue("UPDATE anomalies SET status = 'resolved', updated_by = $3 WHERE status != 'resolved' AND kind IN ('session-down', 'session-flapping') AND collector = $1 AND peer_id = $2",
+				c.Collector, c.PeerID, by)
+			b.Queue("DELETE FROM held_sessions WHERE collector = $1 AND peer_id = $2", c.Collector, c.PeerID)
+			b.Queue(closeSent+"about = $1 AND event->>'type' LIKE 'session.%'", c.Collector+"/"+c.PeerID)
+		}
+		return wrap("forget removed sessions", tx.SendBatch(ctx, b).Close())
+	})
+	return len(gone), err
+}
+
 // PeerSynced marks a session's initial table as complete.
 func (s *Store) PeerSynced(ctx context.Context, collector, id string, session int64) error {
 	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true, leftover = false WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session)

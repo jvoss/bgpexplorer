@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -88,6 +89,10 @@ func (d *Dispatcher) Run(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	// Before the rules, so that one that is on again opens its alerts last.
+	if err := d.closeAlerts(ctx, dests); err != nil {
+		return err
+	}
 	quiet, err := d.quiet(ctx, now)
 	if err != nil {
 		return err
@@ -155,7 +160,7 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 			}
 			d.sent.WithLabelValues("delivered").Add(float64(len(events)))
 		}
-		if err := d.meta.AdvanceAlertRule(ctx, r, to, len(events), logged(name, events)); err != nil {
+		if err := d.meta.AdvanceAlertRule(ctx, r, to, len(events), logged(name, events), told(target, events)); err != nil {
 			return err
 		}
 		r.Cursor = to
@@ -164,6 +169,108 @@ func (d *Dispatcher) rule(ctx context.Context, r *metastore.AlertRule, dest *met
 		}
 	}
 	return nil
+}
+
+// told lists what a destination now has open or knows to be over, if it keeps
+// track of that.
+func told(t *Target, events []Event) []metastore.SentAlert {
+	if t == nil || !formats[t.Format].tracks {
+		return nil
+	}
+	var out []metastore.SentAlert
+	for i := range events {
+		e := &events[i]
+		if e.Status == StatusEvent {
+			continue // Ends by itself.
+		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			continue // It was sent as JSON, so this cannot happen.
+		}
+		out = append(out, metastore.SentAlert{About: e.About, Event: b, Over: e.Status == StatusResolved})
+	}
+	return out
+}
+
+const (
+	maxClosing = 500 // In one pass.
+	closeAgain = time.Minute
+)
+
+// closeAlerts tells destinations that nobody watches any more what a rule opened
+// there, because the rule was paused, deleted or changed.
+func (d *Dispatcher) closeAlerts(ctx context.Context, dests []metastore.AlertDestination) error {
+	all, err := d.meta.AlertsToClose(ctx, maxClosing)
+	if err != nil {
+		return err
+	}
+	of := map[int64][]metastore.SentAlert{}
+	for i := range all {
+		of[all[i].DestinationID] = append(of[all[i].DestinationID], all[i])
+	}
+	var g errgroup.Group
+	g.SetLimit(4)
+	for i := range dests {
+		dest, as := &dests[i], of[dests[i].ID]
+		if len(as) == 0 {
+			continue
+		}
+		g.Go(func() error {
+			if err := d.closeAt(ctx, dest, as); err != nil && ctx.Err() == nil {
+				d.sent.WithLabelValues("failed").Inc()
+				lost, late := d.meta.DelayClosing(ctx, dest.ID, closeAgain)
+				d.log.Warn("could not close alerts", "destination", dest.Name, "error", err, "retry_in", closeAgain, "given_up", lost)
+				return late
+			}
+			return nil
+		})
+	}
+	return g.Wait() //nolint:wrapcheck // wrapped by the store
+}
+
+func (d *Dispatcher) closeAt(ctx context.Context, dest *metastore.AlertDestination, as []metastore.SentAlert) error {
+	target, err := d.box.Open(dest.Name, dest.Config)
+	if err != nil {
+		return err
+	}
+	for part := range slices.Chunk(as, singleBatch) {
+		events := make([]Event, 0, len(part))
+		for i := range part {
+			e, err := ending(part[i].Event)
+			if err != nil {
+				return err
+			}
+			events = append(events, *e)
+		}
+		if err := d.sender.Send(ctx, dest.Kind, target, events); err != nil {
+			return err
+		}
+		d.sent.WithLabelValues("delivered").Add(float64(len(events)))
+		if err := d.meta.AlertsClosed(ctx, part); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ending turns what was sent into its end. Receivers match the two by what they
+// have in common, so everything but the state stays.
+func ending(sent []byte) (*Event, error) {
+	var e Event
+	var data json.RawMessage
+	e.Data = &data
+	if err := json.Unmarshal(sent, &e); err != nil {
+		return nil, fmt.Errorf("read a sent alert: %w", err)
+	}
+	e.Data = &metastore.PeerEvent{}
+	if strings.HasPrefix(e.Type, SourceAnomaly+".") {
+		e.Data = &metastore.Anomaly{}
+	}
+	if err := json.Unmarshal(data, e.Data); err != nil {
+		return nil, fmt.Errorf("read a sent alert: %w", err)
+	}
+	e.ID, e.Status, e.Title, e.Time = "closed-"+e.ID, StatusResolved, "No longer watched: "+e.Title, time.Now()
+	return &e, nil
 }
 
 // logged picks what the page shows.
@@ -246,7 +353,7 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 	}
 	for i := range rs {
 		x := &rs[i]
-		if matches(r.Selector.Events, x.Kind) {
+		if matches(r.Selector.Events, x.Kind) && matches(r.Selector.Routers, x.RouterName) {
 			events = append(events, Event{ID: fmt.Sprintf("route-%s-%s", x.Collector, x.ID), Type: "route." + x.Kind, Time: x.Time,
 				Title: routeTitle(x), Rule: r.Name, Status: StatusEvent, Severity: "info", Data: x, About: x.Family + "|" + x.RD + "|" + x.NLRI})
 		}

@@ -517,6 +517,20 @@ CREATE TABLE alert_log (
     anomaly_id  bigint NOT NULL
 );
 CREATE INDEX alert_log_ts ON alert_log (ts);
+CREATE INDEX alert_log_rule ON alert_log (rule_id, id);
+
+-- What rules opened at destinations that keep alerts open until they hear of the
+-- end. When a rule stops watching, somebody has to tell them.
+CREATE TABLE sent_alerts (
+    rule_id        bigint NOT NULL, -- Which may not exist any more.
+    destination_id bigint NOT NULL REFERENCES alert_destinations ON DELETE CASCADE,
+    about          text NOT NULL,
+    event          jsonb NOT NULL, -- As it was sent. The end must look the same.
+    close_since    timestamptz,    -- Set when the destination has to be told.
+    next_attempt   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (rule_id, destination_id, about)
+);
+CREATE INDEX sent_alerts_close ON sent_alerts (next_attempt) WHERE close_since IS NOT NULL;
 
 CREATE TABLE audit_log (
     id     bigserial PRIMARY KEY,
@@ -561,4 +575,5 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_as_names_load FOR EACH STAT
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrfs FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrf_targets FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON alert_destinations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');
+CREATE TRIGGER live AFTER DELETE ON alert_log FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON alert_rules FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');

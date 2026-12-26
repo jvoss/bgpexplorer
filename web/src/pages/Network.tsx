@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { paths } from "../gen/api";
@@ -10,7 +10,7 @@ import { type PageOf, useServerPages } from "../lib/rows";
 import { term } from "../lib/scope";
 import { useCan } from "../lib/session";
 import { useSettled } from "../lib/settled";
-import { Empty, Load, Notice, Status, Table } from "../ui/base";
+import { Confirm, Empty, Load, Notice, Status, Table } from "../ui/base";
 import { NameRouter } from "../ui/NameRouter";
 import { Addr } from "../ui/NetBox";
 import { Changed, Find } from "../ui/route";
@@ -63,12 +63,59 @@ function EditRouter({ of, onNamed }: { of: string; onNamed: (now: string | undef
   );
 }
 
-function Sessions({ of }: { of: string }) {
+function Sessions({ of, onGone }: { of: string; onGone: () => void }) {
   const peers = useQuery(peersOf(of));
-  return <Load of={peers}>{(l) => <SessionTable of={of} rows={l.items} />}</Load>;
+  const operator = useCan("operator");
+  const queries = useQueryClient();
+  const [removing, setRemoving] = useState<Peer | "all">();
+  const down = peers.data?.items.filter((p) => !p.up).length ?? 0;
+  const remove = useMutation({
+    mutationFn: (p: Peer | "all") =>
+      call(
+        client.DELETE("/api/v1/peers", {
+          params: { query: { router: of, ...(p !== "all" && { collector: p.collector, id: p.id }) } },
+        }),
+      ),
+    onSuccess: async ({ removed }) => {
+      setRemoving(undefined);
+      if (removed === peers.data?.items.length) onGone();
+      await Promise.all(["peers", "routers", "overview"].map((k) => queries.invalidateQueries({ queryKey: [k] })));
+    },
+  });
+  return (
+    <>
+      {removing !== undefined && (
+        <Confirm
+          title={removing === "all" ? `Remove ${plural(down, "session")} of ${of}?` : `Remove this session of ${of}?`}
+          action="Remove"
+          busy={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(removing)}
+          onClose={() => {
+            remove.reset();
+            setRemoving(undefined);
+          }}
+        >
+          Do this when the router should not have it any more. Nothing warns you about a removed session, and it leaves
+          the list of session changes. If the router reports it again, it comes back by itself. The history of its
+          routes stays.
+        </Confirm>
+      )}
+      {operator && down > 1 && (
+        <div className="actions start">
+          <button type="button" onClick={() => setRemoving("all")}>
+            Remove all {count(down)} that are down
+          </button>
+        </div>
+      )}
+      <Load of={peers}>
+        {(l) => <SessionTable of={of} rows={l.items} {...(operator && down > 0 && { onRemove: setRemoving })} />}
+      </Load>
+    </>
+  );
 }
 
-function SessionTable({ of, rows }: { of: string; rows: Peer[] }) {
+function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemove?: (p: Peer) => void }) {
   return (
     <Table<Peer>
       label={`Sessions of ${of}`}
@@ -96,6 +143,19 @@ function SessionTable({ of, rows }: { of: string; rows: Peer[] }) {
         },
         { head: "Since", cell: (p) => <Changed at={p.since} /> },
         { head: "Resets", num: true, cell: (p) => count(p.flaps) },
+        ...(onRemove === undefined
+          ? []
+          : [
+              {
+                head: "Actions",
+                cell: (p: Peer) =>
+                  !p.up && (
+                    <button type="button" className="link" onClick={() => onRemove(p)}>
+                      Remove
+                    </button>
+                  ),
+              },
+            ]),
       ]}
     />
   );
@@ -175,7 +235,7 @@ function Routers() {
                     </button>
                   </div>
                 </div>
-                <Sessions of={open} />
+                <Sessions key={open} of={open} onGone={() => setOpen(undefined)} />
               </section>
             )}
             {l.items.length === 0 ? (

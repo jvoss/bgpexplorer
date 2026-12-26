@@ -220,7 +220,7 @@ func (d *Dispatcher) release(ctx context.Context, r *metastore.AlertRule, dest *
 		if _, err := d.meta.ReleaseAlerts(ctx, r.ID, ids); err != nil {
 			return err
 		}
-		if err := d.meta.AdvanceAlertRule(ctx, r, r.Cursor, len(part), logged(name, part)); err != nil {
+		if err := d.meta.AdvanceAlertRule(ctx, r, r.Cursor, len(part), logged(name, part), told(target, part)); err != nil {
 			return err
 		}
 	}

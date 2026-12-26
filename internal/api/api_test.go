@@ -942,3 +942,37 @@ func TestOutsideSources(t *testing.T) {
 	assert.Equal(t, sources.Refused, get[page[sources.SourceAnswer]](e, "/lookup/prefix?resource=1.1.1.1").Items[0].State)
 	assert.Contains(t, e.as(auth.Viewer, "GET", "/sources", nil).Body.String(), "8.8.0.0/16")
 }
+
+// What is over or was meant to happen can be put away.
+func TestTidyingUp(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	require.NoError(t, e.meta.CollectorOnline(ctx, &metastore.Collector{ID: "col-1", BootID: 1}))
+	p := &metastore.Peer{Collector: "col-1", ID: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Families: []string{}, Since: time.Now(), SessionID: 1}
+	require.NoError(t, e.meta.PeerUp(ctx, p))
+	const one = "/peers?router=rr1&collector=col-1&id=p1"
+	assert.Equal(t, 403, e.as(auth.Viewer, "DELETE", one, nil).Code)
+	assert.Equal(t, 409, e.as(auth.Operator, "DELETE", one, nil).Code, "it is up")
+	require.NoError(t, e.meta.PeerDown(ctx, p, time.Now(), "gone"))
+	assert.Equal(t, 422, e.as(auth.Operator, "DELETE", "/peers?router=rr1&id=p1", nil).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "DELETE", "/peers", nil).Code, "never of every router")
+	assert.JSONEq(t, `{"removed":1}`, e.as(auth.Operator, "DELETE", one, nil).Body.String())
+	assert.Empty(t, get[page[metastore.Peer]](e, "/peers").Items)
+
+	r, err := e.meta.SaveAlertRule(ctx, &metastore.AlertRule{Name: "r", Enabled: true, Source: "anomaly", CreatedBy: "t"})
+	require.NoError(t, err)
+	require.NoError(t, e.meta.AdvanceAlertRule(ctx, &r, r.Cursor, 3, []metastore.AlertLogEntry{
+		{Type: "a", Alike: "1", Title: "1", Time: time.Now()}, {Type: "a", Alike: "2", Title: "2", Time: time.Now()}, {Type: "a", Alike: "3", Title: "3", Time: time.Now()}}, nil))
+	log := func() []metastore.AlertLogEntry {
+		return get[page[metastore.AlertLogEntry]](e, fmt.Sprintf("/alerts/log?rule=%d", r.ID)).Items
+	}
+	as := log()
+	require.Len(t, as, 3)
+	assert.Equal(t, 403, e.as(auth.Viewer, "DELETE", fmt.Sprintf("/alerts/log/%d", as[0].ID), nil).Code)
+	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", fmt.Sprintf("/alerts/log/%d", as[0].ID), nil).Code)
+	assert.Equal(t, 422, e.as(auth.Operator, "DELETE", "/alerts/log", nil).Code, "say up to which")
+	assert.JSONEq(t, `{"cleared":1}`, e.as(auth.Operator, "DELETE", fmt.Sprintf("/alerts/log?rule=%d&until=%d", r.ID, as[2].ID), nil).Body.String())
+	assert.Len(t, log(), 1)
+	assert.Equal(t, 204, e.as(auth.Operator, "DELETE", fmt.Sprintf("/alerts/rules/%d?clear=true", r.ID), nil).Code)
+	assert.Empty(t, log())
+}
