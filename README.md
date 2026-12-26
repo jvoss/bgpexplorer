@@ -6,7 +6,10 @@ Type an address. In a second you see how every one of your routers reaches it,
 where the traffic leaves, what changed last night, and why Frankfurt and New York
 disagree. In plain words, with the evidence one click below.
 
-![Searching, opening a route, going back in time, and reading what changed](docs/images/tour.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tour-dark.gif">
+  <img alt="Searching, opening a route, going back in time, and reading what changed" src="docs/images/tour.gif">
+</picture>
 
 A looking glass shows one router at a time. bgpexplorer listens to all of them,
 over BGP or BMP, remembers every change, and explains it to the engineer on call,
