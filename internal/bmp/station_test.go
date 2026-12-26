@@ -261,6 +261,72 @@ func TestWhyASessionWentDown(t *testing.T) {
 	}
 }
 
+func TestDescriptionAndSoftware(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	c := dial(t, start(t, rec, lo("r")))
+	u, _ := update(0)
+	pre := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	post := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, gobmp.BMP_PEER_FLAG_POST_POLICY, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	send(t, c,
+		gobmp.NewBMPInitiation([]gobmp.BMPInfoTLVInterface{gobmp.NewBMPInfoTLVString(gobmp.BMP_INIT_TLV_TYPE_SYS_DESCR, "Router OS\r\nVersion 7\x00"+strings.Repeat("x", 500))}),
+		gobmp.NewBMPPeerUpNotification(*pre, ip("192.0.2.2"), 179, 40000, open("10.0.0.9", 0), open("10.0.0.1", 0),
+			gobmp.NewBMPInfoTLVString(gobmp.BMP_INIT_TLV_TYPE_STRING, " Transit\n to Example ")),
+		monitoring(t, post, u, nil),
+	)
+	testbgp.Eventually(t, "both views", func() bool { return len(rec.Ups()) == 2 })
+	for _, p := range rec.Ups() {
+		assert.Equal(t, "Transit to Example", p.GetDescription(), p.GetRib())
+		assert.Regexp(t, "^Router OS Version 7x{181}$", p.GetSoftware())
+	}
+}
+
+func TestWhatTheRouterCounts(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	c := dial(t, start(t, rec, lo("r")))
+	u, _ := update(0)
+	view := func(typ, flags uint8) *gobmp.BMPPeerHeader {
+		return gobmp.NewBMPPeerHeader(typ, flags, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	}
+	pre, post := view(gobmp.BMP_PEER_TYPE_GLOBAL, 0), view(gobmp.BMP_PEER_TYPE_GLOBAL, gobmp.BMP_PEER_FLAG_POST_POLICY)
+	own := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_LOCAL_RIB, 0, 0, ip("0.0.0.0"), 65000, ip("10.0.0.9"), 0)
+	report := func(ph *gobmp.BMPPeerHeader, stats ...gobmp.BMPStatsTLVInterface) *gobmp.BMPMessage {
+		return gobmp.NewBMPStatisticsReport(*ph, stats)
+	}
+	n32, n64, family := gobmp.NewBMPStatsTLV32, gobmp.NewBMPStatsTLV64, gobmp.NewBMPStatsTLVPerAfiSafi64
+	raw := func(ph *gobmp.BMPPeerHeader, tlvs ...byte) {
+		b, err := report(ph).Serialize()
+		require.NoError(t, err)
+		b = append(b, tlvs...)
+		b[4] = byte(len(b))
+		_, err = c.Write(b)
+		require.NoError(t, err)
+	}
+	send(t, c,
+		report(pre, n32(0, 1)), // Of a session that nobody announced.
+		monitoring(t, pre, u, nil), monitoring(t, post, u, nil), monitoring(t, own, u, nil),
+		report(pre, n32(0, 5), n32(1, 99), n32(4, 6), n32(5, 7), n32(3, 8), n32(6, 9), n64(7, 1000), n64(8, 900),
+			family(9, 1, 1, 600), family(9, 77, 77, 1), family(20, 1, 1, 0), family(21, 2, 1, 400), n32(65531, 3)),
+		report(own, n64(8, 70), family(10, 1, 1, 60)),
+		report(pre, n32(1, 99)), // Nothing that we show.
+	)
+	// A length that does not fit the type, a type nobody knows, and a value that is cut off.
+	raw(pre, 0, 0, 0, 2, 1, 1, 0x70, 0, 0, 3, 1, 1, 1, 0, 0, 0, 4, 0, 0, 0, 44, 0, 7, 0, 8, 1)
+	testbgp.Eventually(t, "counts", func() bool { return len(rec.Counted()) == 4 })
+
+	got := map[string][]string{}
+	for _, x := range rec.Counted() {
+		for _, n := range x.Counts {
+			got[x.Peer.GetRib()] = append(got[x.Peer.GetRib()], strings.TrimSpace(fmt.Sprintf("%s %d %s", n.GetKind(), n.GetValue(), n.GetFamily())))
+		}
+	}
+	assert.Equal(t, map[string][]string{
+		"adj-in-pre": {"rejected 5", "as-loop 6", "originator-loop 7", "cluster-loop 8", "confederation-loop 9", "table 1000", "used 900",
+			"table 600 ipv4-unicast", "rejected 44"},
+		"adj-in-post": {"table 400 ipv6-unicast"},
+		"loc-rib":     {"table 70", "table 60 ipv4-unicast"},
+	}, got)
+}
+
 func TestLocRIBAndSessionLoss(t *testing.T) {
 	rec := &testbgp.Recorder{}
 	st := start(t, rec, lo("r"))

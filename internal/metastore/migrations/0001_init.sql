@@ -216,6 +216,10 @@ CREATE TABLE peers (
     vrf_rd      text NOT NULL,
     -- What the router calls the VRF. Only its Loc-RIB has to say so.
     vrf_name    text NOT NULL DEFAULT '',
+    -- What the router's configuration says about the neighbor, and what the
+    -- router says it runs. Only BMP tells.
+    description text NOT NULL DEFAULT '',
+    software    text NOT NULL DEFAULT '',
     rib         text NOT NULL,
     families    text[] NOT NULL,
     addresses   text[] NOT NULL DEFAULT '{}',

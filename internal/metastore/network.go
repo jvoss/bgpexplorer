@@ -119,30 +119,32 @@ func Unstorable(err error) bool {
 
 // Peer is one monitored RIB.
 type Peer struct {
-	Collector  string    `db:"collector" json:"collector"`
-	ID         string    `db:"id" json:"id"`
-	Source     string    `db:"source" json:"source" enum:"bgp,bmp"`
-	Router     string    `db:"router" json:"router"`
-	RouterName string    `db:"router_name" json:"router_name"`
-	Reported   string    `db:"reported_name" json:"reported_name" doc:"What its entry or the router itself says. It differs from router_name when somebody gave the router another name"`
-	Address    string    `db:"address" json:"address"`
-	ASN        int64     `db:"asn" json:"asn"`
-	LocalASN   int64     `db:"local_asn" json:"local_asn"`
-	BGPID      string    `db:"bgp_id" json:"bgp_id"`
-	VRFRD      string    `db:"vrf_rd" json:"vrf_rd,omitempty"`
-	VRFName    string    `db:"vrf_name" json:"vrf_name,omitempty" doc:"What the router calls the VRF, if it says so"`
-	RIB        string    `db:"rib" json:"rib"`
-	Families   []string  `db:"families" json:"families"`
-	Addresses  []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
-	Location   string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox"`
-	Up         bool      `db:"up" json:"up"`
-	Since      time.Time `db:"since" json:"since"`
-	SessionID  int64     `db:"session_id" json:"-"`
-	Flaps      int64     `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
-	DownReason string    `db:"down_reason" json:"down_reason,omitempty"`
-	Synced     bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
-	Speaker    string    `db:"speaker" json:"speaker" doc:"Collector whose copy of this view is used. Another one than collector means that this copy is on standby"`
-	LiveCopies int64     `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
+	Collector   string    `db:"collector" json:"collector"`
+	ID          string    `db:"id" json:"id"`
+	Source      string    `db:"source" json:"source" enum:"bgp,bmp"`
+	Router      string    `db:"router" json:"router"`
+	RouterName  string    `db:"router_name" json:"router_name"`
+	Reported    string    `db:"reported_name" json:"reported_name" doc:"What its entry or the router itself says. It differs from router_name when somebody gave the router another name"`
+	Address     string    `db:"address" json:"address"`
+	ASN         int64     `db:"asn" json:"asn"`
+	LocalASN    int64     `db:"local_asn" json:"local_asn"`
+	BGPID       string    `db:"bgp_id" json:"bgp_id"`
+	VRFRD       string    `db:"vrf_rd" json:"vrf_rd,omitempty"`
+	VRFName     string    `db:"vrf_name" json:"vrf_name,omitempty" doc:"What the router calls the VRF, if it says so"`
+	Description string    `db:"description" json:"description,omitempty" doc:"What the configuration of the router says about the neighbor, if the router reports it"`
+	Software    string    `db:"software" json:"software,omitempty" doc:"What the router says it runs"`
+	RIB         string    `db:"rib" json:"rib"`
+	Families    []string  `db:"families" json:"families"`
+	Addresses   []string  `db:"addresses" json:"addresses" doc:"Other addresses of the router, from the collector configuration"`
+	Location    string    `db:"location" json:"location,omitempty" doc:"Where the router stands, if anybody said so: on its entry under Collectors, by a location's address ranges, or in NetBox"`
+	Up          bool      `db:"up" json:"up"`
+	Since       time.Time `db:"since" json:"since"`
+	SessionID   int64     `db:"session_id" json:"-"`
+	Flaps       int64     `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
+	DownReason  string    `db:"down_reason" json:"down_reason,omitempty"`
+	Synced      bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
+	Speaker     string    `db:"speaker" json:"speaker" doc:"Collector whose copy of this view is used. Another one than collector means that this copy is on standby"`
+	LiveCopies  int64     `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
 }
 
 // Neighbor describes whom a router talks to in a session that it reports over
@@ -272,7 +274,7 @@ func (p *Peer) view() string {
 	return string(b)
 }
 
-const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, vrf_name, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
+const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, vrf_name, description, software, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer, but not those of collectors whose access was
 // withdrawn: that they are down is no news about the network.
@@ -407,13 +409,13 @@ func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, vrf_name, up, since, session_id)
-			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, $18, true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, vrf_name, description, software, up, since, session_id)
+			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, $18, $19, $20, true, $13, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, reported_name = excluded.reported_name, asn = excluded.asn, local_asn = excluded.local_asn,
-			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, vrf_name = excluded.vrf_name, up = true, since = excluded.since, session_id = excluded.session_id,
+			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, vrf_name = excluded.vrf_name, description = excluded.description, software = excluded.software, up = true, since = excluded.since, session_id = excluded.session_id,
 			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view(), p.VRFName); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view(), p.VRFName, p.Description, p.Software); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")

@@ -46,6 +46,7 @@ depends on how much changes, not on how often somebody looks.
 | `rib` | The live table |
 | `churn_1m`, `rib_counts`, `monitor_values` | Numbers for charts, small enough to keep for years |
 | `table_sizes` | How many routes each session has, as collectors report it |
+| `router_counts` | What routers count themselves, as BMP reports it |
 | `summaries` | Totals and rankings for pages, prepared by a job |
 | `prefix_origins` | Which AS has announced a prefix, since when |
 | `outside_updates` | What the internet said about monitored prefixes, and no others |

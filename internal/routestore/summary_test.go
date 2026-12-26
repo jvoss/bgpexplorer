@@ -49,6 +49,28 @@ func TestSizesComeFromTheNewestReport(t *testing.T) {
 	assert.Equal(t, map[string]uint64{"c2 a vpnv4": 7}, counted())
 }
 
+func TestRouterCountsAreTheNewest(t *testing.T) {
+	s, ctx := testdb.Routes(t), t.Context()
+	at := time.Now().Truncate(time.Second)
+	save := func(ago time.Duration, collector string, counts ...routestore.RouterCount) {
+		t.Helper()
+		require.NoError(t, s.SaveRouterCounts(ctx, collector, uint64(at.Add(-ago).UnixNano()), counts))
+	}
+	save(time.Minute, "c1", routestore.RouterCount{PeerID: "a", Kind: "rejected", Value: 2}, routestore.RouterCount{PeerID: "a", Kind: "used", Value: 1})
+	save(time.Hour, "c1", routestore.RouterCount{PeerID: "a", Kind: "rejected", Value: 1}) // Late.
+	save(0, "c1", routestore.RouterCount{PeerID: "a", Kind: "rejected", Value: 3})
+	save(0, "c1", routestore.RouterCount{PeerID: "b", Kind: "rejected", Value: 4})
+	save(0, "c2", routestore.RouterCount{PeerID: "a", Kind: "rejected", Value: 5})
+	got, err := s.RouterCounts(ctx, []routestore.View{{Collector: "c1", PeerID: "a"}, {Collector: "c2", PeerID: "b"}})
+	require.NoError(t, err)
+	require.Len(t, got, 1, "a kind that the router stopped to count is gone")
+	assert.Equal(t, uint64(3), got[0].Value)
+	assert.WithinDuration(t, at, got[0].At, time.Second)
+	got, err = s.RouterCounts(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 func TestSummaries(t *testing.T) {
 	s, ctx := testdb.Routes(t), t.Context()
 	var got []string

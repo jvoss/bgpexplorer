@@ -913,6 +913,20 @@ components:
         - reasons
         - routers
       type: object
+    Counted:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        counts:
+          items:
+            $ref: "#/components/schemas/RouterCount"
+          type: array
+      required:
+        - at
+        - counts
+      type: object
     CountedGroup:
       additionalProperties: false
       properties:
@@ -3985,6 +3999,12 @@ components:
           type: string
         collector:
           type: string
+        counted:
+          $ref: "#/components/schemas/Counted"
+          description: What the router last counted itself, if it sends statistics over BMP. Only with router
+        description:
+          description: What the configuration of the router says about the neighbor, if the router reports it
+          type: string
         down_reason:
           type: string
         families:
@@ -4025,6 +4045,9 @@ components:
           type: object
         since:
           format: date-time
+          type: string
+        software:
+          description: What the router says it runs
           type: string
         source:
           enum:
@@ -4662,6 +4685,36 @@ components:
           type: string
       required:
         - items
+      type: object
+    RouterCount:
+      additionalProperties: false
+      properties:
+        family:
+          description: Empty for all together
+          type: string
+        held:
+          description: "For a table: how many routes the collector had when the router counted. Missing if the two cannot be compared"
+          format: int64
+          minimum: 0
+          type: integer
+        kind:
+          description: "table: routes in this table. used: routes of the neighbor in the routing table. The others: updates or prefixes that the router dropped, and why"
+          enum:
+            - table
+            - used
+            - rejected
+            - as-loop
+            - originator-loop
+            - cluster-loop
+            - confederation-loop
+          type: string
+        value:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - kind
+        - value
       type: object
     RouterInfo:
       additionalProperties: false

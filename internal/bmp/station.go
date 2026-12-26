@@ -294,6 +294,7 @@ type monitor struct {
 	router  netip.Addr
 	name    string
 	named   bool
+	runs    string // The software, as the router describes it.
 	entry   Router
 	about   atomic.Pointer[speaker.About]
 	// up holds the parameters learned from Peer Up, which apply to every RIB
@@ -420,8 +421,11 @@ func (m *monitor) initiation(body []byte) {
 		if len(body) < 4+n {
 			return
 		}
-		if typ == gobmp.BMP_INIT_TLV_TYPE_SYS_NAME && !m.named && n > 0 {
-			m.name = string(body[4 : 4+n])
+		switch value := string(body[4 : 4+n]); {
+		case typ == gobmp.BMP_INIT_TLV_TYPE_SYS_NAME && !m.named && n > 0:
+			m.name = value
+		case typ == gobmp.BMP_INIT_TLV_TYPE_SYS_DESCR:
+			m.runs = bgpdecode.Printable(value, maxText)
 		}
 		body = body[4+n:]
 	}
@@ -450,7 +454,9 @@ func (m *monitor) peerMessage(typ uint8, ph *gobmp.BMPPeerHeader, body []byte) e
 		}
 	case gobmp.BMP_MSG_ROUTE_MONITORING:
 		return m.routes(key, ph, body)
-	default: // Statistics and mirroring carry nothing we store.
+	case gobmp.BMP_MSG_STATISTICS_REPORT:
+		m.statistics(key, body)
+	default: // Mirroring carries nothing we store.
 	}
 	return nil
 }
@@ -507,6 +513,7 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 		r.peer.LocalAsn = ph.PeerAS
 	}
 	r.peer.Families = families(sent, recv)
+	r.peer.Description = description(up.Info)
 	// A Peer Up for a peer that is already up means its session restarted.
 	for k := range m.ribs {
 		if k.addr == key.addr && k.dist == key.dist && k.rib == key.rib {
@@ -516,6 +523,20 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	m.up[key] = r
 	m.open(key, r)
 	return nil
+}
+
+// maxText bounds what a router says about itself or a neighbor.
+const maxText = 200
+
+// description returns what the configuration of the router says about a
+// neighbor. FRRouting sends it as free text.
+func description(info []gobmp.BMPInfoTLVInterface) string {
+	for _, x := range info {
+		if v, ok := x.(*gobmp.BMPInfoTLVString); ok && v.Type == gobmp.BMP_INIT_TLV_TYPE_STRING {
+			return bgpdecode.Printable(v.Value, maxText)
+		}
+	}
+	return ""
 }
 
 // maxVRFName is as long as the name of a VRF in a search can be.
@@ -558,7 +579,7 @@ func (m *monitor) describe(key ribKey, ph *gobmp.BMPPeerHeader) *pb.Peer {
 	about := m.about.Load()
 	p := &pb.Peer{
 		Source: "bmp", Router: m.router.String(), RouterName: m.name, Address: key.addr.String(),
-		Asn: ph.PeerAS, Rib: key.rib, Addresses: about.Addresses, Location: about.Location,
+		Asn: ph.PeerAS, Rib: key.rib, Addresses: about.Addresses, Location: about.Location, Software: m.runs,
 		SessionId: uint64(time.Now().UnixNano()),
 	}
 	if !key.addr.IsValid() || key.addr.IsUnspecified() {
@@ -587,7 +608,7 @@ func (m *monitor) view(key ribKey, ph *gobmp.BMPPeerHeader) *rib {
 		if k.addr == key.addr && k.dist == key.dist {
 			// The Peer Up need not say that views of what the router sends follow.
 			r.opt = bgp.MarshallingOption{AddPath: addPath(sib.sent, sib.recv, ph.IsAdjRIBOut())}
-			r.peer.LocalAsn, r.peer.Families = sib.peer.GetLocalAsn(), sib.peer.GetFamilies()
+			r.peer.LocalAsn, r.peer.Families, r.peer.Description = sib.peer.GetLocalAsn(), sib.peer.GetFamilies(), sib.peer.GetDescription()
 			break
 		}
 	}
@@ -637,10 +658,12 @@ func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	return nil
 }
 
+const locRIB = "loc-rib"
+
 func ribName(ph *gobmp.BMPPeerHeader) string {
 	switch {
 	case ph.PeerType == gobmp.BMP_PEER_TYPE_LOCAL_RIB:
-		return "loc-rib"
+		return locRIB
 	case ph.IsAdjRIBOut() && ph.IsPostPolicy():
 		return "adj-out-post"
 	case ph.IsAdjRIBOut():

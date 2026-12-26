@@ -792,6 +792,8 @@ type Peer struct {
 	Addresses     []string               `protobuf:"bytes,13,rep,name=addresses,proto3" json:"addresses,omitempty"`            // Other addresses of the router, such as loopbacks.
 	Location      string                 `protobuf:"bytes,14,opt,name=location,proto3" json:"location,omitempty"`              // Where the router stands, from the configuration.
 	VrfName       string                 `protobuf:"bytes,15,opt,name=vrf_name,json=vrfName,proto3" json:"vrf_name,omitempty"` // What the router calls the VRF behind distinguisher.
+	Description   string                 `protobuf:"bytes,16,opt,name=description,proto3" json:"description,omitempty"`        // What the router's configuration says about the neighbor.
+	Software      string                 `protobuf:"bytes,17,opt,name=software,proto3" json:"software,omitempty"`              // What the router says it runs (BMP sysDescr).
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -927,6 +929,20 @@ func (x *Peer) GetLocation() string {
 func (x *Peer) GetVrfName() string {
 	if x != nil {
 		return x.VrfName
+	}
+	return ""
+}
+
+func (x *Peer) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Peer) GetSoftware() string {
+	if x != nil {
+		return x.Software
 	}
 	return ""
 }
@@ -1683,6 +1699,7 @@ func (x *RouterInfo) GetAddresses() []string {
 type TableSizes struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sizes         []*TableSize           `protobuf:"bytes,1,rep,name=sizes,proto3" json:"sizes,omitempty"`
+	Counts        []*RouterCounts        `protobuf:"bytes,2,rep,name=counts,proto3" json:"counts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1724,6 +1741,136 @@ func (x *TableSizes) GetSizes() []*TableSize {
 	return nil
 }
 
+func (x *TableSizes) GetCounts() []*RouterCounts {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+// What a router last counted itself, if it did so since the report before.
+type RouterCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	Counts        []*RouterCount         `protobuf:"bytes,2,rep,name=counts,proto3" json:"counts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouterCounts) Reset() {
+	*x = RouterCounts{}
+	mi := &file_collector_v1_collector_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouterCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouterCounts) ProtoMessage() {}
+
+func (x *RouterCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouterCounts.ProtoReflect.Descriptor instead.
+func (*RouterCounts) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RouterCounts) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *RouterCounts) GetCounts() []*RouterCount {
+	if x != nil {
+		return x.Counts
+	}
+	return nil
+}
+
+type RouterCount struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Kind   string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`     // "table", "used", "rejected", or why updates were dropped.
+	Family string                 `protobuf:"bytes,2,opt,name=family,proto3" json:"family,omitempty"` // Empty for all together.
+	Value  uint64                 `protobuf:"varint,3,opt,name=value,proto3" json:"value,omitempty"`
+	// For "table": how many the collector had when the router counted. Absent if
+	// the two cannot be compared.
+	Held          *uint64 `protobuf:"varint,4,opt,name=held,proto3,oneof" json:"held,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouterCount) Reset() {
+	*x = RouterCount{}
+	mi := &file_collector_v1_collector_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouterCount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouterCount) ProtoMessage() {}
+
+func (x *RouterCount) ProtoReflect() protoreflect.Message {
+	mi := &file_collector_v1_collector_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouterCount.ProtoReflect.Descriptor instead.
+func (*RouterCount) Descriptor() ([]byte, []int) {
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *RouterCount) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RouterCount) GetFamily() string {
+	if x != nil {
+		return x.Family
+	}
+	return ""
+}
+
+func (x *RouterCount) GetValue() uint64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+func (x *RouterCount) GetHeld() uint64 {
+	if x != nil && x.Held != nil {
+		return *x.Held
+	}
+	return 0
+}
+
 type TableSize struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
@@ -1735,7 +1882,7 @@ type TableSize struct {
 
 func (x *TableSize) Reset() {
 	*x = TableSize{}
-	mi := &file_collector_v1_collector_proto_msgTypes[18]
+	mi := &file_collector_v1_collector_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1747,7 +1894,7 @@ func (x *TableSize) String() string {
 func (*TableSize) ProtoMessage() {}
 
 func (x *TableSize) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[18]
+	mi := &file_collector_v1_collector_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1760,7 +1907,7 @@ func (x *TableSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableSize.ProtoReflect.Descriptor instead.
 func (*TableSize) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{18}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TableSize) GetPeerId() string {
@@ -1795,7 +1942,7 @@ type EndOfRib struct {
 
 func (x *EndOfRib) Reset() {
 	*x = EndOfRib{}
-	mi := &file_collector_v1_collector_proto_msgTypes[19]
+	mi := &file_collector_v1_collector_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1807,7 +1954,7 @@ func (x *EndOfRib) String() string {
 func (*EndOfRib) ProtoMessage() {}
 
 func (x *EndOfRib) ProtoReflect() protoreflect.Message {
-	mi := &file_collector_v1_collector_proto_msgTypes[19]
+	mi := &file_collector_v1_collector_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1820,7 +1967,7 @@ func (x *EndOfRib) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndOfRib.ProtoReflect.Descriptor instead.
 func (*EndOfRib) Descriptor() ([]byte, []int) {
-	return file_collector_v1_collector_proto_rawDescGZIP(), []int{19}
+	return file_collector_v1_collector_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EndOfRib) GetPeer() *Peer {
@@ -1901,7 +2048,7 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"attributes\x18\x04 \x03(\v2\x18.collector.v1.AttributesR\n" +
 	"attributes\x12+\n" +
 	"\x06routes\x18\x05 \x03(\v2\x13.collector.v1.RouteR\x06routes\x121\n" +
-	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\x8f\x03\n" +
+	"\bcontrols\x18\x06 \x03(\v2\x15.collector.v1.ControlR\bcontrols\"\xcd\x03\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
@@ -1920,7 +2067,9 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"\bfamilies\x18\f \x03(\tR\bfamilies\x12\x1c\n" +
 	"\taddresses\x18\r \x03(\tR\taddresses\x12\x1a\n" +
 	"\blocation\x18\x0e \x01(\tR\blocation\x12\x19\n" +
-	"\bvrf_name\x18\x0f \x01(\tR\avrfName\"\xb3\x02\n" +
+	"\bvrf_name\x18\x0f \x01(\tR\avrfName\x12 \n" +
+	"\vdescription\x18\x10 \x01(\tR\vdescription\x12\x1a\n" +
+	"\bsoftware\x18\x11 \x01(\tR\bsoftware\"\xb3\x02\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\rR\x04peer\x12\x1e\n" +
 	"\n" +
@@ -2006,10 +2155,20 @@ const file_collector_v1_collector_proto_rawDesc = "" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x16\n" +
 	"\x06router\x18\x02 \x01(\tR\x06router\x12\x1a\n" +
 	"\blocation\x18\x03 \x01(\tR\blocation\x12\x1c\n" +
-	"\taddresses\x18\x04 \x03(\tR\taddresses\";\n" +
+	"\taddresses\x18\x04 \x03(\tR\taddresses\"o\n" +
 	"\n" +
 	"TableSizes\x12-\n" +
-	"\x05sizes\x18\x01 \x03(\v2\x17.collector.v1.TableSizeR\x05sizes\"T\n" +
+	"\x05sizes\x18\x01 \x03(\v2\x17.collector.v1.TableSizeR\x05sizes\x122\n" +
+	"\x06counts\x18\x02 \x03(\v2\x1a.collector.v1.RouterCountsR\x06counts\"Z\n" +
+	"\fRouterCounts\x12\x17\n" +
+	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x121\n" +
+	"\x06counts\x18\x02 \x03(\v2\x19.collector.v1.RouterCountR\x06counts\"q\n" +
+	"\vRouterCount\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06family\x18\x02 \x01(\tR\x06family\x12\x14\n" +
+	"\x05value\x18\x03 \x01(\x04R\x05value\x12\x17\n" +
+	"\x04held\x18\x04 \x01(\x04H\x00R\x04held\x88\x01\x01B\a\n" +
+	"\x05_held\"T\n" +
 	"\tTableSize\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family\x12\x16\n" +
@@ -2032,7 +2191,7 @@ func file_collector_v1_collector_proto_rawDescGZIP() []byte {
 	return file_collector_v1_collector_proto_rawDescData
 }
 
-var file_collector_v1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_collector_v1_collector_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_collector_v1_collector_proto_goTypes = []any{
 	(*StreamRequest)(nil),  // 0: collector.v1.StreamRequest
 	(*StreamResponse)(nil), // 1: collector.v1.StreamResponse
@@ -2052,8 +2211,10 @@ var file_collector_v1_collector_proto_goTypes = []any{
 	(*PeerDown)(nil),       // 15: collector.v1.PeerDown
 	(*RouterInfo)(nil),     // 16: collector.v1.RouterInfo
 	(*TableSizes)(nil),     // 17: collector.v1.TableSizes
-	(*TableSize)(nil),      // 18: collector.v1.TableSize
-	(*EndOfRib)(nil),       // 19: collector.v1.EndOfRib
+	(*RouterCounts)(nil),   // 18: collector.v1.RouterCounts
+	(*RouterCount)(nil),    // 19: collector.v1.RouterCount
+	(*TableSize)(nil),      // 20: collector.v1.TableSize
+	(*EndOfRib)(nil),       // 21: collector.v1.EndOfRib
 }
 var file_collector_v1_collector_proto_depIdxs = []int32{
 	7,  // 0: collector.v1.StreamRequest.hello:type_name -> collector.v1.Hello
@@ -2070,20 +2231,22 @@ var file_collector_v1_collector_proto_depIdxs = []int32{
 	11, // 11: collector.v1.Route.evpn:type_name -> collector.v1.Evpn
 	14, // 12: collector.v1.Control.peer_up:type_name -> collector.v1.PeerUp
 	15, // 13: collector.v1.Control.peer_down:type_name -> collector.v1.PeerDown
-	19, // 14: collector.v1.Control.end_of_rib:type_name -> collector.v1.EndOfRib
+	21, // 14: collector.v1.Control.end_of_rib:type_name -> collector.v1.EndOfRib
 	16, // 15: collector.v1.Control.router_info:type_name -> collector.v1.RouterInfo
 	17, // 16: collector.v1.Control.table_sizes:type_name -> collector.v1.TableSizes
 	9,  // 17: collector.v1.PeerUp.peer:type_name -> collector.v1.Peer
 	9,  // 18: collector.v1.PeerDown.peer:type_name -> collector.v1.Peer
-	18, // 19: collector.v1.TableSizes.sizes:type_name -> collector.v1.TableSize
-	9,  // 20: collector.v1.EndOfRib.peer:type_name -> collector.v1.Peer
-	0,  // 21: collector.v1.CollectorService.Stream:input_type -> collector.v1.StreamRequest
-	1,  // 22: collector.v1.CollectorService.Stream:output_type -> collector.v1.StreamResponse
-	22, // [22:23] is the sub-list for method output_type
-	21, // [21:22] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	20, // 19: collector.v1.TableSizes.sizes:type_name -> collector.v1.TableSize
+	18, // 20: collector.v1.TableSizes.counts:type_name -> collector.v1.RouterCounts
+	19, // 21: collector.v1.RouterCounts.counts:type_name -> collector.v1.RouterCount
+	9,  // 22: collector.v1.EndOfRib.peer:type_name -> collector.v1.Peer
+	0,  // 23: collector.v1.CollectorService.Stream:input_type -> collector.v1.StreamRequest
+	1,  // 24: collector.v1.CollectorService.Stream:output_type -> collector.v1.StreamResponse
+	24, // [24:25] is the sub-list for method output_type
+	23, // [23:24] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_collector_v1_collector_proto_init() }
@@ -2104,13 +2267,14 @@ func file_collector_v1_collector_proto_init() {
 		(*Control_RouterInfo)(nil),
 		(*Control_TableSizes)(nil),
 	}
+	file_collector_v1_collector_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_collector_v1_collector_proto_rawDesc), len(file_collector_v1_collector_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

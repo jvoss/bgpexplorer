@@ -134,15 +134,18 @@ var Presence = map[string]string{
 // View names what one collector records of one peer.
 type View struct{ Collector, PeerID string }
 
-// skip leaves views out. There can be as many as there are sessions, so they
+// skip leaves views out.
+func skip(q *query, vs []View) string { return "NOT (" + among(q, vs) + ")" }
+
+// among picks views. There can be as many as there are sessions, so they
 // travel as one value and not as part of the statement, whose size is limited.
-func skip(q *query, vs []View) string {
+func among(q *query, vs []View) string {
 	views := make([]string, len(vs))
 	for i, v := range vs {
 		views[i] = "(" + literal(v.Collector) + ", " + literal(v.PeerID) + ")"
 	}
 	list := q.arg("Array(Tuple(String, String))", raw("["+strings.Join(views, ",")+"]"))
-	return "(toString(collector), toString(peer_id)) NOT IN (SELECT (w.1, w.2) FROM (SELECT arrayJoin(" + list + ") AS w))"
+	return "(toString(collector), toString(peer_id)) IN (SELECT (w.1, w.2) FROM (SELECT arrayJoin(" + list + ") AS w))"
 }
 
 // conditions returns predicates on the route key, and predicates on content.

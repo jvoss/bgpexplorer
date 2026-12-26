@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
@@ -338,4 +339,36 @@ func TestRoutersAreNamed(t *testing.T) {
 	assert.Equal(t, 204, put(auth.Operator, `{"names":[{"address":"10.0.0.1","name":""}]}`))
 	assert.Equal(t, []string{"localhost"}, names(get[routerPage](e, "/routers").Items))
 	assert.Contains(t, e.as(auth.Admin, "GET", "/audit", nil).Body.String(), "router.name")
+}
+
+func TestWhatRoutersCount(t *testing.T) {
+	e := setup(t)
+	at := time.Now().Add(-time.Hour)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	e.peer("a", "10.0.0.1", "", func(p *metastore.Peer) {
+		p.RouterName, p.Source, p.Description, p.Software, p.Since = "r1", "bmp", "Transit", "FRRouting 10.4.1", at
+	})
+	e.peer("b", "10.0.0.2", "", func(p *metastore.Peer) { p.Source = "bmp" })
+	held := uint64(7)
+	save := func(at time.Time) {
+		t.Helper()
+		require.NoError(t, e.routes.SaveRouterCounts(t.Context(), "col-1", uint64(at.UnixNano()), []routestore.RouterCount{
+			{PeerID: "a", Kind: "table", Value: 9, Held: &held}, {PeerID: "a", Kind: "rejected", Value: 3}, {PeerID: "b", Kind: "rejected", Value: 4}}))
+	}
+	ask := func() api.PeerInfo {
+		t.Helper()
+		ps := get[page[api.PeerInfo]](e, "/peers?router=r1").Items
+		require.Len(t, ps, 1)
+		return ps[0]
+	}
+	assert.Equal(t, "Transit", ask().Description)
+	assert.Equal(t, "FRRouting 10.4.1", ask().Software)
+	save(at.Add(-time.Minute))
+	assert.Nil(t, ask().Counted, "an earlier session counted this")
+	save(at.Add(time.Minute))
+	got := ask().Counted
+	require.NotNil(t, got)
+	assert.WithinDuration(t, at.Add(time.Minute), got.At, time.Second)
+	assert.Equal(t, []routestore.RouterCount{{Kind: "rejected", Value: 3}, {Kind: "table", Value: 9, Held: &held}}, got.Counts)
+	assert.Nil(t, get[page[api.PeerInfo]](e, "/peers").Items[0].Counted, "only for one router")
 }

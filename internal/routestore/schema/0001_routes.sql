@@ -107,6 +107,21 @@ CREATE TABLE IF NOT EXISTS table_sizes (
 ENGINE = ReplacingMergeTree(seq)
 ORDER BY (collector, peer_id, family);
 
+-- What routers last counted themselves, each for one of its tables. Only the
+-- newest report about a peer counts.
+CREATE TABLE IF NOT EXISTS router_counts (
+    collector LowCardinality(String),
+    peer_id   String,
+    kind      LowCardinality(String), -- "table", "used", or why updates were dropped.
+    family    LowCardinality(String), -- Empty for all together.
+    value     UInt64,
+    held      Nullable(UInt64), -- How many the collector had then, if that can be compared.
+    seq       UInt64
+)
+ENGINE = ReplacingMergeTree(seq)
+ORDER BY (collector, peer_id, kind, family)
+TTL toDateTime(intDiv(seq, 1000000000)) + INTERVAL 7 DAY;
+
 -- What takes a read of the whole live table, prepared for pages as JSON.
 CREATE TABLE IF NOT EXISTS summaries (
     name String,

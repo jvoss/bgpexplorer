@@ -13,6 +13,7 @@ import { useSettled } from "../lib/settled";
 import { Confirm, Empty, Load, Notice, Status, Table } from "../ui/base";
 import { NameRouter } from "../ui/NameRouter";
 import { Addr } from "../ui/NetBox";
+import { RouterCounts } from "../ui/RouterCounts";
 import { Changed, Find } from "../ui/route";
 import { CollectorState } from "./CollectorList";
 
@@ -111,7 +112,15 @@ function Sessions({ of, onGone }: { of: string; onGone: () => void }) {
         </div>
       )}
       <Load of={peers}>
-        {(l) => <SessionTable of={of} rows={l.items} {...(operator && down > 0 && { onRemove: setRemoving })} />}
+        {(l) => {
+          const software = l.items.find((p) => p.up && p.software !== undefined)?.software;
+          return (
+            <>
+              {software !== undefined && <p className="hint">Runs {software}</p>}
+              <SessionTable of={of} rows={l.items} {...(operator && down > 0 && { onRemove: setRemoving })} />
+            </>
+          );
+        }}
       </Load>
     </>
   );
@@ -123,14 +132,22 @@ function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemo
       label={`Sessions of ${of}`}
       rows={rows}
       id={(p) => p.collector + p.id}
-      find={(p) => `${shows(p)} ${p.collector} ${p.up ? "up" : "down"}`}
+      find={(p) => `${shows(p)} ${p.description ?? ""} ${p.collector} ${p.up ? "up" : "down"}`}
       columns={[
         {
           head: "State",
           cell: (p) =>
             p.up ? <Status tone="good">Up</Status> : <Status tone="critical">{p.down_reason ?? "Down"}</Status>,
         },
-        { head: "Shows", cell: shows },
+        {
+          head: "Shows",
+          cell: (p) => (
+            <>
+              {shows(p)}
+              {p.description !== undefined && <div className="hint">{p.description}</div>}
+            </>
+          ),
+        },
         {
           head: "Collector",
           cell: (p) => (p.up && p.speaker !== p.collector ? `${p.collector}, standby` : p.collector),
@@ -138,10 +155,14 @@ function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemo
         {
           head: "Routes",
           wide: true,
-          cell: (p) =>
-            Object.entries(p.routes)
-              .map(([f, n]) => `${count(n)} ${familyName(f)}`)
-              .join(", "),
+          cell: (p) => (
+            <>
+              {Object.entries(p.routes)
+                .map(([f, n]) => `${count(n)} ${familyName(f)}`)
+                .join(", ")}
+              <RouterCounts of={p} />
+            </>
+          ),
         },
         { head: "Since", cell: (p) => <Changed at={p.since} /> },
         { head: "Resets", num: true, cell: (p) => count(p.flaps) },
