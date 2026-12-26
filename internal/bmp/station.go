@@ -637,6 +637,8 @@ func downReason(code uint8) string {
 		return "peer closed the session"
 	case gobmp.BMP_PEER_DOWN_REASON_PEER_DE_CONFIGURED:
 		return "router stopped monitoring the peer"
+	case gobmp.BMP_PEER_DOWN_REASON_TLV_FOLLOWS: // Of a Loc-RIB (RFC 9069).
+		return "router closed this table"
 	default:
 		return fmt.Sprintf("peer went down (reason %d)", code)
 	}

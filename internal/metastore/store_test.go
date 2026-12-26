@@ -461,3 +461,29 @@ func TestNamesReachWhatIsSaved(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"localhost", "ber", "b", "10.0.0.1"}, ws[0].Routers, "an address stays one")
 }
+
+// Another session makes up for a lost one only if it shows the same: the same
+// table of the same VRF.
+func TestWhatALostSessionCosts(t *testing.T) {
+	s, ctx := testdb.Meta(t), t.Context()
+	at := time.Now().Add(-time.Hour)
+	for _, c := range []string{"c1", "c2"} {
+		require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: c, BootID: 1}))
+	}
+	peer := func(c, id, rd string) *metastore.Peer {
+		p := &metastore.Peer{Collector: c, ID: id, Source: "bmp", Router: "10.0.0.1", RouterName: "r1", Address: "10.0.0.1", RIB: "loc-rib", VRFRD: rd, Families: []string{}, Since: at, SessionID: 1}
+		require.NoError(t, s.PeerUp(ctx, p))
+		return p
+	}
+	peer("c1", "red", "0:5")
+	blue := peer("c1", "blue", "0:7")
+	require.NoError(t, s.PeerDown(ctx, blue, time.Now(), "gone"))
+	rs, err := s.Routers(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []int{2, 1, 1}, []int{rs[0].Sessions, rs[0].Down, rs[0].Lost}, "the table of another VRF is no substitute")
+
+	peer("c2", "blue", "0:7")
+	rs, err = s.Routers(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []int{3, 1, 0}, []int{rs[0].Sessions, rs[0].Down, rs[0].Lost}, "the other collector still sees it")
+}

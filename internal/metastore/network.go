@@ -304,9 +304,9 @@ func (s *Store) Routers(ctx context.Context) ([]Router, error) {
 		array_agg(DISTINCT collector ORDER BY collector) AS collectors, sum(n)::int AS sessions, sum(down)::int AS down,
 		sum(CASE WHEN seen THEN 0 ELSE down END)::int AS lost, sum(flaps)::bigint AS resets, max(since) AS changed
 		FROM (SELECT router_name, collector, max(location) AS location, min(router) AS router, count(*) AS n, count(*) FILTER (WHERE NOT up) AS down,
-		    sum(flaps) AS flaps, max(since) AS since, bool_or(bool_or(up)) OVER (PARTITION BY router_name, source, rib, address) AS seen
+		    sum(flaps) AS flaps, max(since) AS since, bool_or(bool_or(up)) OVER (PARTITION BY router_name, source, rib, vrf_rd, address) AS seen
 		  FROM peers WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)
-		  GROUP BY router_name, collector, source, rib, address) p
+		  GROUP BY router_name, collector, source, rib, vrf_rd, address) p
 		GROUP BY router_name`)
 }
 
