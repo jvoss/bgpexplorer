@@ -405,7 +405,7 @@ func TestOwnPrefixesPathsAndUnassignedSpace(t *testing.T) {
 	assert.ElementsMatch(t, []string{"Your prefix 20.2.0.0/16 from AS65000 is RPKI invalid, so others may drop it", "a more specific prefix of yours would be RPKI invalid outside your network"},
 		strings.Split(got[detect.KindOwnInvalid], "\n"))
 	assert.NotContains(t, got, detect.KindOwnUncovered)
-	assert.Contains(t, got[detect.KindPathInvalid], "AS30 passes on routes")
+	assert.Contains(t, got[detect.KindPathInvalid], "Possible route leak by AS30")
 	assert.Equal(t, "AS666 announces a prefix in address space that nobody was given", got[detect.KindUnassigned])
 	// Once a router passes it on, it matters.
 	out := &testdb.Feed{T: t, Store: l.Store, Peer: &pb.Peer{Id: "o1", Source: "bmp", Router: "10.0.0.2", RouterName: "edge1", Address: "203.0.113.1", Asn: 3356, Rib: "adj-out-post", SessionId: 1}}

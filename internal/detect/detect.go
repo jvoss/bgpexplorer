@@ -369,7 +369,7 @@ func (d *Detector) leaks(ctx context.Context, p *pass) error {
 	ls, err := d.routes.Leaks(ctx, p.from, p.to, d.cfg.TransitFree)
 	for _, l := range ls {
 		p.add(metastore.Anomaly{Kind: KindRouteLeak, Severity: Critical, Collector: l.Collector, PeerID: l.PeerID,
-			Title: fmt.Sprintf("AS%d carries routes between two transit-free networks", l.Leaker)},
+			Title: fmt.Sprintf("Route leak by AS%d, between two of the largest networks", l.Leaker)},
 			map[string]any{"leaker": l.Leaker, "count": l.Count, "examples": l.Examples, "as_path": l.Path}, asn(l.Leaker))
 	}
 	return err

@@ -86,7 +86,7 @@ export const KINDS: Record<string, { name: string; help: string }> = {
   "rpki-invalid": { name: "RPKI invalid", help: "A route authorization forbids this origin or length" },
   "route-leak": {
     name: "Route leak",
-    help: "A path climbs back to a transit-free network, which breaks valley-free routing",
+    help: "A smaller network appears between two of the largest ones in the AS path. Those reach each other directly, so it probably passed on routes by mistake",
   },
   "filter-hygiene": { name: "Filtering", help: "Private, reserved or overly long prefixes or AS numbers" },
   "route-flapping": { name: "Route flapping", help: "A route keeps changing" },
@@ -112,8 +112,8 @@ export const KINDS: Record<string, { name: string; help: string }> = {
   "own-prefix-invalid": { name: "Your prefix is RPKI invalid", help: "Others may drop a prefix that you announce" },
   "own-prefix-uncovered": { name: "Your prefix lost its ROA", help: "A ROA protected this prefix and is gone" },
   "aspa-invalid": {
-    name: "AS path not authorized",
-    help: "A network passed on a route although the network before it does not name it as a provider (ASPA)",
+    name: "AS path does not fit (ASPA)",
+    help: "Networks can publish who their providers are, and this AS path goes through one that is not on such a list. Either a network passed on a route by mistake, or its neighbor's list is out of date",
   },
   "unassigned-space": { name: "Unassigned addresses", help: "A route to addresses that no registry has given out" },
   "session-down": { name: "Session down", help: "A monitored session ended" },

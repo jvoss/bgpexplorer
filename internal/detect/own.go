@@ -159,7 +159,7 @@ func (d *Detector) paths(ctx context.Context, p *pass) error {
 	}
 	for leaker, f := range found {
 		p.add(metastore.Anomaly{Kind: KindPathInvalid, Severity: Warning, Collector: f.first.Collector, PeerID: f.first.PeerID,
-			Title: leaker + " passes on routes that the networks before it did not give it to pass on"},
+			Title: "Possible route leak by " + leaker},
 			map[string]any{"leakers": f.leakers, "count": f.count, "examples": some(f.examples), "as_path": fmt.Sprint(f.first.ASNs)}, leaker)
 	}
 	return nil
