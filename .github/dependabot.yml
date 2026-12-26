@@ -1,8 +1,9 @@
 # One pull request a week for each kind, at most. Security fixes come at once.
 version: 2
+# eslint-plugin-jsx-a11y does not work with ESLint 10 yet.
 updates:
   - { package-ecosystem: gomod, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { go: { patterns: ["*"] } } }
-  - { package-ecosystem: npm, directory: /web, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { web: { patterns: ["*"] } } }
+  - { package-ecosystem: npm, directory: /web, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { web: { patterns: ["*"] } }, ignore: [{ dependency-name: "eslint", update-types: ["version-update:semver-major"] }, { dependency-name: "@eslint/js", update-types: ["version-update:semver-major"] }] }
   - { package-ecosystem: docker, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { images: { patterns: ["*"] } } }
-  - { package-ecosystem: docker-compose, directories: [/deploy/compose, /deploy/dev], schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { compose: { patterns: ["*"] } }, ignore: [{ dependency-name: "ghcr.io/jvoss/*" }, { dependency-name: "postgres", update-types: ["version-update:semver-major"] }] }
+  - { package-ecosystem: docker-compose, directories: [/deploy/compose, /deploy/dev], schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { compose: { patterns: ["*"] } }, ignore: [{ dependency-name: "ghcr.io/jvoss/*" }, { dependency-name: "jvoss/*" }, { dependency-name: "postgres", update-types: ["version-update:semver-major"] }] }
   - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 }, groups: { actions: { patterns: ["*"] } } }
