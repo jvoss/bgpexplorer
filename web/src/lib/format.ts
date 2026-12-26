@@ -33,10 +33,16 @@ export const stamp = (t: string | number | Date): string => `${day(t)} ${clock(t
 
 export function ago(t: string | number | Date, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - new Date(t).getTime()) / 1000));
-  if (s < 60) return `${s} s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
-  return plural(Math.floor(s / 86_400), "day") + " ago";
+  return `${lasting(s * 1000)} ago`;
+}
+
+/** How long something took, in one unit. */
+export function lasting(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h`;
+  return plural(Math.floor(s / 86_400), "day");
 }
 
 /** Whether something changed so lately that it deserves a second look: less than ten minutes ago. */

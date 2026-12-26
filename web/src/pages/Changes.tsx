@@ -1,18 +1,27 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type SubmitEvent, useState } from "react";
 import { call, client, query, without } from "../lib/api";
 import { viewName } from "../lib/bgp";
 import { clock, fromInput, plural, stamp, toInput } from "../lib/format";
 import { Choice, Empty, Load, Status, Table } from "../ui/base";
 import { RouteLink } from "../ui/route";
+import { Icon } from "../ui/Icon";
 import { PathCell } from "../ui/PathCell";
+import { ChangeTiles, HOURS, type Hours, MatchingTile } from "../ui/Tiles";
 import { TableTag } from "../ui/TableTag";
 
 export function Changes() {
   const { q = "", from, to } = useSearch({ from: "/changes" });
   const navigate = useNavigate({ from: "/changes" });
   const [text, setText] = useState(q);
+  const [last, setLast] = useState(q);
+  const [hours, setHours] = useState<Hours>("1");
+  // A link on the page can change the filter as well.
+  if (last !== q) {
+    setLast(q);
+    setText(q);
+  }
   const compare = from !== undefined;
   const filter = (e: SubmitEvent) => {
     e.preventDefault();
@@ -38,20 +47,32 @@ export function Changes() {
             })
           }
         />
+        {!compare && (
+          <div className="actions">
+            {q === "" && <span className="hint">Whole network</span>}
+            <Link to="/analytics">Analytics</Link>
+            <Choice label="Time span of the charts" value={hours} options={HOURS} onChange={setHours} />
+          </div>
+        )}
       </div>
-      <form className="filters" onSubmit={filter}>
-        <div className="field grow">
-          <label htmlFor="changes-q">Only routes that match</label>
+      {!compare && (q === "" ? <ChangeTiles hours={hours} /> : <MatchingTile q={q} hours={hours} />)}
+      <form className="toolbar" onSubmit={filter}>
+        <div className="grow">
           <input
-            id="changes-q"
+            aria-label="Only routes that match"
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="within:10.0.0.0/8, AS65000, vrf:RED, location:Berlin"
+            placeholder="Only routes that match, such as vrf:RED within:10.0.0.0/8"
             spellCheck={false}
           />
         </div>
         <button type="submit">Filter</button>
+        {q !== "" && (
+          <button type="button" onClick={() => void navigate({ search: (s) => without(s, "q") })}>
+            Show all
+          </button>
+        )}
       </form>
       {compare ? <Compare q={q} from={from} to={to} /> : <Live q={q} />}
     </>
@@ -70,6 +91,7 @@ function Live({ q }: { q: string }) {
     <>
       <div className="actions start">
         <button type="button" aria-pressed={paused} onClick={() => setPaused(!paused)}>
+          <Icon name={paused ? "play" : "pause"} />
           {paused ? "Resume" : "Pause"}
         </button>
         <span className="hint">{paused ? "Paused" : "New changes appear at the top"}</span>
@@ -91,7 +113,7 @@ function Live({ q }: { q: string }) {
                   head: "Change",
                   cell: (r) =>
                     r.kind === "withdraw" ? (
-                      <Status tone="serious">Withdrawn</Status>
+                      <Status tone="critical">Withdrawn</Status>
                     ) : (
                       <Status tone="info">Announced</Status>
                     ),

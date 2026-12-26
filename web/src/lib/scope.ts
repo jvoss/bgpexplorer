@@ -1,5 +1,5 @@
 import { query } from "./api";
-import { isDestination } from "./bgp";
+import { isDestination, routeName } from "./bgp";
 
 export const term = (key: string, value: string): string =>
   /^[^\s"]+$/.test(value) ? `${key}:${value}` : `${key}:"${value.replaceAll('"', "")}"`;
@@ -50,6 +50,26 @@ export const asSearch = ({ address, vrf, location, router }: Where): string =>
   ]
     .filter(Boolean)
     .join(" ");
+
+/** The search that finds one route and no other, where the search has the words for it. */
+export function exact({
+  family,
+  nlri,
+  rd,
+}: {
+  family: string;
+  nlri: string;
+  rd?: string | undefined;
+}): string | undefined {
+  const prefix = routeName(nlri);
+  if (!prefix.includes("/") || !isDestination(prefix)) return undefined;
+  return [
+    `family:${family}`,
+    ...(rd === undefined ? [] : [`rd:${rd}`]),
+    ...(nlri.startsWith("[5]") ? ["type:5"] : []),
+    `prefix:${prefix}`,
+  ].join(" ");
+}
 
 /** Keeps a value from the URL only if it is one of those that the server knows. */
 export const one = <T extends string>(value: string, of: readonly T[]): T | undefined => of.find((x) => x === value);

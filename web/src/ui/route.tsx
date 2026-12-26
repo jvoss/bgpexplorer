@@ -5,7 +5,7 @@ import { type ASName, call, client, type Peer, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
 import { evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { useCommunity } from "../lib/communities";
-import { ago, isRecent, stamp } from "../lib/format";
+import { ago, isRecent, plural, stamp } from "../lib/format";
 import { peersQuery } from "../lib/queries";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
@@ -166,8 +166,101 @@ export function Anatomy({ route: r }: { route: Route }) {
   const owner = nextHopOwner(r.next_hop, peers.data?.items ?? []);
   const direct = r.source === "bgp";
   const extended = r.ext_communities.filter((c) => !c.startsWith("rt:"));
+  const communities = [...r.communities, ...r.large_communities];
+  const more = [
+    <Fact
+      key="family"
+      name="Family"
+      help={r.evpn_type === undefined ? undefined : `Type ${r.evpn_type}, ${evpnType(r.evpn_type)}`}
+    >
+      {familyName(r.family)}
+    </Fact>,
+    r.rd !== undefined && (
+      <Fact key="rd" name="Route distinguisher" help="Keeps equal prefixes of different VRFs apart">
+        <Find q={`rd:${r.rd}`}>{r.rd}</Find>
+      </Fact>
+    ),
+    r.origin_as !== undefined && (
+      <Fact key="origin-as" name="Origin AS">
+        <AS n={r.origin_as} q={`origin:${r.origin_as}`} />
+      </Fact>
+    ),
+    r.route_targets.length > 0 && (
+      <Fact key="targets" name="Route targets">
+        <ul>
+          {r.route_targets.map((t) => (
+            <Target key={t} rt={t} />
+          ))}
+        </ul>
+      </Fact>
+    ),
+    extended.length > 0 && (
+      <Fact key="extended" name="Extended communities">
+        {extended.join(", ")}
+      </Fact>
+    ),
+    r.labels.length > 0 && (
+      <Fact key="labels" name={r.encapsulation === "vxlan" ? "VNI" : "Label"}>
+        {r.labels.join(", ")}
+        {r.encapsulation !== undefined && <span className="hint"> {r.encapsulation}</span>}
+      </Fact>
+    ),
+    ...optional(r).map(({ name, value, help }) => (
+      <Fact key={name} name={name} help={help}>
+        {value}
+      </Fact>
+    )),
+  ].filter((x) => x !== false);
   return (
     <div className="anatomy">
+      <section aria-label="Attributes">
+        <h3>Attributes</h3>
+        <dl className="facts">
+          <Fact name="Next hop" help={owner}>
+            <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find> <Owner ip={r.next_hop} />
+          </Fact>
+          <Fact
+            name="AS path"
+            help={
+              r.as_path_length > 0 ? (
+                <>
+                  Length {r.as_path_length}. <Networks asns={r.as_path_asns} />
+                </>
+              ) : undefined
+            }
+          >
+            <ASPath route={r} />
+          </Fact>
+          {r.local_pref !== undefined && (
+            <Fact name="Local preference" help="Higher wins, before anything else">
+              {r.local_pref}
+            </Fact>
+          )}
+          {r.med !== undefined && (
+            <Fact name="MED" help="Lower wins, between paths from the same neighbor AS">
+              {r.med}
+            </Fact>
+          )}
+          <Fact name="Origin" help={ORIGINS[r.origin]}>
+            {r.origin}
+          </Fact>
+          {communities.length > 0 && (
+            <Fact name="Communities">
+              <ul>
+                {communities.map((c) => (
+                  <li key={c}>
+                    <Community of={c} />
+                  </li>
+                ))}
+              </ul>
+            </Fact>
+          )}
+        </dl>
+        <details className="more">
+          <summary>{`Show ${plural(more.length, "more attribute")}`}</summary>
+          <dl className="facts">{more}</dl>
+        </details>
+      </section>
       <section aria-label="Where it came from">
         <h3>Where it came from</h3>
         <ol className="origin-chain">
@@ -195,98 +288,6 @@ export function Anatomy({ route: r }: { route: Route }) {
             <p className="hint">Last time the route changed</p>
           </li>
         </ol>
-      </section>
-      <section aria-label="Attributes">
-        <h3>Attributes</h3>
-        <dl className="facts">
-          <Fact
-            name="Family"
-            help={r.evpn_type === undefined ? undefined : `Type ${r.evpn_type}, ${evpnType(r.evpn_type)}`}
-          >
-            {familyName(r.family)}
-          </Fact>
-          {r.rd !== undefined && (
-            <Fact name="Route distinguisher" help="Keeps equal prefixes of different VRFs apart">
-              <Find q={`rd:${r.rd}`}>{r.rd}</Find>
-            </Fact>
-          )}
-          <Fact name="Next hop" help={owner}>
-            <Find q={`nh:${r.next_hop}`}>{r.next_hop}</Find> <Owner ip={r.next_hop} />
-          </Fact>
-          <Fact
-            name="AS path"
-            help={
-              r.as_path_length > 0 ? (
-                <>
-                  Length {r.as_path_length}. <Networks asns={r.as_path_asns} />
-                </>
-              ) : undefined
-            }
-          >
-            <ASPath route={r} />
-          </Fact>
-          {r.origin_as !== undefined && (
-            <Fact name="Origin AS">
-              <AS n={r.origin_as} q={`origin:${r.origin_as}`} />
-            </Fact>
-          )}
-          <Fact name="Origin" help={ORIGINS[r.origin]}>
-            {r.origin}
-          </Fact>
-          {r.local_pref !== undefined && (
-            <Fact name="Local preference" help="Higher wins, before anything else">
-              {r.local_pref}
-            </Fact>
-          )}
-          {r.med !== undefined && (
-            <Fact name="MED" help="Lower wins, between paths from the same neighbor AS">
-              {r.med}
-            </Fact>
-          )}
-          {r.communities.length > 0 && (
-            <Fact name="Communities">
-              <ul>
-                {r.communities.map((c) => (
-                  <li key={c}>
-                    <Community of={c} />
-                  </li>
-                ))}
-              </ul>
-            </Fact>
-          )}
-          {r.large_communities.length > 0 && (
-            <Fact name="Large communities">
-              <ul>
-                {r.large_communities.map((c) => (
-                  <li key={c}>
-                    <Community of={c} />
-                  </li>
-                ))}
-              </ul>
-            </Fact>
-          )}
-          {r.route_targets.length > 0 && (
-            <Fact name="Route targets">
-              <ul>
-                {r.route_targets.map((t) => (
-                  <Target key={t} rt={t} />
-                ))}
-              </ul>
-            </Fact>
-          )}
-          {extended.length > 0 && <Fact name="Extended communities">{extended.join(", ")}</Fact>}
-          {r.labels.length > 0 && (
-            <Fact name={r.encapsulation === "vxlan" ? "VNI" : "Label"}>
-              {r.labels.join(", ")}
-              {r.encapsulation !== undefined && <span className="hint"> {r.encapsulation}</span>}
-            </Fact>
-          )}
-          {optional(r).map(({ name, value, help }) => (
-            <Fact key={name} name={name} help={help}>
-              {value}
-            </Fact>
-          ))}
-        </dl>
       </section>
       <Others list={r.other_attributes} />
     </div>

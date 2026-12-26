@@ -4,7 +4,7 @@ import { useState } from "react";
 import { LiveProvider } from "../lib/live";
 import { MomentsProvider } from "../lib/moments";
 import { overviewQuery } from "../lib/queries";
-import { asSearch } from "../lib/scope";
+import { asSearch, exact } from "../lib/scope";
 import { askToSignIn, useAccess } from "../lib/session";
 import { NARROW, useMedia } from "../lib/media";
 import { AppearanceMenu } from "./Appearance";
@@ -18,6 +18,10 @@ import { PastStrip, TimeControl } from "./TimeControl";
 /** Pages whose content can be moved through time. */
 const TIMED = ["/reach", "/search"];
 
+/** The search that finds the route of the page. */
+const named = ({ family = "", nlri = "", rd }: { family?: string; nlri?: string; rd?: string }): string =>
+  exact({ family, nlri, rd }) ?? nlri;
+
 export function Shell() {
   const s = useSearch({ strict: false });
   const path = useLocation({ select: (l) => l.pathname });
@@ -26,7 +30,14 @@ export function Shell() {
   const narrow = useMedia(NARROW);
   const overview = useQuery({ ...overviewQuery, enabled: access.full });
   const timed = TIMED.includes(path) && access.history;
-  const text = path === "/reach" ? (s.address === undefined ? (s.nlri ?? "") : asSearch(s)) : (s.q ?? "");
+  const text =
+    path === "/reach"
+      ? s.address === undefined
+        ? named(s)
+        : asSearch(s)
+      : path === "/history"
+        ? named(s)
+        : (s.q ?? "");
   return (
     <LiveProvider watch={s.address ?? s.nlri ?? ""}>
       <a className="skip" href="#main">

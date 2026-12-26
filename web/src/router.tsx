@@ -8,6 +8,7 @@ import { ASNames } from "./pages/ASNames";
 import { Changes } from "./pages/Changes";
 import { Communities } from "./pages/Communities";
 import { Egress } from "./pages/Egress";
+import { History } from "./pages/History";
 import { Home } from "./pages/Home";
 import { Insights } from "./pages/Insights";
 import { MonitorDetail } from "./pages/MonitorDetail";
@@ -69,6 +70,12 @@ const search = createRoute({
   component: Search,
   validateSearch: (r: Raw) => texts(r, "q", "by", "at", "pick"),
 });
+const history = createRoute({
+  ...at,
+  path: "/history",
+  component: History,
+  validateSearch: (r: Raw) => texts(r, "family", "nlri", "rd", "router", "field", "span"),
+});
 const changes = createRoute({
   ...at,
   path: "/changes",
@@ -107,6 +114,7 @@ export const routeTree = root.addChildren([
   home,
   reach,
   search,
+  history,
   changes,
   vrfs,
   vrf,

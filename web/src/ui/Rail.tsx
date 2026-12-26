@@ -79,7 +79,7 @@ export const opensTo = (path: string, a: Access): boolean =>
 
 /** Which entry of the menu a page belongs to. */
 function entry(path: string): string {
-  if (path === "/search" || path === "/reach") return "/";
+  if (["/search", "/reach", "/history"].includes(path)) return "/";
   const [, first = ""] = path.split("/");
   return { admin: "/admin/people", insights: "/insights/prefixes" }[first] ?? `/${first}`;
 }

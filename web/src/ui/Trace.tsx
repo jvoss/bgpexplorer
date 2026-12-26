@@ -113,7 +113,7 @@ export function Trace({
   return (
     <section>
       <div className="head">
-        <h2>Trace from {router}</h2>
+        <h2>Path from {router}</h2>
         <p>
           Read from what each router reported, not from probes. Core routers that only switch labels are not listed.
         </p>
