@@ -359,6 +359,25 @@ describe("what others know about it", () => {
     await open(URL20);
     expect(await screen.findByText(/It timed out/)).toBeInTheDocument();
   });
+  test("compares your routes with those of the internet", async () => {
+    const { user } = await open(URL20);
+    expect(await screen.findByText(/vantage points on the internet see it|The internet also gets it/)).toBeVisible();
+    const jump = vi.spyOn(Element.prototype, "scrollIntoView");
+    await press(user, "Compare");
+    expect(jump.mock.contexts.at(-1)).toBe(document.getElementById("outside"));
+    const out = within(screen.getByRole("region", { name: "Seen from outside" }));
+    const both = within(out.getByRole("region", { name: "Your routers and the internet" }));
+    expect(both.getByRole("columnheader", { name: "Your routers" })).toBeInTheDocument();
+    expect(both.getByRole("cell", { name: "AS path length" })).toBeInTheDocument();
+    expect(out.getByRole("region", { name: "Last networks" })).toBeInTheDocument();
+    await user.click(out.getByText(/from all over the world/));
+    expect(out.getByRole("region", { name: "Paths from outside" })).toBeInTheDocument();
+    // Sources tell only how it is now.
+    await open(`${URL20}&at=2026-01-01T00:00:00Z`);
+    expect(await screen.findByText(/how it is now, not how it was then/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Compare" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Your routers" })).toBeNull();
+  });
 });
 
 describe("search results", () => {

@@ -206,6 +206,18 @@ func Incidents() []Incident {
 			n.Internet.edit(k[0], func(d *destination) { d.gone = false })
 			n.changed(k...)
 		}},
+		{"communities that keep changing", func(ctx context.Context, n *Network) {
+			k := n.pick(252, 1)
+			for i := range uint16(24) {
+				n.Internet.edit(k[0], func(d *destination) { d.mark = 2000 + i%2 })
+				n.changed(k...)
+				if !n.wait(ctx, 2*time.Second) {
+					break
+				}
+			}
+			n.Internet.edit(k[0], func(d *destination) { d.mark = 0 })
+			n.changed(k...)
+		}},
 		{"route leak", func(ctx context.Context, n *Network) {
 			n.force(ctx, 60*time.Second, n.pick(303, 40), []uint32{leakingAS, 6453, firstOrigin + 7})
 		}},

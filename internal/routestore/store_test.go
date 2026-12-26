@@ -577,6 +577,48 @@ func TestSessionResetsAreNotFlapping(t *testing.T) {
 	assert.Empty(t, fl, "the session flaps, not the route")
 }
 
+// Routers can send updates all day that change no path. Those that do have to be told apart.
+func TestWhatKeepsChanging(t *testing.T) {
+	s := testdb.Routes(t)
+	at := time.Now().Add(-time.Minute)
+	f := &testdb.Feed{T: t, Store: s, Peer: &pb.Peer{Id: "p", RouterName: "pe1", SessionId: 1}}
+	for i := range uint32(8) {
+		when := at.Add(time.Duration(i) * time.Second)
+		f.Announce(when, "ipv4-unicast", "", "10.1.0.0/24", testdb.Path("1 2", 1, 2), func(_ *pb.Route, a *pb.Attributes) {
+			a.Communities = []string{fmt.Sprintf("65000:%d", i)}
+			a.Med = new(i / 4)
+		})
+		f.Announce(when, "ipv4-unicast", "", "10.2.0.0/24", testdb.Path(fmt.Sprintf("1 %d 2", i+5), 1, i+5, 2), func(_ *pb.Route, a *pb.Attributes) {
+			a.Communities = []string{fmt.Sprintf("65000:%d", i)}
+		})
+		f.Announce(when, "ipv4-unicast", "", "10.4.0.0/24", testdb.Path("1 2", 1, 2), func(r *pb.Route, a *pb.Attributes) {
+			odd := i%2 == 1
+			a.Origin = map[bool]string{false: "igp", true: "incomplete"}[odd]
+			a.AtomicAggregate, r.Labels = odd, []uint32{i}
+			a.OriginatorId = fmt.Sprintf("10.0.0.%d", i)
+			a.ClusterList, a.Other = []string{a.OriginatorId}, []string{a.OriginatorId}
+		})
+		if i%2 == 0 {
+			f.Announce(when, "ipv4-unicast", "", "10.3.0.0/24", testdb.Path("1 2", 1, 2))
+		} else {
+			f.Withdraw(when, "ipv4-unicast", "", "10.3.0.0/24")
+		}
+	}
+	fl, err := s.Flappers(t.Context(), at.Add(-time.Minute), 3, 10)
+	require.NoError(t, err)
+	require.Len(t, fl, 4)
+	got := map[string]routestore.Flapper{}
+	for _, x := range fl {
+		got[x.NLRI] = x
+	}
+	assert.EqualValues(t, 7, got["10.1.0.0/24"].SamePath, "the first one is not known to have changed nothing")
+	assert.Equal(t, []string{"communities", "MED"}, got["10.1.0.0/24"].Attributes)
+	assert.Equal(t, []string{"origin", "aggregator", "originator", "cluster list", "labels", "other attributes"}, got["10.4.0.0/24"].Attributes)
+	assert.Zero(t, got["10.2.0.0/24"].SamePath, "communities that come with a new path are not noise")
+	assert.Zero(t, got["10.3.0.0/24"].SamePath)
+	assert.Empty(t, got["10.3.0.0/24"].Attributes)
+}
+
 // Every attribute that can be asked for has to be a valid condition.
 func TestPresenceConditions(t *testing.T) {
 	s := testdb.Routes(t)

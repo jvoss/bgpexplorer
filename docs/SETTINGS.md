@@ -78,7 +78,7 @@ Each source is a file or an `https://` address, and is off until you name one.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `BGPX_FLAP_CHANGES` | `10` | Changes of one route within ten minutes that count as flapping |
+| `BGPX_FLAP_CHANGES` | `10` | Changes of one route within ten minutes that count as flapping, or as noisy updates when the path stays the same |
 | `BGPX_STORM_PER_MINUTE` | `1000` | Below this many changes a minute, a session is never called a storm |
 | `BGPX_TRANSIT_FREE_ASNS` | the well-known ones | Networks that buy no transit, to recognize route leaks |
 | `BGPX_WEBHOOK_ALLOW` | | Private ranges that webhooks and other alert destinations may be in |

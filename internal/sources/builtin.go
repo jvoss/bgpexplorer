@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-const maxPaths = 40
-
 // RIPEstat is the data of the RIPE NCC's Routing Information Service.
 type RIPEstat struct {
 	*Client
@@ -74,7 +72,8 @@ func (r *RIPEstat) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicPre
 	if p.Addr().Is6() {
 		v = st.Visibility.V6
 	}
-	out := &PublicPrefix{Prefix: p, Routing: true, Origins: []PublicOrigin{}, MoreSpecific: []PublicOrigin{}, Paths: []PublicPath{}, Facts: []PublicFact{}, Seeing: v.Peers, Total: v.Total}
+	out := blank(p)
+	out.Routing, out.Seeing, out.Total = true, v.Peers, v.Total
 	if found, err := netip.ParsePrefix(st.Resource); err == nil {
 		out.Prefix = found
 	}
@@ -107,26 +106,18 @@ func (r *RIPEstat) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicPre
 		return out, nil //nolint:nilerr // the state alone is worth showing
 	}
 	// The status can be hours old. What the collectors hold now counts.
-	had, origins, peers := map[string]bool{}, map[uint32]bool{}, 0
+	all := newVantage()
 	for _, c := range lg.RRCs {
 		for _, x := range c.Peers {
-			if x.Prefix != out.Prefix {
-				continue
-			}
-			peers++
-			if n, err := strconv.ParseUint(x.Path[strings.LastIndex(x.Path, " ")+1:], 10, 32); err == nil {
-				origins[uint32(n)] = true
-			}
-			if !had[x.Path] && len(out.Paths) < maxPaths {
-				had[x.Path] = true
-				out.Paths = append(out.Paths, PublicPath{c.RRC, c.Location, x.Peer, x.Path})
+			if x.Prefix == out.Prefix {
+				all.add(PublicPath{c.RRC, c.Location, x.Peer, x.Path})
 			}
 		}
 	}
-	out.Seeing = peers
+	all.into(out)
 	out.Total = max(out.Total, out.Seeing)
 	out.Origins = []PublicOrigin{}
-	for _, n := range slices.Sorted(maps.Keys(origins)) {
+	for _, n := range slices.Sorted(maps.Keys(all.origins)) {
 		out.Origins = append(out.Origins, PublicOrigin{ASN: n})
 	}
 	return out, nil
@@ -175,8 +166,9 @@ func (r *RouteViews) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicP
 	if err := r.get(ctx, r.Base+"/guest/prefix/"+p.String(), &a); err != nil {
 		return nil, err
 	}
-	out := &PublicPrefix{Prefix: p, Routing: true, Origins: []PublicOrigin{}, MoreSpecific: []PublicOrigin{}, Paths: []PublicPath{}, Facts: []PublicFact{}}
-	had := map[string]bool{}
+	out := blank(p)
+	out.Routing = true
+	all := newVantage()
 	for _, x := range a {
 		if x.Prefix != p {
 			continue
@@ -184,17 +176,14 @@ func (r *RouteViews) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicP
 		if !slices.ContainsFunc(out.Origins, func(o PublicOrigin) bool { return o.ASN == x.Origin }) {
 			out.Origins = append(out.Origins, PublicOrigin{ASN: x.Origin})
 		}
-		out.Seeing += len(x.Peers)
 		if x.RPKI != "" {
 			out.Facts = append(out.Facts, PublicFact{fmt.Sprintf("RPKI for AS%d", x.Origin), x.RPKI})
 		}
 		for _, y := range x.Peers {
-			if !had[y.Path] && len(out.Paths) < maxPaths {
-				had[y.Path] = true
-				out.Paths = append(out.Paths, PublicPath{Collector: y.Collector, Peer: "AS" + strconv.FormatUint(uint64(y.ASN), 10), ASPath: y.Path})
-			}
+			all.add(PublicPath{Collector: y.Collector, Peer: "AS" + strconv.FormatUint(uint64(y.ASN), 10), ASPath: y.Path})
 		}
 	}
+	all.into(out)
 	return out, nil
 }
 
@@ -253,7 +242,9 @@ func (r *RDAP) LookupPrefix(ctx context.Context, p netip.Prefix) (*PublicPrefix,
 	if err := r.get(ctx, r.Base+"/ip/"+p.String(), &x); err != nil {
 		return nil, err
 	}
-	return &PublicPrefix{Prefix: p, Origins: []PublicOrigin{}, MoreSpecific: []PublicOrigin{}, Paths: []PublicPath{}, Facts: x.facts()}, nil
+	out := blank(p)
+	out.Facts = x.facts()
+	return out, nil
 }
 
 // LookupAS asks who holds an AS number.
@@ -342,7 +333,7 @@ func (r *IRRExplorer) LookupPrefix(ctx context.Context, p netip.Prefix) (*Public
 		if x.Prefix != p {
 			continue
 		}
-		out := &PublicPrefix{Prefix: p, Origins: []PublicOrigin{}, MoreSpecific: []PublicOrigin{}, Paths: []PublicPath{}, Facts: []PublicFact{}}
+		out := blank(p)
 		for _, db := range slices.Sorted(maps.Keys(x.Routes)) {
 			var as []string
 			for _, o := range x.Routes[db] {

@@ -2833,6 +2833,8 @@ export interface components {
             peers: number;
         };
         Flapper: {
+            /** @description What those changed, for example communities or MED */
+            attributes: string[];
             /** Format: int64 */
             changes: number;
             family: string;
@@ -2842,6 +2844,11 @@ export interface components {
             /** Format: int64 */
             peers: number;
             rd?: string;
+            /**
+             * Format: int64
+             * @description Changes that left the AS path and next hop as they were
+             */
+            same_path: number;
             /** Format: int64 */
             withdraws: number;
         };
@@ -4132,6 +4139,15 @@ export interface components {
             name: string;
             value: string;
         };
+        PublicLength: {
+            /**
+             * Format: int64
+             * @description AS path length, with prepending
+             */
+            length: number;
+            /** Format: int64 */
+            seeing: number;
+        };
         PublicOrigin: {
             /** Format: int32 */
             asn: number;
@@ -4144,12 +4160,19 @@ export interface components {
             peer: string;
         };
         PublicPrefix: {
+            /**
+             * Format: int64
+             * @description Vantage points that hear it from the origin itself
+             */
+            direct: number;
             facts: components["schemas"]["PublicFact"][];
             /** Format: date-time */
             first_seen?: string;
+            /** @description How long the AS paths are, over all vantage points */
+            lengths: components["schemas"]["PublicLength"][];
             more_specific: components["schemas"]["PublicOrigin"][];
             origins: components["schemas"]["PublicOrigin"][];
-            /** @description A sample, one for each different path */
+            /** @description A sample from all collectors, one for each different path */
             paths: components["schemas"]["PublicPath"][];
             /** @description What was found, which can be less specific than what was asked */
             prefix: string;
@@ -4165,6 +4188,8 @@ export interface components {
              * @description Vantage points that could see it
              */
             total: number;
+            /** @description Networks right before the origin, over all vantage points, most seen first */
+            upstreams: components["schemas"]["PublicUpstream"][];
         };
         PublicUpdate: {
             collector: string;
@@ -4176,6 +4201,15 @@ export interface components {
             /** Format: date-time */
             time: string;
             withdrawn: boolean;
+        };
+        PublicUpstream: {
+            /** Format: int32 */
+            asn: number;
+            /**
+             * Format: int64
+             * @description Vantage points whose path enters the origin through it
+             */
+            seeing: number;
         };
         ROA: {
             /** Format: int32 */

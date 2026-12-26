@@ -9,6 +9,7 @@ import (
 	"iter"
 	"math"
 	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
@@ -56,6 +57,7 @@ type destination struct {
 	salt   uint32 // Changes which networks carry it, and how.
 	gone   bool
 	forced []uint32 // Overrides every path.
+	mark   uint16   // One more community, unless zero.
 }
 
 // Internet is the global table as each site sees it.
@@ -241,6 +243,11 @@ func (w *Internet) attrs(c choice, external bool) *Attrs {
 }
 
 func (w *Internet) route(d *destination, a *Attrs) []Route {
+	if a != nil && d.mark != 0 {
+		marked := *a
+		marked.Comms = append(slices.Clone(a.Comms), ASN<<16|uint32(d.mark))
+		a = &marked
+	}
 	r := Route{Family: bgp.RF_IPv4_UC, NLRI: must(bgp.NewIPAddrPrefix(d.prefix)), Attrs: a}
 	if d.prefix.Addr().Is6() {
 		r.Family = bgp.RF_IPv6_UC

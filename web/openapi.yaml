@@ -1259,6 +1259,11 @@ components:
     Flapper:
       additionalProperties: false
       properties:
+        attributes:
+          description: What those changed, for example communities or MED
+          items:
+            type: string
+          type: array
         changes:
           format: int64
           minimum: 0
@@ -1276,6 +1281,11 @@ components:
           type: integer
         rd:
           type: string
+        same_path:
+          description: Changes that left the AS path and next hop as they were
+          format: int64
+          minimum: 0
+          type: integer
         withdraws:
           format: int64
           minimum: 0
@@ -1287,6 +1297,8 @@ components:
         - withdraws
         - peers
         - last
+        - same_path
+        - attributes
       type: object
     FleetOut:
       additionalProperties: false
@@ -4194,6 +4206,20 @@ components:
         - name
         - value
       type: object
+    PublicLength:
+      additionalProperties: false
+      properties:
+        length:
+          description: AS path length, with prepending
+          format: int64
+          type: integer
+        seeing:
+          format: int64
+          type: integer
+      required:
+        - length
+        - seeing
+      type: object
     PublicOrigin:
       additionalProperties: false
       properties:
@@ -4225,6 +4251,10 @@ components:
     PublicPrefix:
       additionalProperties: false
       properties:
+        direct:
+          description: Vantage points that hear it from the origin itself
+          format: int64
+          type: integer
         facts:
           items:
             $ref: "#/components/schemas/PublicFact"
@@ -4232,6 +4262,11 @@ components:
         first_seen:
           format: date-time
           type: string
+        lengths:
+          description: How long the AS paths are, over all vantage points
+          items:
+            $ref: "#/components/schemas/PublicLength"
+          type: array
         more_specific:
           items:
             $ref: "#/components/schemas/PublicOrigin"
@@ -4241,7 +4276,7 @@ components:
             $ref: "#/components/schemas/PublicOrigin"
           type: array
         paths:
-          description: A sample, one for each different path
+          description: A sample from all collectors, one for each different path
           items:
             $ref: "#/components/schemas/PublicPath"
           type: array
@@ -4259,6 +4294,11 @@ components:
           description: Vantage points that could see it
           format: int64
           type: integer
+        upstreams:
+          description: Networks right before the origin, over all vantage points, most seen first
+          items:
+            $ref: "#/components/schemas/PublicUpstream"
+          type: array
       required:
         - prefix
         - routing
@@ -4267,6 +4307,9 @@ components:
         - total
         - more_specific
         - paths
+        - direct
+        - upstreams
+        - lengths
         - facts
       type: object
     PublicUpdate:
@@ -4301,6 +4344,21 @@ components:
         - peer
         - peer_as
         - path
+      type: object
+    PublicUpstream:
+      additionalProperties: false
+      properties:
+        asn:
+          format: int32
+          minimum: 0
+          type: integer
+        seeing:
+          description: Vantage points whose path enters the origin through it
+          format: int64
+          type: integer
+      required:
+        - asn
+        - seeing
       type: object
     ROA:
       additionalProperties: false

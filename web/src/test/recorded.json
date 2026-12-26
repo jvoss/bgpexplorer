@@ -741,54 +741,66 @@
   "GET /analytics/flapping": {
     "items": [
       {
-        "changes": 56,
+        "attributes": [],
+        "changes": 79,
         "family": "ipv4-unicast",
-        "last": "2026-12-25T19:26:50.014416Z",
-        "nlri": "29.151.0.0/24",
-        "peers": 161,
-        "withdraws": 3701
+        "last": "2026-12-26T14:21:36.542804Z",
+        "nlri": "22.238.0.0/24",
+        "peers": 35,
+        "same_path": 0,
+        "withdraws": 1240
       },
       {
-        "changes": 47,
-        "family": "ipv4-unicast",
-        "last": "2026-12-25T19:13:41.015635Z",
-        "nlri": "29.134.0.0/21",
-        "peers": 160,
-        "withdraws": 3209
-      },
-      {
-        "changes": 26,
+        "attributes": ["extended communities", "EVPN attributes"],
+        "changes": 27,
         "family": "l2vpn-evpn",
-        "last": "2026-12-25T19:20:05.585741Z",
+        "last": "2026-12-26T14:21:34.29858Z",
         "nlri": "[2]:[0]:[48]:[00:50:56:10:00:01]:[32]:[10.50.10.200]",
         "peers": 1,
         "rd": "10.255.1.3:10010",
-        "withdraws": 12
+        "same_path": 2,
+        "withdraws": 17
       },
       {
-        "changes": 26,
+        "attributes": [],
+        "changes": 24,
         "family": "l2vpn-evpn",
-        "last": "2026-12-25T19:20:05.585794Z",
+        "last": "2026-12-26T14:21:35.189321Z",
         "nlri": "[2]:[0]:[48]:[00:50:56:10:00:01]:[32]:[10.50.10.200]",
         "peers": 1,
         "rd": "10.255.1.1:10010",
-        "withdraws": 13
+        "same_path": 0,
+        "withdraws": 15
       },
       {
-        "changes": 14,
+        "attributes": [],
+        "changes": 19,
         "family": "ipv4-unicast",
-        "last": "2026-12-25T19:26:55.535937Z",
-        "nlri": "23.9.0.0/17",
-        "peers": 161,
-        "withdraws": 5
+        "last": "2026-12-26T14:21:36.487221Z",
+        "nlri": "25.183.0.0/22",
+        "peers": 35,
+        "same_path": 0,
+        "withdraws": 7
       },
       {
-        "changes": 14,
+        "attributes": [],
+        "changes": 18,
+        "family": "ipv6-unicast",
+        "last": "2026-12-26T14:22:26.66528Z",
+        "nlri": "2a00:54:f000::/44",
+        "peers": 35,
+        "same_path": 0,
+        "withdraws": 8
+      },
+      {
+        "attributes": [],
+        "changes": 17,
         "family": "ipv4-unicast",
-        "last": "2026-12-25T19:26:50.029204Z",
-        "nlri": "26.181.0.0/20",
-        "peers": 161,
-        "withdraws": 3
+        "last": "2026-12-26T14:21:36.553004Z",
+        "nlri": "25.1.0.0/22",
+        "peers": 35,
+        "same_path": 0,
+        "withdraws": 6
       }
     ]
   },
@@ -2607,6 +2619,7 @@
     "items": [
       {
         "prefix": {
+          "direct": 0,
           "facts": [
             {
               "name": "Route object for AS15169",
@@ -2614,6 +2627,24 @@
             }
           ],
           "first_seen": "2002-11-06T16:00:00Z",
+          "lengths": [
+            {
+              "length": 2,
+              "seeing": 271
+            },
+            {
+              "length": 3,
+              "seeing": 78
+            },
+            {
+              "length": 4,
+              "seeing": 12
+            },
+            {
+              "length": 5,
+              "seeing": 1
+            }
+          ],
           "more_specific": [],
           "origins": [
             {
@@ -2628,40 +2659,66 @@
               "peer": "5.57.80.113"
             },
             {
-              "as_path": "8218 15169",
-              "collector": "RRC01",
-              "location": "London, GB",
-              "peer": "5.57.80.210"
+              "as_path": "59919 15169",
+              "collector": "RRC00",
+              "location": "Amsterdam, NL",
+              "peer": "5.178.95.254"
             },
             {
-              "as_path": "48070 15169",
-              "collector": "RRC01",
-              "location": "London, GB",
-              "peer": "5.57.81.127"
+              "as_path": "61138 55850 15169",
+              "collector": "RRC25",
+              "location": "Amsterdam, NL",
+              "peer": "14.1.54.38"
             },
             {
-              "as_path": "6894 15169",
-              "collector": "RRC01",
-              "location": "London, GB",
-              "peer": "5.57.81.186"
+              "as_path": "18106 15169",
+              "collector": "RRC23",
+              "location": "Singapore, SG",
+              "peer": "27.111.228.6"
             },
             {
-              "as_path": "31742 15169",
-              "collector": "RRC01",
-              "location": "London, GB",
-              "peer": "5.57.81.210"
+              "as_path": "39801 15169",
+              "collector": "RRC21",
+              "location": "Paris, FR",
+              "peer": "37.49.232.1"
             },
             {
-              "as_path": "35266 15169",
-              "collector": "RRC01",
-              "location": "London, GB",
-              "peer": "5.57.81.216"
+              "as_path": "265721 64126 15169",
+              "collector": "RRC24",
+              "location": "Montevideo, UY",
+              "peer": "45.65.244.1"
             }
           ],
           "prefix": "8.8.8.0/24",
           "routing": true,
-          "seeing": 363,
-          "total": 363
+          "seeing": 362,
+          "total": 362,
+          "upstreams": [
+            {
+              "asn": 24482,
+              "seeing": 11
+            },
+            {
+              "asn": 214292,
+              "seeing": 10
+            },
+            {
+              "asn": 6453,
+              "seeing": 8
+            },
+            {
+              "asn": 6762,
+              "seeing": 7
+            },
+            {
+              "asn": 1299,
+              "seeing": 6
+            },
+            {
+              "asn": 3356,
+              "seeing": 6
+            }
+          ]
         },
         "source": "ripestat",
         "state": "answered",
@@ -2669,6 +2726,142 @@
       },
       {
         "prefix": {
+          "direct": 0,
+          "facts": [
+            {
+              "name": "RPKI for AS15169",
+              "value": "valid"
+            }
+          ],
+          "lengths": [
+            {
+              "length": 2,
+              "seeing": 154
+            },
+            {
+              "length": 3,
+              "seeing": 31
+            },
+            {
+              "length": 4,
+              "seeing": 5
+            }
+          ],
+          "more_specific": [],
+          "origins": [
+            {
+              "asn": 15169
+            }
+          ],
+          "paths": [
+            {
+              "as_path": "56987 15169",
+              "collector": "amsix.ams",
+              "peer": "AS56987"
+            },
+            {
+              "as_path": "37105 15169",
+              "collector": "route-views.napafrica",
+              "peer": "AS37105"
+            },
+            {
+              "as_path": "4775 15169",
+              "collector": "route-views.sg",
+              "peer": "AS4775"
+            },
+            {
+              "as_path": "7594 15169",
+              "collector": "route-views.sydney",
+              "peer": "AS7594"
+            },
+            {
+              "as_path": "209 3356 15169",
+              "collector": "route-views3",
+              "peer": "AS209"
+            },
+            {
+              "as_path": "49544 3356 15169",
+              "collector": "route-views5",
+              "peer": "AS49544"
+            }
+          ],
+          "prefix": "8.8.8.0/24",
+          "routing": true,
+          "seeing": 190,
+          "total": 0,
+          "upstreams": [
+            {
+              "asn": 16552,
+              "seeing": 5
+            },
+            {
+              "asn": 49544,
+              "seeing": 5
+            },
+            {
+              "asn": 214292,
+              "seeing": 5
+            },
+            {
+              "asn": 3356,
+              "seeing": 4
+            },
+            {
+              "asn": 35280,
+              "seeing": 4
+            },
+            {
+              "asn": 37271,
+              "seeing": 4
+            }
+          ]
+        },
+        "source": "routeviews",
+        "state": "answered",
+        "title": "Route Views"
+      },
+      {
+        "prefix": {
+          "direct": 0,
+          "facts": [
+            {
+              "name": "Registered as",
+              "value": "GOGL"
+            },
+            {
+              "name": "Block",
+              "value": "NET-8-8-8-0-2"
+            },
+            {
+              "name": "Status",
+              "value": "direct allocation"
+            },
+            {
+              "name": "Since",
+              "value": "2023-12-28"
+            },
+            {
+              "name": "Registry",
+              "value": "arin.net"
+            }
+          ],
+          "lengths": [],
+          "more_specific": [],
+          "origins": [],
+          "paths": [],
+          "prefix": "8.8.8.0/24",
+          "routing": false,
+          "seeing": 0,
+          "total": 0,
+          "upstreams": []
+        },
+        "source": "rdap",
+        "state": "answered",
+        "title": "Registries (RDAP)"
+      },
+      {
+        "prefix": {
+          "direct": 0,
           "facts": [
             {
               "name": "Route object in RADB",
@@ -2679,13 +2872,15 @@
               "value": "Expected route object in ARIN, but only found in other IRRs"
             }
           ],
+          "lengths": [],
           "more_specific": [],
           "origins": [],
           "paths": [],
           "prefix": "8.8.8.0/24",
           "routing": false,
           "seeing": 0,
-          "total": 0
+          "total": 0,
+          "upstreams": []
         },
         "source": "irrexplorer",
         "state": "answered",

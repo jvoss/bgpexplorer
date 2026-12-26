@@ -17,7 +17,9 @@ that lack data, such as RPKI, say so and stay quiet.
   Routers that leave at another place than their neighbors are off by default,
   because in most networks that is normal.
 - **Stability:** flapping routes and sessions, update storms, lost sessions,
-  silent collectors.
+  silent collectors, and noisy updates: a route whose communities, MED or any
+  other attribute keeps changing while its AS path and next hop stay the same.
+  The anomaly names the attributes.
 - **VPN and EVPN:** route targets of different customers on one distinguisher,
   unknown route targets, duplicate addresses, moving MAC addresses.
 
@@ -94,13 +96,19 @@ An administrator turns these on under Administration, Outside sources. All are
 free and need no account. Private addresses are never sent unless you allow it,
 and you can restrict lookups to ranges.
 
-| Source | What it adds |
-| --- | --- |
-| RIPEstat | Who sees a prefix, and by which paths |
-| Route Views | The same from other collectors |
-| Registries (RDAP) | Who holds an address block or AS number |
-| PeeringDB | Networks, their policies and exchanges |
-| IRR Explorer | Route objects, and whether they match reality |
+| Source | What it adds | Where |
+| --- | --- | --- |
+| RIPEstat | Who sees a prefix, and by which paths | Page of a route, monitors |
+| Route Views | The same from other collectors | Page of a route, monitors |
+| RIS Live | Changes of your prefixes as they happen | Monitors |
+| Registries (RDAP) | Who holds an address block | Page of a route |
+| IRR Explorer | Route objects, and whether they match reality | Page of a route |
+| PeeringDB | Networks, their policies and exchanges | Peering candidates in Insights |
+
+The page of a route says in one line whether the internet sees it from the same
+origin. Under **Seen from outside** it compares prefix, origin and AS path length
+with those of your routers, and lists through which networks each side reaches the
+origin. That counts every vantage point. The paths are a sample from all collectors.
 
 To add one, implement `PrefixSource` or `ASSource` in `internal/sources` and
 list it in `Builtin`.

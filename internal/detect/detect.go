@@ -36,6 +36,7 @@ const (
 	KindRouteLeak      = "route-leak"
 	KindHygiene        = "filter-hygiene"
 	KindFlapping       = "route-flapping"
+	KindNoise          = "attribute-churn"
 	KindStorm          = "update-storm"
 	KindMassWithdrawal = "mass-withdrawal"
 	KindTableGrowth    = "table-growth"
@@ -61,8 +62,11 @@ func Kinds() []string { return append(slices.Clone(ongoing), events...) }
 
 // Conditions that hold until they stop are recorded on every pass and resolve
 // soon after. One-time events stay open for a day so that someone sees them.
-var ongoing = []string{KindFlapping, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown, KindEgressDown, KindOutlier, KindOwnInvalid, KindOwnUncovered}
+var ongoing = []string{KindFlapping, KindNoise, KindStorm, KindMACFlap, KindDuplicateIP, KindCustomerLeak, KindUnknownTarget, KindSessionDown, KindSessionFlap, KindCollectorDown, KindEgressDown, KindOutlier, KindOwnInvalid, KindOwnUncovered}
 var events = []string{KindOriginChange, KindSubPrefix, KindRPKIInvalid, KindRouteLeak, KindHygiene, KindMassWithdrawal, KindTableGrowth, KindDefaultLost, KindEgressShift, KindPathInvalid, KindUnassigned}
+
+// manyRoutes is how many unstable routes are reported one by one, for each kind.
+const manyRoutes = 200
 
 // manyTargets is how many unknown route targets are reported one by one.
 const manyTargets = 25
@@ -200,7 +204,7 @@ func (d *Detector) Run(ctx context.Context, now time.Time) error {
 		{"rpki", []string{KindRPKIInvalid}, d.invalid},
 		{"leaks", []string{KindRouteLeak}, d.leaks},
 		{"hygiene", []string{KindHygiene}, d.hygiene},
-		{"flapping", []string{KindFlapping}, d.flapping},
+		{"flapping", []string{KindFlapping, KindNoise}, d.flapping},
 		{"storms", []string{KindStorm}, d.storms},
 		{"sizes", []string{KindMassWithdrawal, KindTableGrowth}, d.sizes},
 		{"defaults", []string{KindDefaultLost}, d.defaults},
@@ -406,12 +410,36 @@ func plain(nlri string) string {
 	}
 }
 
+// listed names the first few of several things.
+func listed(names []string) string {
+	const most = 3
+	if len(names) > most {
+		names = append(slices.Clone(names[:most-1]), fmt.Sprintf("%d more attributes", len(names)-most+1))
+	}
+	if n := len(names); n > 1 {
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return strings.Join(names, "")
+}
+
+// flapping reports routes that keep changing. Those that only change what they
+// carry, such as communities, move no traffic but keep every router busy.
 func (d *Detector) flapping(ctx context.Context, p *pass) error {
-	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, 200)
+	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, 5*manyRoutes)
+	minutes := int(d.cfg.FlapWindow.Minutes())
+	n := map[string]int{}
 	for _, f := range fs {
-		p.add(metastore.Anomaly{Kind: KindFlapping, Severity: Warning, Family: f.Family, NLRI: f.NLRI, RD: f.RD,
-			Title: fmt.Sprintf("%s changed %d times in %d minutes", plain(f.NLRI), f.Changes, int(d.cfg.FlapWindow.Minutes()))},
-			map[string]any{"changes": f.Changes, "withdrawals": f.Withdraws, "peers": f.Peers}, f.Family, f.RD, f.NLRI)
+		a := metastore.Anomaly{Kind: KindFlapping, Severity: Warning, Family: f.Family, NLRI: f.NLRI, RD: f.RD,
+			Title: fmt.Sprintf("%s changed %d times in %d minutes", plain(f.NLRI), f.Changes, minutes)}
+		details := map[string]any{"changes": f.Changes, "withdrawals": f.Withdraws, "peers": f.Peers}
+		if moves := f.Changes - min(f.Changes, f.SamePath); moves < d.cfg.FlapChanges && f.SamePath > moves {
+			a.Kind, a.Severity = KindNoise, Info
+			a.Title = fmt.Sprintf("%s had its %s changed %d times in %d minutes without a new path", plain(f.NLRI), listed(f.Attributes), f.SamePath, minutes)
+			details = map[string]any{"changes": f.Changes, "changes_without_a_new_path": f.SamePath, "changing": f.Attributes, "peers": f.Peers}
+		}
+		if n[a.Kind]++; n[a.Kind] <= manyRoutes {
+			p.add(a, details, f.Family, f.RD, f.NLRI)
+		}
 	}
 	return err
 }

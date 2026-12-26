@@ -90,6 +90,10 @@ export const KINDS: Record<string, { name: string; help: string }> = {
   },
   "filter-hygiene": { name: "Filtering", help: "Private, reserved or overly long prefixes or AS numbers" },
   "route-flapping": { name: "Route flapping", help: "A route keeps changing" },
+  "attribute-churn": {
+    name: "Noisy updates",
+    help: "A route keeps changing communities, MED or any other attribute, while its AS path and next hop stay the same",
+  },
   "update-storm": { name: "Update storm", help: "A session sends far more updates than usual" },
   "mass-withdrawal": { name: "Mass withdrawal", help: "A session lost much of its table" },
   "table-growth": { name: "Table growth", help: "A session's table grew sharply" },
@@ -135,7 +139,10 @@ export const KIND_GROUPS: [title: string, kinds: string[]][] = [
     "Inside the network",
     ["egress-shift", "egress-down", "location-outlier", "default-route-lost", "mass-withdrawal", "table-growth"],
   ],
-  ["Stability", ["route-flapping", "update-storm", "session-down", "session-flapping", "collector-offline"]],
+  [
+    "Stability",
+    ["route-flapping", "attribute-churn", "update-storm", "session-down", "session-flapping", "collector-offline"],
+  ],
   ["VPN and EVPN", ["customer-leak", "unknown-route-target", "duplicate-ip", "mac-flapping"]],
 ];
 /** Why a kind stays quiet. */

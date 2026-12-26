@@ -63,15 +63,18 @@ type PublicPath struct {
 
 // PublicPrefix is what a source knows about a prefix. Sources fill in what they have.
 type PublicPrefix struct {
-	Prefix       netip.Prefix   `json:"prefix" doc:"What was found, which can be less specific than what was asked"`
-	Routing      bool           `json:"routing" doc:"Whether the source watches routes, so that a lack of origins means something"`
-	Origins      []PublicOrigin `json:"origins"`
-	Seeing       int            `json:"seeing" doc:"Vantage points that see it"`
-	Total        int            `json:"total" doc:"Vantage points that could see it"`
-	MoreSpecific []PublicOrigin `json:"more_specific"`
-	Paths        []PublicPath   `json:"paths" doc:"A sample, one for each different path"`
-	FirstSeen    *time.Time     `json:"first_seen,omitempty"`
-	Facts        []PublicFact   `json:"facts"`
+	Prefix       netip.Prefix     `json:"prefix" doc:"What was found, which can be less specific than what was asked"`
+	Routing      bool             `json:"routing" doc:"Whether the source watches routes, so that a lack of origins means something"`
+	Origins      []PublicOrigin   `json:"origins"`
+	Seeing       int              `json:"seeing" doc:"Vantage points that see it"`
+	Total        int              `json:"total" doc:"Vantage points that could see it"`
+	MoreSpecific []PublicOrigin   `json:"more_specific"`
+	Paths        []PublicPath     `json:"paths" doc:"A sample from all collectors, one for each different path"`
+	Direct       int              `json:"direct" doc:"Vantage points that hear it from the origin itself"`
+	Upstreams    []PublicUpstream `json:"upstreams" doc:"Networks right before the origin, over all vantage points, most seen first"`
+	Lengths      []PublicLength   `json:"lengths" doc:"How long the AS paths are, over all vantage points"`
+	FirstSeen    *time.Time       `json:"first_seen,omitempty"`
+	Facts        []PublicFact     `json:"facts"`
 }
 
 // PublicAS is what a source knows about a network.

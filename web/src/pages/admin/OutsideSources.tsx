@@ -68,6 +68,10 @@ export function OutsideSources() {
         <h2>Outside sources</h2>
         <p>How the internet sees your routes. All of them are off until you turn them on.</p>
       </div>
+      <p>
+        Look up a public address, and its page compares your routes with theirs under Seen from outside. PeeringDB adds
+        peering candidates to Insights. RIS Live feeds monitors of the kind Your prefixes on the internet.
+      </p>
       {save.error !== null && <Notice tone="critical">{errorText(save.error)}</Notice>}
       <Load of={found}>
         {({ sources, policy }) => (

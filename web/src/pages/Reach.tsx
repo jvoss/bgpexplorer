@@ -1,12 +1,13 @@
 import { hashKey, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { call, client, type Fleet, query } from "../lib/api";
 import { useASLabels } from "../lib/asnames";
 import { byEgress, neighbors, routeName } from "../lib/bgp";
 import { ago } from "../lib/format";
 import { timed } from "../lib/live";
 import { useMedia } from "../lib/media";
+import { ours } from "../lib/outside";
 import { useAccess } from "../lib/session";
 import { Choice, Dialog, Empty, Load, Notice, Table } from "../ui/base";
 import { Compare } from "../ui/Compare";
@@ -16,7 +17,7 @@ import { byWeight, Points } from "../ui/Points";
 import { FleetMap } from "../ui/FleetMap";
 import { type Destination, Inspector } from "../ui/Inspector";
 import { InNetBox } from "../ui/NetBox";
-import { Outside } from "../ui/Outside";
+import { Outside, OutsideLine } from "../ui/Outside";
 import { Find, RouteLink } from "../ui/route";
 import { Strands } from "../ui/Strands";
 import { TableTag } from "../ui/TableTag";
@@ -49,6 +50,12 @@ export function Reach() {
     enabled: known && (address === undefined || access.global || vrf !== undefined),
     ...timed(at),
   });
+  const outside =
+    access.full && vrf === undefined && rd === undefined && (family === undefined || family.endsWith("-unicast"))
+      ? (address ?? nlri ?? "")
+      : undefined;
+  // Sources outside know only the present, so the past is not compared with them.
+  const mine = at === undefined && reach.data !== undefined ? ours(reach.data) : undefined;
   if (!known) return <Empty title="Search for an address or a prefix to start" />;
   return (
     <>
@@ -61,7 +68,11 @@ export function Reach() {
       />
       {(address === undefined || access.global || vrf !== undefined) && (
         <Load of={reach}>
-          {(f) => <Answer key={address ?? nlri} of={f} target={target} location={location} router={router} at={at} />}
+          {(f) => (
+            <Answer key={address ?? nlri} of={f} target={target} location={location} router={router} at={at}>
+              {outside !== undefined && at === undefined && <OutsideLine resource={outside} ours={mine} />}
+            </Answer>
+          )}
         </Load>
       )}
       {address !== undefined && !access.global && vrf === undefined && (
@@ -79,17 +90,7 @@ export function Reach() {
         </section>
       )}
       {/^[0-9a-f:.]+(\/\d+)?$/i.test(address ?? nlri ?? "") && <InNetBox resource={address ?? nlri ?? ""} />}
-      {access.full &&
-        vrf === undefined &&
-        rd === undefined &&
-        (family === undefined || family.endsWith("-unicast")) && (
-          <Outside
-            resource={address ?? nlri ?? ""}
-            origins={
-              at === undefined ? [...new Set((reach.data?.paths ?? []).flatMap((p) => p.route.origin_as ?? []))] : []
-            }
-          />
-        )}
+      {outside !== undefined && <Outside resource={outside} ours={mine} past={at !== undefined} />}
       {address !== undefined && vrf === undefined && access.search && (access.full || access.vrfs.length > 0) && (
         <InVPNs address={address} at={at} />
       )}
@@ -103,12 +104,15 @@ function Answer({
   location,
   router,
   at,
+  children,
 }: {
   of: Fleet;
   target: Destination;
   location: string | undefined;
   router: string | undefined;
   at: string | undefined;
+  /** Stands with the answer in words. */
+  children: ReactNode;
 }) {
   const navigate = useNavigate({ from: "/reach" });
   const { history } = useAccess();
@@ -166,6 +170,7 @@ function Answer({
       )}
       <InWords headline={of.answer.headline} points={urgent} />
       <Matched of={of} asked={target.address} />
+      {children}
       {router !== undefined && chosen === undefined && (
         <Notice tone="warning">No router called {router} reports this kind of route.</Notice>
       )}

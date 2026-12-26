@@ -173,6 +173,16 @@ export function Analytics() {
                   { head: "Destination", cell: (r) => <RouteLink route={r} /> },
                   { head: "Family", cell: (r) => familyName(r.family) },
                   { head: "Changes", num: true, cell: (r) => count(r.changes) },
+                  {
+                    head: "Same path",
+                    num: true,
+                    cell: (r) => (
+                      <>
+                        {count(r.same_path)}
+                        {r.attributes.length > 0 && <div className="hint">Changed {r.attributes.join(", ")}</div>}
+                      </>
+                    ),
+                  },
                   { head: "Withdrawals", num: true, cell: (r) => count(r.withdraws) },
                   { head: "Views", num: true, cell: (r) => count(r.peers) },
                   { head: "Last change", cell: (r) => ago(r.last) },

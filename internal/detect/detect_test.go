@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -261,6 +262,32 @@ func TestVolumeAndSessions(t *testing.T) {
 	assert.Contains(t, got[detect.KindSessionDown][0].Title, "pe9")
 	assert.Len(t, got[detect.KindSessionFlap], 1)
 	assert.Len(t, got[detect.KindCollectorDown], 1)
+}
+
+func TestUpdatesThatChangeNoPath(t *testing.T) {
+	l := newLab(t)
+	l.cfg.FlapChanges = 5
+	now := time.Now()
+	for i := range 12 {
+		at := now.Add(-2*time.Minute + time.Duration(i)*time.Second)
+		l.Announce(at, v4, "", "20.0.0.0/16", testdb.Path("3356 5", 3356, 5), func(_ *pb.Route, a *pb.Attributes) { a.Communities = []string{fmt.Sprintf("3356:%d", i)} })
+		// One whose path moves too is unstable, whatever else changes.
+		l.Announce(at, v4, "", "21.0.0.0/16", testdb.Path(fmt.Sprintf("3356 %d 5", 100+i/2), 3356, uint32(100+i/2), 5), func(_ *pb.Route, a *pb.Attributes) { a.Communities = []string{fmt.Sprintf("3356:%d", i)} })
+	}
+	// Any attribute counts, not only communities.
+	for i := range uint32(6) {
+		l.Announce(now.Add(-time.Minute+time.Duration(i)*time.Second), v4, "", "22.0.0.0/16", testdb.Path("3356 5", 3356, 5), func(_ *pb.Route, a *pb.Attributes) {
+			a.Med, a.OriginatorId, a.Aggregator, a.Other = &i, fmt.Sprintf("10.0.0.%d", i), strconv.FormatUint(uint64(i), 10), []string{strconv.FormatUint(uint64(i), 10)}
+		})
+	}
+	got := l.run()
+	require.Len(t, got[detect.KindNoise], 2)
+	slices.SortFunc(got[detect.KindNoise], func(a, b metastore.Anomaly) int { return strings.Compare(a.NLRI, b.NLRI) })
+	assert.Equal(t, "22.0.0.0/16 had its MED, aggregator and 2 more attributes changed 5 times in 10 minutes without a new path", got[detect.KindNoise][1].Title)
+	assert.Equal(t, "20.0.0.0/16 had its communities changed 11 times in 10 minutes without a new path", got[detect.KindNoise][0].Title)
+	assert.Equal(t, detect.Info, got[detect.KindNoise][0].Severity)
+	require.Len(t, got[detect.KindFlapping], 1)
+	assert.Equal(t, "21.0.0.0/16", got[detect.KindFlapping][0].NLRI)
 }
 
 // TestRevokedOnPurpose raises nothing about what an administrator did.
