@@ -30,7 +30,9 @@ function wayOut(e: Place, as: Label): string {
     case "local":
       return `Ends at ${router}`;
     case "unresolved":
-      return `Goes to ${e.next_hop ?? "a next hop"}, which no peered router owns`;
+      return e.next_hop === undefined
+        ? `Last seen at ${router}, which reports no next hop`
+        : `Goes to ${e.next_hop}, which no peered router owns`;
     case "loop":
       return `Loops back to ${router}`;
     case "no-route":

@@ -124,7 +124,7 @@ describe("routes in words", () => {
         "10.9.9.9",
         "last seen at r1. No peered router owns this next hop",
       ],
-      [exit("unresolved"), "Unknown next hop", "last seen at a router. No peered router owns this next hop"],
+      [exit("unresolved", { router: "r1" }), "Next hop not reported", "last seen at r1, which reports no next hop"],
       [exit("loop", { router: "r1" }), "Forwarding loop", "comes back to r1"],
       [exit("no-route"), "No route", "nothing to follow"],
       [exit("no-route", { router: "r2" }), "No route", "r2 has no route to pass it on"],

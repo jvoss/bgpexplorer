@@ -22,6 +22,8 @@ func TestHeadline(t *testing.T) {
 		"No router has a route to this destination.":                                                  {at("no-route", 3)},
 		"All 3 routers send traffic to AS174 at fra-1.":                                               {at("neighbor", 3)},
 		"The only router with a view delivers to fra-1.":                                              {at("local", 1)},
+		"The only router with a view does not report a next hop.":                                     {{Exit: perspective.Exit{Kind: "unresolved", Router: "fra-1"}, Routers: 1}},
+		"All 2 routers do not report a next hop.":                                                     {{Exit: perspective.Exit{Kind: "unresolved", Router: "fra-1"}, Routers: 2}},
 		"2 of 3 routers use next hop 10.0.0.9, which no peered router owns. One router has no route.": {at("unresolved", 2), at("no-route", 1)},
 		"1 of 3 routers is caught in a forwarding loop. 2 routers have no route.":                     {at("no-route", 2), at("loop", 1)},
 		"5 routers use 2 different exits. The most common is AS174 at fra-1.":                         {at("neighbor", 3), at("local", 2)},

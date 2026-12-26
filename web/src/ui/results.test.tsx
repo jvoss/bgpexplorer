@@ -341,13 +341,15 @@ describe("how the routers have the chosen route", () => {
         { kind: "unresolved", next_hop: "10.0.0.9", routers: 1 },
         { kind: "loop", router: "pe3", routers: 1 },
         { kind: "no-route", router: "pe4", routers: 1 },
+        { kind: "unresolved", router: "pe5", routers: 1 },
       ],
       paths: [way("")],
-      routers: [0, 1, 2, 3].map((i) => at(`r${i}`, 0, i, "10.0.0.9")),
+      routers: [0, 1, 2, 3, 4].map((i) => at(`r${i}`, 0, i, "10.0.0.9")),
     });
     for (const t of [
       /^Ends at pe1/,
       /^Goes to 10\.0\.0\.9, which no peered router owns/,
+      /^Last seen at pe5, which reports no next hop/,
       /^Loops back to pe3/,
       /^Stops at pe4, which has no route/,
     ])

@@ -180,7 +180,7 @@ export function exitName(e: Exit, as: Label = plainLabel): string {
     case "local":
       return e.router ?? "Local";
     case "unresolved":
-      return e.next_hop ?? "Unknown next hop";
+      return e.next_hop ?? "Next hop not reported";
     case "loop":
       return "Forwarding loop";
     case "no-route":
@@ -201,7 +201,9 @@ export function exitHelp(e: Exit, as: Label = plainLabel): string {
     case "local":
       return "ends here, the router originates the route";
     case "unresolved":
-      return `last seen at ${at}. No peered router owns this next hop`;
+      return e.next_hop === undefined
+        ? `last seen at ${at}, which reports no next hop`
+        : `last seen at ${at}. No peered router owns this next hop`;
     case "loop":
       return `comes back to ${at}`;
     case "no-route":

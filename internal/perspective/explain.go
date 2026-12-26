@@ -71,6 +71,9 @@ func (f *Fleet) Headline(as Label) string {
 			args = append(args, first.Router)
 		}
 		s = who + " " + fmt.Sprintf(does, args...)
+		if first.Kind == ExitUnresolved && first.NextHop == "" {
+			s = who + map[bool]string{true: " does", false: " do"}[first.Routers == 1] + " not report a next hop"
+		}
 	}
 	switch missing {
 	case 0:
