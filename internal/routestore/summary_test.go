@@ -159,6 +159,7 @@ func TestSearchesReadLittle(t *testing.T) {
 		"an origin":       {routestore.Filter{OriginAS: &origin}, 10},
 		"a path":          {routestore.Filter{ASPath: "^174 64999 .*$"}, 1},
 		"end of a path":   {routestore.Filter{ASPath: " 130000$"}, 10},
+		"end of a number": {routestore.Filter{ASPath: "30000$"}, 10},
 		"a next hop":      {routestore.Filter{NextHop: "10.9.9.9"}, 1},
 		"a community":     {routestore.Filter{Communities: []string{"64999:1"}}, 1},
 		"a large one":     {routestore.Filter{Communities: []string{"64999:1:1"}}, 1},

@@ -13,7 +13,9 @@ CHURN    ?= 2# Destinations that change per second.
 SETTLE   ?= 3m# Quiet time before the first staged incident.
 INCIDENTS ?= 1m# Time between incidents, 0 for none.
 METRICS_PORT ?= 9100
-export PORT BIND PASSWORD PREFIXES FLEET VPNS CHURN SETTLE INCIDENTS METRICS_PORT
+BGP_PORT ?= 179# Where a router of your own reaches the collector edge-1.
+BMP_PORT ?= 11019# The same, for BMP.
+export PORT BIND PASSWORD PREFIXES FLEET VPNS CHURN SETTLE INCIDENTS METRICS_PORT BGP_PORT BMP_PORT
 
 COMPOSE := docker compose -f deploy/dev/compose.yaml
 API     := http://127.0.0.1:$(PORT)

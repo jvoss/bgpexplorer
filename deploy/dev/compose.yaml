@@ -1,6 +1,7 @@
 # A complete lab: databases, server, two collectors and simulated routers.
 # Use it through the Makefile. The passwords are for this lab only, and nothing
-# but the web interface and the metrics is reachable from outside.
+# but the web interface, the metrics, and the ports for collectors and routers is
+# reachable from outside. BIND says from where, and by default only from here.
 name: bgpx-dev
 
 x-hardened: &hardened
@@ -67,6 +68,8 @@ services:
   network:
     image: registry.k8s.io/pause:3.10
     restart: unless-stopped
+    # Of the collector edge-1, for a router of your own: BGP, and BMP.
+    ports: ["${BIND:-127.0.0.1}:${BGP_PORT:-179}:179", "${BIND:-127.0.0.1}:${BMP_PORT:-11019}:11019"]
 
   collector-1: &collector
     <<: *hardened

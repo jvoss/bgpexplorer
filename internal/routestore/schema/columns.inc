@@ -63,5 +63,6 @@
     INDEX idx_mac mac TYPE bloom_filter(0.01) GRANULARITY 2,
     INDEX idx_origin origin_as TYPE bloom_filter(0.01) GRANULARITY 2,
     INDEX idx_path as_path_asns TYPE bloom_filter(0.01) GRANULARITY 2,
+    INDEX idx_path_text as_path TYPE ngrambf_v1(4, 8192, 2, 0) GRANULARITY 2,
     INDEX idx_next_hop next_hop TYPE bloom_filter(0.01) GRANULARITY 2,
     INDEX idx_community arrayConcat(communities, large_communities, ext_communities) TYPE bloom_filter(0.01) GRANULARITY 2
