@@ -103,7 +103,12 @@ const insights = createRoute({
   validateSearch: (r: Raw) => texts(r, "router", "asn"),
 });
 const analytics = createRoute({ ...at, path: "/analytics", component: Analytics });
-const anomalies = createRoute({ ...at, path: "/anomalies", component: Anomalies });
+const anomalies = createRoute({
+  ...at,
+  path: "/anomalies",
+  component: Anomalies,
+  validateSearch: (r: Raw) => texts(r, "severity"),
+});
 const monitors = createRoute({ ...at, path: "/monitors", component: Monitors });
 const monitor = createRoute({ ...at, path: "/monitors/$id", component: MonitorDetail });
 const admin = createRoute({

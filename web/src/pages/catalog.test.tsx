@@ -346,6 +346,26 @@ describe("VRFs", () => {
 });
 
 describe("anomalies", () => {
+  test("anomalies can be narrowed to one severity, also with a link", async () => {
+    const { user } = await open("/anomalies");
+    const asked = () => sent.findLast((x) => x.path === "/anomalies")?.query.get("severity");
+    expect(asked()).toBeNull();
+    on("GET /anomalies", { items: [] });
+    await press(user, "Critical");
+    await waitFor(() => expect(asked()).toBe("critical"));
+    expect(await screen.findByText("No anomaly matches")).toBeInTheDocument();
+    await press(user, "Any severity");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Any severity" })).toHaveAttribute("aria-pressed", "true"),
+    );
+    await open("/anomalies?severity=info");
+    expect(asked()).toBe("info");
+    expect(screen.getAllByRole("button", { name: "Notice" }).at(-1)).toHaveAttribute("aria-pressed", "true");
+    await open("/anomalies?severity=nonsense");
+    expect(asked()).toBeNull();
+    expect(await screen.findByText("Nothing unusual right now")).toBeInTheDocument();
+  });
+
   test("are acknowledged, resolved and opened again", async () => {
     const [a] = items<Anomaly>("GET /anomalies") as [Anomaly];
     on("GET /anomalies", {
@@ -392,7 +412,7 @@ describe("anomalies", () => {
     await choose(user, "Kind", "Route leak");
     await waitFor(() => expect(last("GET").query.get("kind")).toBe("route-leak"));
     await press(user, "Open");
-    expect(await screen.findByText("Nothing unusual right now")).toBeInTheDocument();
+    expect(await screen.findByText("No anomaly matches")).toBeInTheDocument();
   });
 });
 

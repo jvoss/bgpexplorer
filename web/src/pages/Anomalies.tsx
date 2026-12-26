@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { type Anomaly, call, client, query } from "../lib/api";
 import { KIND_GROUPS, KINDS, kindName, NEEDS, type Tone } from "../lib/bgp";
@@ -17,6 +18,7 @@ export const SEVERITY: Record<Anomaly["severity"], string> = {
   warning: "Warning",
   info: "Notice",
 };
+const isSeverity = (v: string): v is Anomaly["severity"] => v in SEVERITY;
 const label = (k: string): string => (k[0]?.toUpperCase() ?? "") + k.slice(1).replaceAll("_", " ");
 
 const show = (v: unknown): string => {
@@ -141,12 +143,15 @@ function Watched() {
 export function Anomalies() {
   const [choosing, setChoosing] = useState(false);
   const [status, setStatus] = useState<Anomaly["status"]>("open");
+  const navigate = useNavigate({ from: "/anomalies" });
+  const asked = useSearch({ from: "/anomalies" }).severity ?? "";
+  const severity = isSeverity(asked) ? asked : undefined;
   const [kind, setKind] = useState("");
   const [q, setQ] = useState("");
-  const [list, pages] = useServerPages<Anomaly>(["anomalies", status, kind, q], async (cursor, limit) => {
+  const [list, pages] = useServerPages<Anomaly>(["anomalies", status, severity, kind, q], async (cursor, limit) => {
     const { items } = await call(
       client.GET("/api/v1/anomalies", {
-        params: { query: { ...query({ status, kind, q }), before: Number(cursor), limit } },
+        params: { query: { ...query({ status, severity, kind, q }), before: Number(cursor), limit } },
       }),
     );
     return { items, next: items.length === limit ? String(items.at(-1)?.id) : undefined };
@@ -172,6 +177,17 @@ export function Anomalies() {
           ]}
           onChange={setStatus}
         />
+        <Choice
+          label="Severity"
+          value={severity ?? ""}
+          options={[
+            ["", "Any severity"],
+            ["critical", SEVERITY.critical],
+            ["warning", SEVERITY.warning],
+            ["info", SEVERITY.info],
+          ]}
+          onChange={(to) => void navigate({ search: query({ severity: to }), replace: true })}
+        />
         <SelectField
           label="Kind"
           value={kind}
@@ -185,7 +201,7 @@ export function Anomalies() {
           l.items.length === 0 ? (
             <Empty
               title={
-                q !== ""
+                q !== "" || severity !== undefined || kind !== ""
                   ? "No anomaly matches"
                   : status === "open"
                     ? "Nothing unusual right now"
