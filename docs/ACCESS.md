@@ -71,7 +71,8 @@ Know what a limited rule shows and what it does not:
 - Every route names the router that has it, with its address and location. With
   the global table, the answer also lists routers that lack the route.
 - Of your own AS names, only those marked as your own networks are shown. Names
-  and notes that you gave to customers stay inside.
+  and notes that you gave to customers stay inside. Suggestions while typing
+  follow this too, and name only VRFs that the rule opens.
 - What communities mean is hidden unless the rule allows it, because the texts of
   your own list may name customers. With it, anybody the rule applies to can also
   look up the meaning of any community. The well-known ones are always explained.

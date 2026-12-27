@@ -52,6 +52,17 @@ func (s *Store) FindASNames(ctx context.Context, text string, limit int) ([]ASNa
 		ORDER BY source, name ILIKE $2 DESC, length(name), asn LIMIT $3`, "%"+t+"%", t+"%", limit)
 }
 
+// FindOpenASNames is FindASNames for people who may not know what the operator
+// calls others. Those are found by their public name.
+func (s *Store) FindOpenASNames(ctx context.Context, text string, limit int) ([]ASName, error) {
+	t := escapeLike.Replace(text)
+	return collect[ASName](ctx, s, `SELECT asn, name, '' AS description, '' AS public, source, false AS ours FROM (
+		  SELECT first AS asn, name, 'own' AS source FROM as_names WHERE first = last AND ours AND name ILIKE $1
+		  UNION ALL SELECT asn, name, 'public' FROM public_as_names p WHERE name ILIKE $1
+		    AND NOT EXISTS (SELECT 1 FROM as_names WHERE ours AND p.asn BETWEEN first AND last)) x
+		ORDER BY source, name ILIKE $2 DESC, length(name), asn LIMIT $3`, "%"+t+"%", t+"%", limit)
+}
+
 // ASRanges lists the operator's own names.
 func (s *Store) ASRanges(ctx context.Context) ([]ASRange, error) {
 	return collect[ASRange](ctx, s, "SELECT "+rangeColumns+" FROM as_names ORDER BY first, last")

@@ -25,12 +25,6 @@ export const HELP: [example: string, what: string][] = [
   ["aggregator:65000", "Also originator, encap, rmac, gw and code:igp"],
 ];
 
-/** The keys of the examples, for people who may not ask the server for suggestions. */
-export const KEYS = HELP.flatMap(([example, hint]) => {
-  const key = /^[a-z]+:/.exec(example)?.[0];
-  return key === undefined || example.includes(" ") ? [] : [{ kind: "key" as const, term: key, name: key, hint }];
-}).filter((k, i, all) => all.findIndex((x) => x.term === k.term) === i);
-
 export const drop = (q: string, index: number): string =>
   terms(q)
     .filter((_, i) => i !== index)

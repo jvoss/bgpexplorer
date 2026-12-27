@@ -63,12 +63,15 @@ describe("filters", () => {
     await user.keyboard("{Enter}{Escape}");
     expect(screen.queryByRole("combobox", { name: "Filter" })).toBeNull();
   });
-  test("offer keys and no names to people with limited access", async () => {
+  test("leave names to the server for people with limited access", async () => {
     as("limited", { vrfs: ["RED"], search: true });
+    on("GET /search/suggestions", {
+      items: [{ kind: "key", term: "within:", name: "within:", hint: "Everything inside a prefix" }],
+    });
     const { user } = await open("/search?q=vrf:RED");
     await press(user, "Add filter");
     expect(await screen.findByRole("option", { name: /within:/ })).toBeInTheDocument();
-    expect(sent.some((s) => s.path === "/search/suggestions")).toBe(false);
+    expect(sent.some((s) => s.path === "/search/suggestions")).toBe(true);
     expect(screen.queryByRole("button", { name: "Every path" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Routing tables" })).toBeNull();
   });

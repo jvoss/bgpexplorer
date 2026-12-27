@@ -2,7 +2,6 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { call, client, query, type Suggestion } from "../lib/api";
 import { useAccess } from "../lib/session";
 import { useSettled } from "../lib/settled";
-import { KEYS } from "../lib/terms";
 
 const KINDS: Record<Suggestion["kind"], string> = {
   key: "Search by",
@@ -14,21 +13,18 @@ const KINDS: Record<Suggestion["kind"], string> = {
   as: "Networks",
 };
 
-/** What could complete a word. Only people who may see every name get names. */
+/** What could complete a word. The server leaves out names that somebody may not read. */
 export function useSuggestions(word: string, on: boolean): Suggestion[] {
-  const { full } = useAccess();
   const asked = useSettled(word, 120);
   const found = useQuery({
     queryKey: ["suggest", asked],
     queryFn: () => call(client.GET("/api/v1/search/suggestions", { params: { query: query({ q: asked }) } })),
     placeholderData: keepPreviousData,
-    enabled: on && full,
+    enabled: on,
     staleTime: 60_000,
   });
   if (!on) return [];
-  return (full ? (found.data?.items ?? []) : KEYS.filter((k) => k.term.startsWith(word.toLowerCase()))).filter(
-    (o) => o.term !== word,
-  );
+  return (found.data?.items ?? []).filter((o) => o.term !== word);
 }
 
 /** Names of routers or locations that contain a text, for a field with choices. */

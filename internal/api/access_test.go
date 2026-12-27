@@ -182,7 +182,7 @@ func TestPublicView(t *testing.T) {
 			}
 		}
 	}
-	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "theme", "me", "as-names", "router-views", "router-view", "compare-routers", "communities", "search-destinations", "count-routes", "route-history"}, open)
+	assert.ElementsMatch(t, []string{"login", "logout", "auth-options", "theme", "me", "as-names", "suggest", "router-views", "router-view", "compare-routers", "communities", "search-destinations", "count-routes", "route-history"}, open)
 	// The API reference shows a guest exactly these, and the way to stay current.
 	operations := func() []string {
 		_, body := ask("/auth/me")
@@ -338,7 +338,7 @@ func TestGroupAccess(t *testing.T) {
 	}
 	_, body := ask("/auth/me")
 	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false,"rate":false},
-		"operations":["as-names","compare-routers","count-routes","create-own-key","logout","me","own-keys","revoke-own-key","router-view","router-views","search-destinations","stream"]}`, body)
+		"operations":["as-names","compare-routers","count-routes","create-own-key","logout","me","own-keys","revoke-own-key","router-view","router-views","search-destinations","stream","suggest"]}`, body)
 	for _, path := range []string{"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=vrf:ACME", "/routes/routers?address=10.1.0.1&vrf=acme"} {
 		code, body := ask(path)
 		assert.Equal(t, 200, code, body)
