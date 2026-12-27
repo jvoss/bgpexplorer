@@ -36,9 +36,10 @@ import (
 )
 
 const (
-	maxMessageSize = 64 << 20
-	heartbeat      = 30 * time.Second
-	storeTimeout   = 2 * time.Minute // The collector sends the batch again.
+	maxMessageSize  = 64 << 20
+	heartbeat       = 30 * time.Second
+	storeTimeout    = 2 * time.Minute // The collector sends the batch again.
+	registerTimeout = 30 * time.Second
 	// maxAhead is how far the clock of a collector may be ahead. What comes from
 	// the future would hide everything that happens until then.
 	maxAhead = 5 * time.Minute
@@ -138,7 +139,11 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		return err
 	}
 	stream := rand.Text()
-	if err := s.meta.CollectorOnline(ctx, &metastore.Collector{
+	// Finished even if the collector has left by now. A commit that is cut off
+	// may still count, and then nobody would note that it is gone.
+	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), registerTimeout)
+	defer cancel()
+	if err := s.meta.CollectorOnline(octx, &metastore.Collector{
 		Stream: stream, Joined: who.key != "", OwnSettings: hello.GetOwnSettings(),
 		ID: id, Location: join.Clean(hello.GetLocation(), 100), Version: join.Clean(hello.GetVersion(), 50), RemoteAddr: remote,
 		BootID: int64(hello.GetBootId()), //nolint:gosec // nanoseconds fit until 2262
