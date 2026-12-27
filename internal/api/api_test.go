@@ -857,6 +857,42 @@ func TestAlerts(t *testing.T) {
 	assert.Equal(t, 404, e.as(auth.Admin, "DELETE", path, nil).Code)
 }
 
+// Pages show these counts in the menu, and ask again only once after a change.
+func TestCountsFollowChanges(t *testing.T) {
+	e := setup(t)
+	now := time.Now().UTC()
+	as := []metastore.Anomaly{}
+	for _, f := range []string{"x", "y"} {
+		as = append(as, metastore.Anomaly{Fingerprint: f, Kind: "route-leak", Severity: "critical", Title: "Leak", LastSeen: now, Details: json.RawMessage(`{}`)})
+	}
+	_, err := e.meta.RecordAnomalies(t.Context(), as)
+	require.NoError(t, err)
+	type counts struct {
+		Open []metastore.AnomalyCount `json:"open_anomalies"`
+		Down int                      `json:"peers_down"`
+	}
+	soon := func(what string, ok func(counts) bool) {
+		t.Helper()
+		// Less than answers are kept for.
+		assert.Eventually(t, func() bool { return ok(get[counts](e, "/overview")) }, 2*time.Second, 50*time.Millisecond, what)
+	}
+	open := func(n int64) func(counts) bool {
+		return func(c counts) bool { return n == 0 && len(c.Open) == 0 || len(c.Open) == 1 && c.Open[0].Count == n }
+	}
+	soon("two are open", open(2))
+	for i, a := range get[page[metastore.Anomaly]](e, "/anomalies?status=open").Items {
+		status := []string{"acknowledged", "resolved"}[i]
+		require.Equal(t, 200, e.as(auth.Operator, "PATCH", fmt.Sprintf("/anomalies/%d", a.ID), map[string]string{"status": status}).Code)
+		soon(status, open(int64(1-i)))
+	}
+	p := &metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{}, Since: now, SessionID: 1}
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	require.NoError(t, e.meta.PeerUp(t.Context(), p))
+	soon("no session is down", func(c counts) bool { return c.Down == 0 })
+	require.NoError(t, e.meta.PeerDown(t.Context(), p, now, "hold timer"))
+	soon("one is", func(c counts) bool { return c.Down == 1 })
+}
+
 func (e *env) hub() *live.Hub {
 	h := live.NewHub(e.meta, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(e.t.Context())

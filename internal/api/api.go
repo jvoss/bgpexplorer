@@ -127,6 +127,7 @@ func New(d Deps, cfg Config, reg prometheus.Registerer, log *slog.Logger) http.H
 	}
 	s.auth.KeysPauseAfter = cfg.KeysPauseAfter
 	d.Routes.Explain(s.explain)
+	d.Hub.First(s.changed)
 	reg.MustRegister(s.duration)
 	mux := http.NewServeMux()
 	s.register(mux)
