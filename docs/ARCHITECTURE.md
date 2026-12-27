@@ -16,6 +16,11 @@ leaves the spool when the server confirms it. A batch that arrives twice is
 stored once. Routes that change more often than `bgp.flap_limit` are summed up,
 so one bad router cannot flood everybody else.
 
+Changes are sent twice a second. While earlier ones still wait to be stored, they
+collect for up to ten seconds instead: a write costs the database much the same
+for one change as for thousands, so slow storage keeps up, and little is left to
+catch up with after an outage.
+
 A new collector makes a key of its own and asks to join. Until an administrator
 approves that key, the connection ends in the TLS handshake with a short answer
 (`internal/join`), and gRPC never sees it. Afterwards the key is checked at the start

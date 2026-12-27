@@ -30,6 +30,8 @@ type sink struct{ batches []*pb.Batch }
 
 func (s *sink) Put(b *pb.Batch) error { s.batches = append(s.batches, b); return nil }
 
+func (*sink) Pending() int { return 0 }
+
 func (s *sink) routes() (rs []*pb.Route) {
 	for _, b := range s.batches {
 		rs = append(rs, b.GetRoutes()...)
