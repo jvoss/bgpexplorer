@@ -100,6 +100,8 @@ func (e *Event) labels() map[string]string {
 		l["family"], l["prefix"], l["rd"] = d.Family, d.NLRI, d.RD
 	case *metastore.PeerEvent:
 		l["router"], l["collector"] = d.RouterName, d.Collector
+	case *Gone:
+		l["router"] = d.RouterName
 	case *routestore.Route:
 		l["router"], l["family"], l["prefix"], l["rd"] = d.RouterName, d.Family, d.NLRI, d.RD
 	}

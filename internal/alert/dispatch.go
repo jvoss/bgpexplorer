@@ -371,7 +371,73 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 				Title: routeTitle(x), Rule: r.Name, Status: StatusEvent, Severity: "info", Data: x, About: x.Family + "|" + x.RD + "|" + x.NLRI})
 		}
 	}
-	return events, metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, more, nil
+	away, err := d.away(ctx, r, f, pos.At, next.At)
+	return append(events, away...), metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, more, err
+}
+
+// awayAfter is for how long a session may be down before rules about routes say
+// so. Until then, nobody needs to know: it may be back with the same routes.
+var awayAfter = 5 * time.Minute
+
+// Gone is what a rule tells of a router that stays away.
+type Gone struct {
+	RouterName string    `json:"router_name"`
+	Since      time.Time `json:"since"`
+	Routes     uint64    `json:"routes" doc:"That match the rule"`
+	Some       []string  `json:"some" doc:"At most ten of them"`
+}
+
+// away tells of routers whose time is up within a part of the rule's way, so
+// that each is told once.
+func (d *Dispatcher) away(ctx context.Context, r *metastore.AlertRule, f *routestore.Filter, after, until time.Time) ([]Event, error) {
+	if !matches(r.Selector.Events, "withdraw") {
+		return nil, nil
+	}
+	as, err := d.meta.Away(ctx, after.Add(-awayAfter), until.Add(-awayAfter))
+	if err != nil {
+		return nil, err
+	}
+	var views []routestore.View
+	since, at := until, map[string]time.Time{}
+	for _, a := range as {
+		if !matches(r.Selector.Routers, a.Router) {
+			continue
+		}
+		views = append(views, routestore.View{Collector: a.Collector, PeerID: a.PeerID})
+		if a.Since.Before(since) {
+			since = a.Since
+		}
+		if x, ok := at[a.Router]; !ok || a.At.Before(x) {
+			at[a.Router] = a.At
+		}
+	}
+	left, err := d.routes.LeftBy(ctx, f, views, since.Add(-routestore.ClockSlack))
+	if err != nil {
+		return nil, errors.New("could not count the routes of a router that is away; narrow the query")
+	}
+	var events []Event
+	for _, l := range left {
+		g := &Gone{RouterName: l.Router, Since: at[l.Router], Routes: l.Routes, Some: l.Some}
+		events = append(events, Event{ID: fmt.Sprintf("away-%d-%s-%d", r.ID, l.Router, g.Since.UnixMicro()), Type: "route.away", Time: g.Since.Add(awayAfter),
+			Title: awayTitle(g), Rule: r.Name, Status: StatusEvent, Severity: "warning", Data: g, About: "away|" + l.Router})
+	}
+	return events, nil
+}
+
+func awayTitle(g *Gone) string {
+	long := fmt.Sprintf("%.0f minutes", awayAfter.Minutes())
+	if awayAfter < time.Minute {
+		long = fmt.Sprintf("%.0f seconds", awayAfter.Seconds())
+	}
+	what := fmt.Sprintf("%d routes that match", g.Routes)
+	if g.Routes == 1 {
+		what = "One route that matches"
+	}
+	t := fmt.Sprintf("%s has been away for %s. %s went with it: %s", g.RouterName, long, what, strings.Join(g.Some, ", "))
+	if n := g.Routes - uint64(len(g.Some)); g.Routes > uint64(len(g.Some)) {
+		t += fmt.Sprintf(" and %d more", n)
+	}
+	return t
 }
 
 // firstTables returns since when the tables are known that routes appeared in.

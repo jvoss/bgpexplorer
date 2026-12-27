@@ -81,7 +81,8 @@ understands its format such as Mattermost, Microsoft Teams, Discord, and Kafka.
 **Rules about route changes** tell what differs, not that a session ended. While a
 router is away they stay quiet, because nobody knows what became of its routes.
 When it is back and its table is complete, they tell which routes changed and which
-did not return. The first table of a new router is not a change. To hear that a
+did not return. After five minutes without it, a rule about withdrawals tells once
+how many of its routes went with the router, and names ten. The first table of a new router is not a change. To hear that a
 session ended, add a rule for router sessions. A withdrawal matches a rule if the
 route did before.
 

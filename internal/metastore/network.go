@@ -505,6 +505,25 @@ func (s *Store) PeerSynced(ctx context.Context, collector, id string, session in
 	return wrap("mark peer synced", err)
 }
 
+// Away is a session that ended and has not come back.
+type Away struct {
+	Collector string    `db:"collector"`
+	PeerID    string    `db:"peer_id"`
+	Router    string    `db:"router_name"`
+	At        time.Time `db:"at"`
+	// Since is when the server first heard, of late, that it ended.
+	Since time.Time `db:"since"`
+}
+
+// Away lists the sessions that are down, and of which the server heard so after
+// one time and up to another.
+func (s *Store) Away(ctx context.Context, after, until time.Time) ([]Away, error) {
+	return collect[Away](ctx, s, `SELECT p.collector, p.id AS peer_id, p.router_name, e.stored_at AS at,
+		  least(e.stored_at, (SELECT min(stored_at) FROM peer_events x WHERE x.collector = p.collector AND x.peer_id = p.id AND NOT x.up AND x.stored_at > now() - interval '2 days')) AS since
+		FROM peers p JOIN LATERAL (SELECT stored_at FROM peer_events e WHERE e.collector = p.collector AND e.peer_id = p.id AND NOT e.up ORDER BY ts DESC LIMIT 1) e ON true
+		WHERE NOT p.up AND e.stored_at > $1 AND e.stored_at <= $2 ORDER BY p.collector, p.id`, after, until)
+}
+
 // FirstTables returns when the tables of peers were complete for the first
 // time. Those that never were are missing.
 func (s *Store) FirstTables(ctx context.Context, of []Copy) (map[Copy]time.Time, error) {

@@ -163,3 +163,34 @@ func TestWithdrawalMatchesWhatItWas(t *testing.T) {
 	r.withdraw("20.2.0.0/16")
 	assert.Equal(t, []string{"rr1 withdrew 20.1.0.0/16"}, r.told())
 }
+
+// A router that stays away is told once, with what went along.
+func TestRouterStaysAway(t *testing.T) {
+	alert.Away(t, 3*time.Second)
+	r := newRouter(t, metastore.Selector{Query: "origin:65002", Events: []string{"withdraw"}})
+	r.up()
+	r.announce("20.1.0.0/16")
+	r.announce("20.2.0.0/16")
+	r.announce("20.3.0.0/16", testdb.Path("65001 65009", 65001, 65009))
+	r.complete()
+	r.withdraw("20.2.0.0/16")
+	assert.Equal(t, []string{"rr1 withdrew 20.2.0.0/16"}, r.told())
+	r.announce("20.4.0.0/16")
+	r.down()
+	assert.Empty(t, r.told(), "it may be back in a moment")
+	time.Sleep(3 * time.Second)
+	assert.Equal(t, []string{"rr1 has been away for 3 seconds. 2 routes that match went with it: 20.1.0.0/16, 20.4.0.0/16"}, r.told())
+	assert.Empty(t, r.told(), "once is enough")
+	r.up()
+	r.announce("20.1.0.0/16")
+	r.complete()
+	assert.Equal(t, []string{"rr1 withdrew 20.4.0.0/16"}, r.told())
+
+	// Away again, and back before anybody has to know.
+	r.down()
+	r.up()
+	r.announce("20.1.0.0/16")
+	r.complete()
+	time.Sleep(3 * time.Second)
+	assert.Empty(t, r.told())
+}
