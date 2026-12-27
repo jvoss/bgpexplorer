@@ -51,3 +51,13 @@ Ready. Next:
   3. Open https://$site and add a collector under Collectors.
 Keep a copy of secrets/ in a safe place.
 END
+
+# ClickHouse needs AVX2 on x86 from 26.6 on. Without it, it only says "Illegal
+# instruction", and nobody sees that. Virtual machines often hide it.
+if [ "$(uname -m)" = x86_64 ] && [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo && ! grep -q 'clickhouse-server:25\.' compose.yaml; then
+  cat >&2 <<'END'
+
+WARNING: This processor has no AVX2, so ClickHouse will not start. In a virtual
+machine, set the processor type to "host" and start the machine again.
+END
+fi
