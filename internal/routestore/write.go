@@ -379,6 +379,10 @@ func (s *Store) RouterCounts(ctx context.Context, of []View) ([]RouterCount, err
 		WHERE seq = newest ORDER BY collector, peer_id, kind, family`, q)
 }
 
+// newestSizes picks the last report about each peer. A family that is not in it
+// has ended.
+const newestSizes = "routes > 0 AND (collector, peer_id, seq) IN (SELECT collector, peer_id, max(seq) FROM table_sizes GROUP BY collector, peer_id)"
+
 // SampleCounts records the current table sizes, as collectors report them.
 func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) error {
 	q, idle := newQuery(), "0"
@@ -387,7 +391,7 @@ func (s *Store) SampleCounts(ctx context.Context, at time.Time, standby []View) 
 	}
 	ts := q.arg("DateTime('UTC')", at.UTC().Format(time.DateTime))
 	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params))
-	if err := s.conn.Exec(ctx, "INSERT INTO rib_counts SELECT "+ts+", collector, peer_id, family, routes, "+idle+" FROM table_sizes FINAL WHERE routes > 0 AND (collector, peer_id, seq) IN (SELECT collector, peer_id, max(seq) FROM table_sizes GROUP BY collector, peer_id)"); err != nil {
+	if err := s.conn.Exec(ctx, "INSERT INTO rib_counts SELECT "+ts+", collector, peer_id, family, routes, "+idle+" FROM table_sizes FINAL WHERE "+newestSizes); err != nil {
 		return fmt.Errorf("sample table sizes: %w", err)
 	}
 	return nil

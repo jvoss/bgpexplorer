@@ -494,6 +494,36 @@ func TestWhatALostSessionCosts(t *testing.T) {
 	assert.Equal(t, []int{3, 1, 0}, []int{rs[0].Sessions, rs[0].Down, rs[0].Lost}, "the other collector still sees it")
 }
 
+// Until the whole table is here, its size says little. Another collector that has
+// all of it makes up for that.
+func TestTablesThatStillArrive(t *testing.T) {
+	s, ctx := testdb.Meta(t), t.Context()
+	at := time.Now()
+	for _, c := range []string{"c1", "c2"} {
+		require.NoError(t, s.CollectorOnline(ctx, &metastore.Collector{ID: c, BootID: 1}))
+	}
+	up := func(c, id string) {
+		require.NoError(t, s.PeerUp(ctx, &metastore.Peer{Collector: c, ID: id, Source: "bmp", Router: "10.0.0.1", RouterName: "r1", Address: id, RIB: "loc-rib", Families: []string{}, Since: at, SessionID: 1}))
+	}
+	arriving := func() int {
+		rs, err := s.Routers(ctx)
+		require.NoError(t, err)
+		return rs[0].Arriving
+	}
+	up("c1", "10.0.0.1")
+	up("c1", "10.0.0.2")
+	assert.Equal(t, 2, arriving())
+	require.NoError(t, s.PeerSynced(ctx, "c1", "10.0.0.1", 1, at))
+	assert.Equal(t, 1, arriving())
+	up("c2", "10.0.0.2")
+	require.NoError(t, s.PeerSynced(ctx, "c2", "10.0.0.2", 1, at))
+	assert.Equal(t, 0, arriving(), "the other collector has it")
+	up("c2", "10.0.0.1")
+	assert.Equal(t, 0, arriving())
+	require.NoError(t, s.PeerDown(ctx, &metastore.Peer{Collector: "c1", ID: "10.0.0.1", SessionID: 1}, at, "gone"))
+	assert.Equal(t, 1, arriving(), "a session that is down has nothing to offer")
+}
+
 // Whoever changes a router can say that a session is gone for good.
 func TestRemovedSessions(t *testing.T) {
 	s, ctx := testdb.Meta(t), t.Context()

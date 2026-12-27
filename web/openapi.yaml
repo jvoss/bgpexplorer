@@ -4827,6 +4827,10 @@ components:
       properties:
         address:
           type: string
+        arriving:
+          description: Sessions whose first table still arrives, so that the number of routes is too low
+          format: int64
+          type: integer
         changed:
           description: When one of its sessions last went up or down
           format: date-time
@@ -4866,6 +4870,7 @@ components:
         - sessions
         - down
         - lost
+        - arriving
         - resets
         - changed
       type: object

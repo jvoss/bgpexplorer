@@ -183,7 +183,17 @@ function Routers() {
                   },
                   { head: "Sessions", num: true, by: "sessions", cell: (r) => count(r.sessions) },
                   { head: "Collectors", cell: (r) => some(r.collectors) },
-                  { head: "Routes", num: true, by: "routes", cell: (r) => count(r.routes) },
+                  {
+                    head: "Routes",
+                    num: true,
+                    by: "routes",
+                    cell: (r) => (
+                      <>
+                        {(r.routes > 0 || r.arriving === 0) && count(r.routes)}
+                        {r.arriving > 0 && <div className="hint">Still arriving</div>}
+                      </>
+                    ),
+                  },
                   { head: "Resets", num: true, by: "resets", cell: (r) => count(r.resets) },
                   { head: "Session change", by: "changed", num: true, cell: (r) => <Changed at={r.changed} /> },
                 ]}

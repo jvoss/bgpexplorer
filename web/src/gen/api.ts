@@ -4537,6 +4537,11 @@ export interface components {
         RouterInfo: {
             address: string;
             /**
+             * Format: int64
+             * @description Sessions whose first table still arrives, so that the number of routes is too low
+             */
+            arriving: number;
+            /**
              * Format: date-time
              * @description When one of its sessions last went up or down
              */
