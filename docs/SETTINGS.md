@@ -81,9 +81,11 @@ Each source is a file or an `https://` address, and is off until you name one.
 | `BGPX_FLAP_CHANGES` | `10` | Changes of one route within ten minutes that count as flapping, or as noisy updates when the path stays the same |
 | `BGPX_STORM_PER_MINUTE` | `1000` | Below this many changes a minute, a session is never called a storm |
 | `BGPX_TRANSIT_FREE_ASNS` | the well-known ones | Networks that buy no transit, to recognize route leaks |
-| `BGPX_WEBHOOK_ALLOW` | | Private ranges that webhooks and other alert destinations may be in |
-| `BGPX_KAFKA_BROKERS` | | Brokers for alerts to Kafka |
-| `BGPX_KAFKA_TLS`, `BGPX_KAFKA_USERNAME`, `BGPX_KAFKA_PASSWORD`, `BGPX_KAFKA_MECHANISM` | | How to reach them |
+| `BGPX_WEBHOOK_ALLOW` | | Private ranges that alert destinations may be in, except Kafka |
+| `BGPX_KAFKA_BROKERS` | | Brokers for alerts to Kafka, `host:port`. [Step by step](DESTINATIONS.md#kafka) |
+| `BGPX_KAFKA_TLS` | `false` | Encrypt the connection to them |
+| `BGPX_KAFKA_USERNAME`, `BGPX_KAFKA_PASSWORD` | | An account there, if they ask for one |
+| `BGPX_KAFKA_MECHANISM` | `scram-sha-512` | How to sign in: `plain`, `scram-sha-256` or `scram-sha-512` |
 
 What to look for is not set here but in the web interface, under Anomalies.
 

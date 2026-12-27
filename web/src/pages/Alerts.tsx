@@ -301,7 +301,7 @@ function DestinationForm({ onClose }: { onClose: () => void }) {
             value={topic}
             onChange={setTopic}
             required
-            hint="The brokers are set in the server's configuration"
+            hint="The topic must exist. Its brokers are set on the server, with BGPX_KAFKA_BROKERS"
           />
         )}
         <div className="actions">

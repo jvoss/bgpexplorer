@@ -218,6 +218,7 @@ until the server has stored them, so an outage of the server loses nothing.
 | [Access](docs/ACCESS.md) | Accounts, single sign-on, guests, groups and API keys |
 | [API and agents](docs/API.md) | Keys, useful operations, the MCP server for AI agents |
 | [Monitoring and integrations](docs/MONITORING.md) | Anomalies, monitors, alerts, outside sources, NetBox, Prometheus |
+| [Sending alerts elsewhere](docs/DESTINATIONS.md) | Discord, Slack, Teams, PagerDuty, Alertmanager, Alerta, webhooks and Kafka, step by step |
 | [Architecture](docs/ARCHITECTURE.md) | Data flow, storage, scale, behavior in outages |
 | [Security](SECURITY.md) | Threat model and how to report a problem |
 | [Contributing](CONTRIBUTING.md) | How to report, propose and change things |
