@@ -372,3 +372,52 @@ func TestWhatRoutersCount(t *testing.T) {
 	assert.Equal(t, []routestore.RouterCount{{Kind: "rejected", Value: 3}, {Kind: "table", Value: 9, Held: &held}}, got.Counts)
 	assert.Nil(t, get[page[api.PeerInfo]](e, "/peers").Items[0].Counted, "only for one router")
 }
+
+func TestStatisticsOfOneRouter(t *testing.T) {
+	e := setup(t)
+	require.NoError(t, e.meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "col-1", BootID: 1}))
+	now := time.Now()
+	e.peer("p1", "10.0.0.1", "", func(p *metastore.Peer) { p.RouterName, p.Source = "rr1", "bmp" })
+	e.peer("p2", "10.0.0.2", "", func(p *metastore.Peer) { p.RouterName, p.Source = "rr1-old", "bmp" })
+	require.NoError(t, e.meta.PeerDown(t.Context(), &metastore.Peer{Collector: "col-1", ID: "p2", SessionID: 1}, now, "gone"))
+	for i := range 4 {
+		at := now.Add(-time.Duration(10-i) * time.Minute)
+		e.feed.Announce(at, "ipv4-unicast", "", "20.0.0.0/8")
+		e.feed.Withdraw(at.Add(time.Second), "ipv4-unicast", "", "20.0.0.0/8")
+		require.NoError(t, e.routes.SaveRouterCounts(t.Context(), "col-1", uint64(at.UnixNano()), []routestore.RouterCount{
+			{PeerID: "p1", Kind: "rejected", Value: uint64(i)}, {PeerID: "p2", Kind: "rejected", Value: uint64(100 * i)}}))
+	}
+	e.feed.Announce(now.Add(-time.Minute), "ipv4-unicast", "", "20.0.0.0/8")
+	testdb.Sample(t, e.routes, now, nil)
+
+	sum := func(path string) (n uint64) {
+		t.Helper()
+		for _, x := range get[page[routestore.ChurnPoint]](e, path).Items {
+			n += x.Announces
+		}
+		return n
+	}
+	assert.Equal(t, uint64(5), sum("/analytics/churn?router=rr1"))
+	assert.Zero(t, sum("/analytics/churn?router=rr1-old"))
+	assert.Zero(t, sum("/analytics/churn?router=nobody"), "not that of all routers")
+	assert.NotEmpty(t, get[page[routestore.SizePoint]](e, "/analytics/sizes?router=rr1").Items)
+	assert.Empty(t, get[page[routestore.SizePoint]](e, "/analytics/sizes?router=rr1-old").Items)
+	assert.Len(t, get[page[routestore.Flapper]](e, "/analytics/flapping?router=rr1").Items, 1)
+	assert.Empty(t, get[page[routestore.Flapper]](e, "/analytics/flapping?router=nobody").Items)
+
+	drops := func(query string) (n uint64) {
+		t.Helper()
+		for _, x := range get[page[routestore.DropPoint]](e, "/analytics/drops?"+query).Items {
+			n += x.Rejected
+		}
+		return n
+	}
+	assert.Equal(t, uint64(3), drops("router=rr1"))
+	assert.Equal(t, uint64(300), drops("router=rr1-old"))
+	assert.Equal(t, uint64(3), drops("router=rr1&collector=col-1&peer_id=p1"))
+	assert.Zero(t, drops("router=rr1&collector=col-1&peer_id=p2"), "of another router")
+	assert.Equal(t, 422, e.as(auth.Viewer, "GET", "/analytics/drops", nil).Code)
+
+	assert.Len(t, get[page[metastore.PeerEvent]](e, "/peers/events?router=rr1").Items, 1, "not those of rr1-old")
+	assert.Len(t, get[page[metastore.PeerEvent]](e, "/peers/events?router=rr1-old&q=gone").Items, 1)
+}

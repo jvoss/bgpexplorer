@@ -51,6 +51,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   target: { vrfs: 0, health: 0 },
   churn: { routes: 15_000, health: 0 },
   sizes: { routes: 30_000, health: 0 },
+  drops: { routes: 30_000, health: 0 },
   flapping: { routes: 30_000, health: 0 },
   egress: { routes: 60_000, network: 5_000, health: 0 },
   "as-name": { names: 0 },

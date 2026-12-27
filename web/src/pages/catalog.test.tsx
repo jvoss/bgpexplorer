@@ -588,6 +588,61 @@ describe("the network", () => {
     expect(row("192.0.2.5")).toHaveTextContent(/Router counts 2,000 in use, 1 AS loop(?!s)/);
     expect(row("192.0.2.6")).toHaveTextContent("Router counts 0 routes, 0 in use");
   });
+  test("has a page of statistics for each router", async () => {
+    const at = (i: number) => new Date(Date.UTC(2026, 0, 1, i)).toISOString();
+    const drop = { rejected: 0, as_loops: 0, originator_loops: 0, cluster_loops: 0, confederation_loops: 0 };
+    const mine = { source: "bmp" as const, rib: "adj-in-pre", collector: "a", speaker: "a", up: true };
+    on("GET /routers", page([router("r1", {})]));
+    on("GET /peers", {
+      items: [
+        { ...p, ...mine, id: "1", address: "192.0.2.1", software: "FRRouting 10.4.1", location: "Berlin" },
+        { ...p, ...mine, id: "2", address: "192.0.2.2" },
+      ],
+    });
+    on("GET /analytics/drops", {
+      items: [
+        { ...drop, time: at(0), rejected: 12 },
+        { ...drop, time: at(1), as_loops: 3 },
+      ],
+    });
+    const { user } = await open("/network");
+    await pressIn(user, /^r1/, "r1");
+    await user.click(await screen.findByRole("link", { name: "Statistics" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "r1" })).toBeInTheDocument();
+    expect(screen.getByText("Runs FRRouting 10.4.1")).toBeInTheDocument();
+    const asks = (path: string) => sent.findLast((s) => s.path === path)?.query;
+    for (const path of [
+      "/analytics/churn",
+      "/analytics/sizes",
+      "/analytics/flapping",
+      "/analytics/drops",
+      "/peers/events",
+    ])
+      expect(asks(path)?.get("router"), path).toBe("r1");
+    const dropped = await screen.findByRole("region", { name: "Dropped by the router, table" });
+    expect(dropped).toHaveTextContent("Rejected");
+    expect(dropped).toHaveTextContent("AS loops");
+    expect(dropped).not.toHaveTextContent("Cluster loops");
+
+    await choose(user, "Session", "a|2");
+    await waitFor(() => expect(asks("/analytics/churn")?.get("peer_id")).toBe("2"));
+    expect(asks("/analytics/drops")?.get("collector")).toBe("a");
+
+    on("GET /analytics/drops", { items: [{ ...drop, time: at(0) }] });
+    await press(user, "7 days");
+    expect(await screen.findByText("The router dropped nothing in this range")).toBeInTheDocument();
+    on("GET /analytics/drops", { items: [] });
+    await press(user, "1 h");
+    expect(await screen.findByText(/bmp stats interval/)).toBeInTheDocument();
+  });
+  test("says what a router over BGP cannot tell, and which router is unknown", async () => {
+    on("GET /peers", { items: [{ ...p, source: "bgp", up: true }] });
+    await open("/network/r1");
+    expect(await screen.findByText(/only comes over BMP/)).toBeInTheDocument();
+    on("GET /peers", { items: [] });
+    await open("/network/r2");
+    expect(await screen.findByText("No router has this name")).toBeInTheDocument();
+  });
   test("forgets sessions that are gone for good", async () => {
     let peers = [
       { ...p, id: "1", collector: "a", up: true },

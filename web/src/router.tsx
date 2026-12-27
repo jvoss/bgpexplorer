@@ -17,6 +17,7 @@ import { Network } from "./pages/Network";
 import { Collectors } from "./pages/Collectors";
 import { Reach } from "./pages/Reach";
 import { Reference } from "./pages/Reference";
+import { RouterDetail } from "./pages/RouterDetail";
 import { Search } from "./pages/Search";
 import { Settings } from "./pages/Settings";
 import { Targets } from "./pages/Targets";
@@ -92,6 +93,7 @@ const vrf = createRoute({
 });
 const targets = createRoute({ ...at, path: "/route-targets", component: Targets });
 const network = createRoute({ ...at, path: "/network", component: Network });
+const routerDetail = createRoute({ ...at, path: "/network/$router", component: RouterDetail });
 const collectors = createRoute({ ...at, path: "/collectors", component: Collectors });
 const egress = createRoute({ ...at, path: "/egress", component: Egress });
 const asNames = createRoute({ ...at, path: "/as-names", component: ASNames });
@@ -131,6 +133,7 @@ export const routeTree = root.addChildren([
   vrf,
   targets,
   network,
+  routerDetail,
   collectors,
   egress,
   asNames,

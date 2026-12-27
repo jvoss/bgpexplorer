@@ -454,7 +454,7 @@ func (d *Detector) flapping(ctx context.Context, p *pass) error {
 }
 
 func (d *Detector) unstable(ctx context.Context, p *pass, only *routestore.Mine, kinds ...string) error {
-	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, only, 5*manyRoutes)
+	fs, err := d.routes.Flappers(ctx, p.to.Add(-d.cfg.FlapWindow), d.cfg.FlapChanges, only, nil, 5*manyRoutes)
 	minutes := int(d.cfg.FlapWindow.Minutes())
 	n := map[string]int{}
 	for _, f := range fs {
@@ -624,7 +624,7 @@ func (d *Detector) sessions(ctx context.Context, p *pass) error {
 				map[string]any{"reason": x.DownReason, "since": x.Since, "address": x.Address}, x.Collector, x.ID)
 		}
 	}
-	evs, err := d.meta.PeerEvents(ctx, p.to.Add(-30*time.Minute), "", 0, 10000)
+	evs, err := d.meta.PeerEvents(ctx, p.to.Add(-30*time.Minute), "", "", 0, 10000)
 	if err != nil {
 		return err
 	}

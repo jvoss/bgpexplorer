@@ -44,7 +44,7 @@ depends on how much changes, not on how often somebody looks.
 | `route_events` | Every change, sorted by prefix, partitioned by day |
 | `route_snapshots` | Daily snapshots, thinned to weekly ones with age |
 | `rib` | The live table |
-| `churn_1m`, `rib_counts`, `monitor_values` | Numbers for charts, small enough to keep for years |
+| `churn_1m`, `rib_counts`, `router_drops_1m`, `monitor_values` | Numbers for charts, small enough to keep for years |
 | `table_sizes` | How many routes each session has, as collectors report it |
 | `router_counts` | What routers count themselves, as BMP reports it |
 | `summaries` | Totals and rankings for pages, prepared by a job |

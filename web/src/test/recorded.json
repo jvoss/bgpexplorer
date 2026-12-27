@@ -700,6 +700,9 @@
       }
     ]
   },
+  "GET /analytics/drops": {
+    "items": []
+  },
   "GET /analytics/egress/shares": {
     "counted_at": "2026-12-26T17:29:34.061Z",
     "exits": ["ams-edge1", "lon-edge1", "fra-edge1", "nyc-edge1"],

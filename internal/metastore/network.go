@@ -546,12 +546,13 @@ type PeerEvent struct {
 // PeerEvents lists session transitions since a time, newest first. A text looks
 // for part of a router, a neighbor, a collector or a reason. before continues
 // after the event with that ID.
-func (s *Store) PeerEvents(ctx context.Context, since time.Time, text string, before int64, limit int) ([]PeerEvent, error) {
+func (s *Store) PeerEvents(ctx context.Context, since time.Time, router, text string, before int64, limit int) ([]PeerEvent, error) {
 	return collect[PeerEvent](ctx, s, `SELECT e.id, e.ts, e.collector, e.peer_id, p.router_name, p.address, p.asn, p.source, p.rib, e.up, e.reason
 		FROM peer_events e JOIN peers p ON p.collector = e.collector AND p.id = e.peer_id
 		WHERE e.ts >= $1 AND ($2 = '%%' OR p.router_name ILIKE $2 OR p.address ILIKE $2 OR e.collector ILIKE $2 OR e.reason ILIKE $2)
 		AND ($3 = 0 OR (e.ts, e.id) < (SELECT ts, id FROM peer_events WHERE id = $3))
-		ORDER BY e.ts DESC, e.id DESC LIMIT $4`, since, "%"+escapeLike.Replace(text)+"%", before, limit)
+		AND ($5 = '' OR p.router_name = $5)
+		ORDER BY e.ts DESC, e.id DESC LIMIT $4`, since, "%"+escapeLike.Replace(text)+"%", before, limit, router)
 }
 
 // Anomaly is a detected problem.

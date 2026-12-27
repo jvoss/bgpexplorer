@@ -232,6 +232,10 @@ same moment. A difference of more than 1% is shown as a warning. The two are
 compared only for families whose whole table has arrived, so a router that sends
 just a part raises none.
 
+"Statistics" next to a router opens its own page: table sizes, route changes, what
+the router rejected or dropped over time, its least stable routes and its session
+log. All but the drops are there for BGP sessions too.
+
 ### VRFs over BMP
 
 A VRF needs no route targets and no entry under "VRFs" to be found. Its name

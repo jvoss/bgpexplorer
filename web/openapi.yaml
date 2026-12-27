@@ -1095,6 +1095,42 @@ components:
       required:
         - items
       type: object
+    DropPoint:
+      additionalProperties: false
+      properties:
+        as_loops:
+          description: Updates with the router's own AS in the path
+          format: int64
+          minimum: 0
+          type: integer
+        cluster_loops:
+          format: int64
+          minimum: 0
+          type: integer
+        confederation_loops:
+          format: int64
+          minimum: 0
+          type: integer
+        originator_loops:
+          format: int64
+          minimum: 0
+          type: integer
+        rejected:
+          description: Prefixes that a policy rejected
+          format: int64
+          minimum: 0
+          type: integer
+        time:
+          format: date-time
+          type: string
+      required:
+        - time
+        - rejected
+        - as_loops
+        - originator_loops
+        - cluster_loops
+        - confederation_loops
+      type: object
     Edge:
       additionalProperties: false
       properties:
@@ -1772,6 +1808,16 @@ components:
         items:
           items:
             $ref: "#/components/schemas/Destination"
+          type: array
+      required:
+        - items
+      type: object
+    ListDropPoint:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/DropPoint"
           type: array
       required:
         - items
@@ -6770,6 +6816,14 @@ paths:
           schema:
             maxLength: 100
             type: string
+        - description: Only the sessions of the router with this name
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Only the sessions of the router with this name
+            maxLength: 200
+            type: string
         - description: Roughly how many points to return
           explode: false
           in: query
@@ -6918,6 +6972,103 @@ paths:
         - key: []
         - session: []
       summary: Rank destinations by an attribute
+      tags:
+        - Analytics
+  /api/v1/analytics/drops:
+    get:
+      description: Requires the viewer role.
+      operationId: drops
+      parameters:
+        - description: Defaults to 24 hours before the end
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Defaults to 24 hours before the end
+            format: date-time
+            type: string
+        - description: Defaults to now
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Defaults to now
+            format: date-time
+            type: string
+        - description: The name of the router
+          explode: false
+          in: query
+          name: router
+          required: true
+          schema:
+            description: The name of the router
+            maxLength: 200
+            minLength: 1
+            type: string
+        - explode: false
+          in: query
+          name: collector
+          schema:
+            maxLength: 100
+            type: string
+        - explode: false
+          in: query
+          name: peer_id
+          schema:
+            maxLength: 100
+            type: string
+        - description: Roughly how many points to return
+          explode: false
+          in: query
+          name: points
+          schema:
+            default: 120
+            description: Roughly how many points to return
+            format: int64
+            maximum: 500
+            minimum: 10
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDropPoint"
+          description: OK
+        "401":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Forbidden
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      security:
+        - key: []
+        - session: []
+      summary: What a router rejected or dropped over time, if it sends statistics over BMP
       tags:
         - Analytics
   /api/v1/analytics/egress:
@@ -7119,6 +7270,14 @@ paths:
             maximum: 168
             minimum: 1
             type: integer
+        - description: Only as this router reports them
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Only as this router reports them
+            maxLength: 200
+            type: string
         - explode: false
           in: query
           name: limit
@@ -7209,6 +7368,14 @@ paths:
           name: peer_id
           schema:
             maxLength: 100
+            type: string
+        - description: Only the sessions of the router with this name
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Only the sessions of the router with this name
+            maxLength: 200
             type: string
         - description: Roughly how many points to return
           explode: false
@@ -11847,6 +12014,14 @@ paths:
           schema:
             description: Defaults to 7 days ago
             format: date-time
+            type: string
+        - description: Only of the router with this name
+          explode: false
+          in: query
+          name: router
+          schema:
+            description: Only of the router with this name
+            maxLength: 200
             type: string
         - description: Part of a router, a neighbor, a collector or a reason
           explode: false

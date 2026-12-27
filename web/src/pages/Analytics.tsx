@@ -1,21 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { paths } from "../gen/api";
-import { call, client, query } from "../lib/api";
-import { evpnType, FAMILIES, familyName } from "../lib/bgp";
-import { ago, count } from "../lib/format";
-import { Bars, Lines } from "../ui/Chart";
-import { Choice, Empty, Load, SelectField, Table } from "../ui/base";
-import { AS, Community, Find, RouteLink } from "../ui/route";
-
-const RANGES = [
-  ["1", "1 h"],
-  ["6", "6 h"],
-  ["24", "24 h"],
-  ["168", "7 days"],
-  ["720", "30 days"],
-] as const;
-type Range = (typeof RANGES)[number][0];
+import { call, client } from "../lib/api";
+import { evpnType, FAMILIES } from "../lib/bgp";
+import { Bars } from "../ui/Chart";
+import { Choice, Load, SelectField } from "../ui/base";
+import { AS, Community, Find } from "../ui/route";
+import { LeastStable, type Range, RANGES, RouteChanges, TableSizes } from "../ui/Trends";
 
 type Family = NonNullable<
   NonNullable<paths["/api/v1/analytics/distribution/{by}"]["get"]["parameters"]["query"]>["family"]
@@ -73,35 +64,6 @@ function Distribution({ by, title, label, family }: (typeof GROUPS)[number] & { 
 export function Analytics() {
   const [range, setRange] = useState<Range>("6");
   const [family, setFamily] = useState("");
-  const params = () => ({
-    query: { ...query({ family, points: 120 }), from: new Date(Date.now() - Number(range) * 3_600_000).toISOString() },
-  });
-  const churn = useQuery({
-    queryKey: ["churn", range, family],
-    queryFn: () => call(client.GET("/api/v1/analytics/churn", { params: params() })),
-    placeholderData: keepPreviousData,
-  });
-  const sizes = useQuery({
-    queryKey: ["sizes", range, family],
-    queryFn: () => call(client.GET("/api/v1/analytics/sizes", { params: params() })),
-    placeholderData: keepPreviousData,
-  });
-  const flapping = useQuery({
-    queryKey: ["flapping", range],
-    queryFn: () =>
-      call(
-        client.GET("/api/v1/analytics/flapping", {
-          params: { query: { hours: Math.min(Number(range), 168), limit: 20 } },
-        }),
-      ),
-    placeholderData: keepPreviousData,
-  });
-  const table = useMemo(() => {
-    const times = [...new Set(sizes.data?.items.map((p) => p.time))];
-    const families = [...new Set(sizes.data?.items.map((p) => p.family))];
-    const at = new Map(sizes.data?.items.map((p) => [p.family + p.time, p.routes]));
-    return families.map((f) => ({ family: f, times, values: times.map((t) => at.get(f + t) ?? 0) }));
-  }, [sizes.data]);
   return (
     <>
       <div className="head">
@@ -116,82 +78,9 @@ export function Analytics() {
           onChange={setFamily}
         />
       </div>
-      <section>
-        <h2>Route changes</h2>
-        <Load of={churn}>
-          {(c) => (
-            <Lines
-              label="Route changes over time"
-              unit="per interval"
-              times={c.items.map((p) => p.time)}
-              series={[
-                { name: "Announced", color: "var(--series-1)", values: c.items.map((p) => p.announces) },
-                { name: "Withdrawn", color: "var(--series-2)", values: c.items.map((p) => p.withdraws) },
-              ]}
-            />
-          )}
-        </Load>
-      </section>
-      <section>
-        <h2>Table size</h2>
-        <Load of={sizes}>
-          {() =>
-            table.length === 0 ? (
-              <Empty title="No measurement in this range yet">
-                <p>Table sizes are measured every few minutes.</p>
-              </Empty>
-            ) : (
-              <div className="multiples">
-                {table.map((t) => (
-                  <div key={t.family}>
-                    <h3>{familyName(t.family)}</h3>
-                    <Lines
-                      label={`${familyName(t.family)} table size`}
-                      unit="paths"
-                      times={t.times}
-                      series={[{ name: "Paths", color: "var(--series-1)", values: t.values }]}
-                    />
-                  </div>
-                ))}
-              </div>
-            )
-          }
-        </Load>
-      </section>
-      <section>
-        <h2>Least stable routes</h2>
-        <Load of={flapping}>
-          {(f) =>
-            f.items.length === 0 ? (
-              <Empty title="No route changed repeatedly in this range" />
-            ) : (
-              <Table
-                label="Least stable routes"
-                rows={f.items}
-                id={(r) => `${r.family}${r.rd ?? ""}${r.nlri}`}
-                columns={[
-                  { head: "Destination", cell: (r) => <RouteLink route={r} /> },
-                  { head: "Family", cell: (r) => familyName(r.family) },
-                  { head: "Changes", num: true, cell: (r) => count(r.changes) },
-                  {
-                    head: "Same path",
-                    num: true,
-                    cell: (r) => (
-                      <>
-                        {count(r.same_path)}
-                        {r.attributes.length > 0 && <div className="hint">Changed {r.attributes.join(", ")}</div>}
-                      </>
-                    ),
-                  },
-                  { head: "Withdrawals", num: true, cell: (r) => count(r.withdraws) },
-                  { head: "Views", num: true, cell: (r) => count(r.peers) },
-                  { head: "Last change", cell: (r) => ago(r.last) },
-                ]}
-              />
-            )
-          }
-        </Load>
-      </section>
+      <RouteChanges of={{ range, family }} />
+      <TableSizes of={{ range, family }} />
+      <LeastStable of={{ range }} />
       <section>
         <h2>What the tables hold now</h2>
         <p>Destinations by attribute, largest first. In a large network these numbers can be some minutes old.</p>
