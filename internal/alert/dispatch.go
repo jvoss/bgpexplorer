@@ -347,18 +347,45 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 	if !until.After(pos.At) {
 		return nil, r.Cursor, false, nil
 	}
-	rs, next, err := d.routes.Follow(ctx, f, pos, until, limit)
+	kind := ""
+	if len(r.Selector.Events) == 1 {
+		kind = r.Selector.Events[0]
+	}
+	rs, next, more, err := d.routes.Follow(ctx, f, kind, pos, until, limit)
 	if err != nil {
 		return nil, to, false, errors.New("could not search route changes; narrow the query")
 	}
+	since, err := d.firstTables(ctx, rs)
+	if err != nil {
+		return nil, to, false, err
+	}
 	for i := range rs {
-		x := &rs[i]
+		x := &rs[i].Route
+		// The first table of a router is not a change. One route in it that was not
+		// there before is, when the router comes back.
+		if at, ok := since[metastore.Copy{Collector: x.Collector, PeerID: x.PeerID}]; rs[i].First && x.Withdrawn == 0 && (!ok || !x.Time.After(at)) {
+			continue
+		}
 		if matches(r.Selector.Events, x.Kind) && matches(r.Selector.Routers, x.RouterName) {
 			events = append(events, Event{ID: fmt.Sprintf("route-%s-%s", x.Collector, x.ID), Type: "route." + x.Kind, Time: x.Time,
 				Title: routeTitle(x), Rule: r.Name, Status: StatusEvent, Severity: "info", Data: x, About: x.Family + "|" + x.RD + "|" + x.NLRI})
 		}
 	}
-	return events, metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, len(rs) == limit, nil
+	return events, metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, more, nil
+}
+
+// firstTables returns since when the tables are known that routes appeared in.
+func (d *Dispatcher) firstTables(ctx context.Context, rs []routestore.Followed) (map[metastore.Copy]time.Time, error) {
+	var of []metastore.Copy
+	for i := range rs {
+		if c := (metastore.Copy{Collector: rs[i].Collector, PeerID: rs[i].PeerID}); rs[i].First && !slices.Contains(of, c) {
+			of = append(of, c)
+		}
+	}
+	if len(of) == 0 {
+		return nil, nil
+	}
+	return d.meta.FirstTables(ctx, of)
 }
 
 // matches reports whether v is in list, or list is empty.

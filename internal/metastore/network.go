@@ -499,10 +499,29 @@ func closeRemoved(ctx context.Context, tx pgx.Tx, gone []Copy, by string) error 
 	return wrap("forget removed sessions", tx.SendBatch(ctx, b).Close())
 }
 
-// PeerSynced marks a session's initial table as complete.
-func (s *Store) PeerSynced(ctx context.Context, collector, id string, session int64) error {
-	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true, leftover = false WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session)
+// PeerSynced marks a session's initial table as complete at a time.
+func (s *Store) PeerSynced(ctx context.Context, collector, id string, session int64, at time.Time) error {
+	_, err := s.pool.Exec(ctx, "UPDATE peers SET synced = true, leftover = false, first_table_at = coalesce(first_table_at, $4) WHERE collector = $1 AND id = $2 AND session_id = $3", collector, id, session, at)
 	return wrap("mark peer synced", err)
+}
+
+// FirstTables returns when the tables of peers were complete for the first
+// time. Those that never were are missing.
+func (s *Store) FirstTables(ctx context.Context, of []Copy) (map[Copy]time.Time, error) {
+	collectors, ids := make([]string, len(of)), make([]string, len(of))
+	for i, c := range of {
+		collectors[i], ids[i] = c.Collector, c.PeerID
+	}
+	rows, err := collect[struct {
+		Copy
+		At time.Time `db:"first_table_at"`
+	}](ctx, s, `SELECT collector, id, first_table_at FROM peers
+		WHERE first_table_at IS NOT NULL AND (collector, id) IN (SELECT * FROM unnest($1::text[], $2::text[]))`, collectors, ids)
+	out := map[Copy]time.Time{}
+	for _, r := range rows {
+		out[r.Copy] = r.At
+	}
+	return out, err
 }
 
 // Stale lists peers whose old routes are due for cleanup: sessions up for a
@@ -532,13 +551,22 @@ type Sweep struct {
 	// Covered says that another collector sees the same view, so that the
 	// router still has those routes.
 	Covered bool `db:"covered"`
+	// LostAt is when the server first heard, of late, that a session ended.
+	LostAt *time.Time `db:"lost_at"`
 }
 
+// Gone says that the router is back with a whole table, so that what is not in
+// it is gone. That comes for each family, or by the clock with the start of the
+// session as its time. The end of a session comes later than its start, and is
+// for all families.
+func (w *Sweep) Gone() bool { return w.Family != "" || w.Seq == w.Before }
+
 // QueueSweep remembers what to withdraw. With ifLeft it does so only if there
-// may be something: a session that ended in order left nothing behind.
+// may be something: routes of a session that did not end in order, or a session
+// that ended, whose routes may not have come back.
 func (s *Store) QueueSweep(ctx context.Context, w *Sweep, ifLeft bool) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO sweeps (collector, peer_id, family, before, seq) SELECT $1, $2, $3, $4, $5
-		WHERE NOT $6 OR EXISTS (SELECT 1 FROM peers WHERE collector = $1 AND id = $2 AND leftover) ON CONFLICT DO NOTHING`,
+		WHERE NOT $6 OR EXISTS (SELECT 1 FROM peers WHERE collector = $1 AND id = $2 AND (leftover OR flaps > 0)) ON CONFLICT DO NOTHING`,
 		w.Collector, w.PeerID, w.Family, w.Before, w.Seq, ifLeft)
 	return wrap("queue sweep", err)
 }
@@ -548,7 +576,10 @@ func (s *Store) Sweeps(ctx context.Context, limit int) ([]Sweep, error) {
 	return collect[Sweep](ctx, s, `WITH w AS (SELECT * FROM sweeps ORDER BY seq LIMIT $1),
 		v AS (SELECT collector, id, speaker != collector OR (NOT up AND live_copies > 0) AS covered FROM peer_views
 		      WHERE view IN (SELECT p.view FROM peers p JOIN w ON p.collector = w.collector AND p.id = w.peer_id))
-		SELECT w.*, coalesce(v.covered, false) AS covered FROM w LEFT JOIN v ON v.collector = w.collector AND v.id = w.peer_id ORDER BY seq`, limit)
+		SELECT w.*, coalesce(v.covered, false) AS covered,
+		  (SELECT min(stored_at) FROM peer_events e WHERE e.collector = w.collector AND e.peer_id = w.peer_id AND NOT up
+		     AND (stored_at > now() - interval '2 days' OR ts = (SELECT max(ts) FROM peer_events e WHERE e.collector = w.collector AND e.peer_id = w.peer_id AND NOT up))) AS lost_at
+		FROM w LEFT JOIN v ON v.collector = w.collector AND v.id = w.peer_id ORDER BY seq`, limit)
 }
 
 // SweepsDone forgets what was withdrawn.

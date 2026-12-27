@@ -78,6 +78,13 @@ destination or only to the Alerts page, which updates by itself. Destinations:
 webhooks (signed JSON), Alertmanager, Alerta, PagerDuty, Slack and what
 understands its format such as Mattermost, Microsoft Teams, Discord, and Kafka.
 
+**Rules about route changes** tell what differs, not that a session ended. While a
+router is away they stay quiet, because nobody knows what became of its routes.
+When it is back and its table is complete, they tell which routes changed and which
+did not return. The first table of a new router is not a change. To hear that a
+session ended, add a rule for router sessions. A withdrawal matches a rule if the
+route did before.
+
 If a destination fails, the rule keeps its place and goes on from there later.
 Nothing is skipped.
 

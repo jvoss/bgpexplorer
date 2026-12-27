@@ -671,7 +671,7 @@ func TestNewsFromBeforeTheKeyframe(t *testing.T) {
 	assert.Equal(t, want, nlris(list(t, s, routestore.Filter{At: time.Now()})))
 }
 
-// A lost session withdraws everything at the same moment. Whoever follows the
+// Cleaning up withdraws everything at the same moment. Whoever follows the
 // changes in pages must see all of them.
 func TestFollowALostSession(t *testing.T) {
 	s := testdb.Routes(t)
@@ -680,11 +680,11 @@ func TestFollowALostSession(t *testing.T) {
 	for i := range 25 {
 		f.Announce(start, "ipv4-unicast", "", fmt.Sprintf("10.%d.0.0/16", i))
 	}
-	require.NoError(t, s.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "p", Before: 2, Seq: uint64(time.Now().UnixNano())}}, false))
+	require.NoError(t, s.Sweep(t.Context(), []routestore.Sweep{{Collector: "col-1", PeerID: "p", Before: 2, Seq: uint64(time.Now().UnixNano()), Gone: true}}, false))
 	seen := map[string]bool{}
 	pos := routestore.Position{At: start.Add(-time.Minute)}
 	for range 20 {
-		rs, next, err := s.Follow(t.Context(), &routestore.Filter{}, pos, time.Now().Add(time.Minute), 10)
+		rs, next, _, err := s.Follow(t.Context(), &routestore.Filter{}, "", pos, time.Now().Add(time.Minute), 10)
 		require.NoError(t, err)
 		for i := range rs {
 			if rs[i].Kind == "withdraw" {

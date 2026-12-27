@@ -229,35 +229,6 @@ type Position struct {
 // by followers. Collectors spool while the server is away.
 const lateness = 48 * time.Hour
 
-// Follow returns stored changes after a position and up to a time, oldest
-// first, with the position to continue from.
-func (s *Store) Follow(ctx context.Context, f *Filter, after Position, until time.Time, limit int) ([]Route, Position, error) {
-	q := newQuery()
-	key, content := f.conditions(q)
-	at := q.time(after.At)
-	conds := append(append(key, content...), "seq >= "+q.u64(nanos(after.At.Add(-lateness))),
-		"inserted_at >= "+at, "(inserted_at, seq, key_hash) > ("+at+", "+q.u64(after.Seq)+", "+q.u64(after.Key)+")", "inserted_at < "+q.time(until))
-	sql := fmt.Sprintf("SELECT %s, inserted_at, key_hash FROM route_events WHERE %s ORDER BY inserted_at, seq, key_hash LIMIT %d", routeColumns, where(conds), limit)
-	var rows []struct {
-		Route
-		InsertedAt time.Time `ch:"inserted_at"`
-		KeyHash    uint64    `ch:"key_hash"`
-	}
-	if err := s.selectInto(ctx, &rows, sql, q); err != nil {
-		return nil, after, err
-	}
-	out := make([]Route, len(rows))
-	next := Position{At: until}
-	for i := range rows {
-		out[i] = rows[i].Route
-		if len(rows) == limit {
-			next = Position{rows[i].InsertedAt, rows[i].Seq, rows[i].KeyHash}
-		}
-	}
-	finish(out)
-	return out, next, nil
-}
-
 // Change is a difference between two points in time.
 type Change struct {
 	Change     string `ch:"change" json:"change" enum:"added,removed,changed"`

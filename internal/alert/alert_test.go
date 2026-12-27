@@ -184,7 +184,11 @@ func TestRulesDeliverMatchingEventsOnce(t *testing.T) {
 	peer := &metastore.Peer{Collector: "c1", ID: "p1", RouterName: "rr1", Families: []string{}, Since: time.Now(), SessionID: 1}
 	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "c1", BootID: 1}))
 	require.NoError(t, l.meta.PeerUp(ctx, peer))
+	// What the routes come from. Its table has been complete for long.
 	l.feed.Announce(time.Now(), "ipv4-unicast", "", "20.9.0.0/16") // Before the rules exist.
+	require.NoError(t, l.meta.CollectorOnline(ctx, &metastore.Collector{ID: "col-1", BootID: 1}))
+	require.NoError(t, l.meta.PeerUp(ctx, &metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{}, Since: time.Now(), SessionID: 1}))
+	require.NoError(t, l.meta.PeerSynced(ctx, "col-1", "p1", 1, time.Now().Add(-2*time.Hour)))
 
 	l.rule("leaks", "anomaly", dest, metastore.Selector{MinSeverity: "warning", Events: []string{"open", "resolved"}})
 	l.rule("sessions", "session", dest, metastore.Selector{Events: []string{"down"}, Routers: []string{"rr1"}})

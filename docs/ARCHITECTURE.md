@@ -74,7 +74,10 @@ detection, goes by the time of arrival. A collector whose clock is ahead of the
 server is refused, and its clock never goes back.
 
 **Lost sessions** withdraw their routes through a queue (`sweeps`). A job takes
-many at once, because each pass reads the whole live table.
+many at once, because each pass reads the whole live table. Such a withdrawal keeps
+the attributes and the session, which tells it from one that the router sent. Alert
+rules skip it. Once the router's new table is complete, a second withdrawal without
+a session notes what did not come back.
 
 **Revoked and removed collectors** lose every route that carries their name, whatever
 they said about routers and time (`collector_purges`). This starts when their

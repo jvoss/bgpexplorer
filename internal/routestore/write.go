@@ -131,6 +131,8 @@ func flag(b bool) uint8 {
 type Sweep struct {
 	Collector, PeerID, Family string
 	Before, Seq               uint64
+	// Gone says that the router is back without them. Otherwise nobody knows.
+	Gone bool
 }
 
 // Sweep withdraws routes in one statement, which reads the live table once for
@@ -150,17 +152,21 @@ func (s *Store) Sweep(ctx context.Context, ws []Sweep, covered bool) error {
 	q := newQuery()
 	todo, peers := make([]string, len(ws)), make([]string, len(ws))
 	for i, w := range ws {
-		todo[i] = fmt.Sprintf("(%s, %s, (%s, %d, %d))", literal(w.Collector), literal(w.PeerID), literal(w.Family), w.Before, w.Seq)
+		todo[i] = fmt.Sprintf("(%s, %s, (%s, %d, %d, %d))", literal(w.Collector), literal(w.PeerID), literal(w.Family), w.Before, w.Seq, flag(w.Gone))
 		peers[i] = fmt.Sprintf("(%s, %s)", literal(w.Collector), literal(w.PeerID))
 	}
-	sql := fmt.Sprintf(`INSERT INTO %[1]s (%[2]s%[4]s) SELECT %[3]s* EXCEPT (c, p, todo, last) REPLACE (last AS seq, 1 AS withdrawn) FROM (
-		SELECT *, arrayFirst(x -> (x.1 = '' OR x.1 = family) AND session_id < x.2 AND seq < x.3, todo).3 AS last
+	sql := fmt.Sprintf(`INSERT INTO %[1]s (%[2]s%[4]s) SELECT %[3]s* EXCEPT (c, p, todo, due) REPLACE (due.3 AS seq, 1 AS withdrawn, if(due.4 = 1, 0, session_id) AS session_id) FROM (
+		SELECT *, arrayFirst(x -> (x.1 = '' OR x.1 = family) AND session_id < x.2 AND seq < x.3, todo) AS due
 		FROM (SELECT %[4]s, toString(collector) AS c, toString(peer_id) AS p FROM rib FINAL WHERE (collector, peer_id) IN (%[6]s)) AS r
 		INNER JOIN (SELECT w.1 AS c, w.2 AS p, arraySort(x -> x.3, groupArray(w.3)) AS todo
 		  FROM (SELECT arrayJoin(%[5]s) AS w) GROUP BY c, p) AS s USING (c, p)
-	) WHERE last > 0`, table, extra, when, storedColumns,
-		q.arg("Array(Tuple(String, String, Tuple(String, UInt64, UInt64)))", raw("["+strings.Join(todo, ",")+"]")),
+	) WHERE due.3 > 0`, table, extra, when, storedColumns,
+		q.arg("Array(Tuple(String, String, Tuple(String, UInt64, UInt64, UInt8)))", raw("["+strings.Join(todo, ",")+"]")),
 		"SELECT arrayJoin("+q.arg("Array(Tuple(String, String))", raw("["+strings.Join(peers, ",")+"]"))+") AS w")
+	return s.sweep(ctx, q, sql)
+}
+
+func (s *Store) sweep(ctx context.Context, q *query, sql string) error {
 	ctx = clickhouse.Context(ctx, clickhouse.WithParameters(q.params), clickhouse.WithSettings(clickhouse.Settings{
 		"max_execution_time": 600, "insert_deduplicate": 0,
 	}))
