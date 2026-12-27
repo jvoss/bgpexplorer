@@ -59,7 +59,7 @@ type Config struct {
 	SSO            *sso.Config // Nil without a provider.
 	ProxyAuth      *sso.Proxy
 	SSORoles       sso.Roles
-	NoPasswords    bool
+	Passwords      *bool  // Nil leaves it to administrators.
 	AdminUser      string // The first administrator, made while there are no accounts.
 	AdminPassword  string
 	LastingKeys    bool // Allows API keys that never expire.
@@ -217,8 +217,11 @@ func (r *reader) sso(c *Config) {
 	c.NoMCP = r.flag("DISABLE_MCP")
 	c.KeyPauseDays = r.number("API_KEYS_PAUSE_DAYS", 0, 0, 3650)
 	c.AuditDays, c.UnusedDays = r.number("AUDIT_RETENTION_DAYS", 400, 1, 3650), r.number("SSO_FORGET_DAYS", 180, 1, 3650)
-	c.NoPasswords = r.flag("DISABLE_PASSWORD_LOGIN")
-	if c.NoPasswords && c.SSO == nil && c.ProxyAuth == nil {
+	if r.str("DISABLE_PASSWORD_LOGIN", "") != "" {
+		on := !r.flag("DISABLE_PASSWORD_LOGIN")
+		c.Passwords = &on
+	}
+	if c.Passwords != nil && !*c.Passwords && c.SSO == nil && c.ProxyAuth == nil {
 		fault(errors.New("BGPX_DISABLE_PASSWORD_LOGIN needs another way to sign in: set BGPX_OIDC_ISSUER or BGPX_PROXY_AUTH_USER_HEADER"))
 	}
 }

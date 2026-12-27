@@ -238,7 +238,11 @@ func (s *Server) registerAccess(api huma.API, mux *http.ServeMux) {
 		Public   bool   `json:"public" doc:"Whether some pages open without signing in"`
 	}
 	add(api, public, http.MethodGet, "/auth/options", "auth-options", "Ways to sign in", "Account", func(ctx context.Context, _ *empty) (*out[options], error) {
-		o := options{Password: !s.cfg.NoPasswords}
+		in, err := s.signIn(ctx)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		o := options{Password: in.Passwords}
 		if s.cfg.SSO != nil {
 			o.SSO = s.cfg.SSO.Label()
 		}

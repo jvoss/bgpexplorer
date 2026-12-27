@@ -7,6 +7,7 @@ import { one } from "../../lib/scope";
 import { useServerPages } from "../../lib/rows";
 import { meQuery } from "../../lib/session";
 import { Dialog, Empty, errorText, Finder, Load, Notice, SelectField, Status, Table, TextField } from "../../ui/base";
+import { Passwords } from "./Passwords";
 
 type Role = "viewer" | "operator" | "admin";
 
@@ -265,6 +266,7 @@ export function People() {
           Add account
         </button>
       </div>
+      <Passwords />
       <div className="filters">
         <Finder label="Name" placeholder="Part of a name" value={q} onChange={(v) => set({ q: v })} />
         <SelectField label="Access" value={access} options={ACCESS_FILTER} onChange={(v) => set({ access: v })} />

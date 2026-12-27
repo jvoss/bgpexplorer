@@ -51,6 +51,24 @@ func TestConfig(t *testing.T) {
 	assert.ErrorContains(t, err, "at least one role")
 }
 
+func TestPasswordSetting(t *testing.T) {
+	base := map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://x", "BGPX_POSTGRES_DSN": "postgres://x", "BGPX_ROLES": "api"}
+	c, err := server.LoadConfig(env(base))
+	require.NoError(t, err)
+	assert.Nil(t, c.Passwords, "administrators decide")
+	base["BGPX_DISABLE_PASSWORD_LOGIN"] = "false"
+	c, err = server.LoadConfig(env(base))
+	require.NoError(t, err)
+	assert.True(t, *c.Passwords, "the way back in")
+	base["BGPX_DISABLE_PASSWORD_LOGIN"] = "true"
+	_, err = server.LoadConfig(env(base))
+	require.ErrorContains(t, err, "needs another way to sign in")
+	base["BGPX_PROXY_AUTH_USER_HEADER"], base["BGPX_PROXY_AUTH_FROM"] = "X-User", "127.0.0.1/32"
+	c, err = server.LoadConfig(env(base))
+	require.NoError(t, err)
+	assert.False(t, *c.Passwords)
+}
+
 func free(t *testing.T) string {
 	t.Helper()
 	lc := net.ListenConfig{}

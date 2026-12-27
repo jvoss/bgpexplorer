@@ -50,6 +50,8 @@ type env struct {
 	bogons *bogons.Set
 	feed   *testdb.Feed
 	keys   map[auth.Role]string
+	// serve starts the API again, with a change to its usual settings.
+	serve func(change func(*api.Config))
 }
 
 func setup(t *testing.T) *env {
@@ -61,7 +63,13 @@ func setup(t *testing.T) *env {
 	require.NoError(t, err)
 	sender, err := alert.NewSender([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, alert.KafkaConfig{})
 	require.NoError(t, err)
-	e.h = api.New(api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Bogons: e.bogons, Box: box, Sender: sender, Hub: e.hub(), NetBox: netbox.New(e.meta, box, prometheus.NewRegistry()), Outside: sources.NewSet([]sources.Source{fakeSource{}, &sources.PeeringDB{Client: &sources.Client{HTTP: http.DefaultClient}, Base: exchanges(t)}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}, cfg, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	deps := api.Deps{Routes: e.routes, Meta: e.meta, RPKI: e.rpki, Bogons: e.bogons, Box: box, Sender: sender, Hub: e.hub(), NetBox: netbox.New(e.meta, box, prometheus.NewRegistry()), Outside: sources.NewSet([]sources.Source{fakeSource{}, &sources.PeeringDB{Client: &sources.Client{HTTP: http.DefaultClient}, Base: exchanges(t)}}, e.meta, prometheus.NewRegistry()), Closing: t.Context().Done()}
+	e.serve = func(change func(*api.Config)) {
+		c := cfg
+		change(&c)
+		e.h = api.New(deps, c, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+	e.serve(func(*api.Config) {})
 	e.feed = &testdb.Feed{T: t, Store: e.routes, Peer: &pb.Peer{Id: "p1", Source: "bgp", Router: "10.0.0.1", RouterName: "rr1", Address: "10.0.0.1", Asn: 65000, SessionId: 1, Rib: "adj-in-pre"}}
 	svc := auth.New(e.meta)
 	for _, r := range []auth.Role{auth.Viewer, auth.Operator, auth.Admin} {

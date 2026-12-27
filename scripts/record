@@ -45,7 +45,7 @@ for path in """access-rules alerts/destinations alerts/rules analytics/churn
     analytics/flapping analytics/sizes anomalies/kinds anomalies/scope api-keys as-names/own auth/keys auth/me auth/options collectors collector-joining
     communities/own diff events groups insights/neighbors insights/own-prefixes insights/peering-candidates locations
     maintenance monitors neighbors netbox netbox/places overview peers/events reported-vrfs route-targets routers routes/count
-    server-settings sources theme users vrfs vrfs/topology audit""".split():
+    server-settings sign-in sources theme users vrfs vrfs/topology audit""".split():
     params = {}
     if path == "diff":
         import datetime as d

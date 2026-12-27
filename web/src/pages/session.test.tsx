@@ -47,6 +47,29 @@ describe("signing in", () => {
     );
     expect(screen.queryByLabelText("Password")).toBeNull();
     expect(screen.queryByRole("button", { name: /without signing in/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /account of this site/ })).toBeNull();
+  });
+  test("with single sign-on first, and a password on request", async () => {
+    nobody();
+    on("GET /auth/options", { password: true, public: false, sso: "Example ID" });
+    const user = site();
+    expect(await screen.findByRole("link", { name: "Sign in with Example ID" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    await press(user, "Use an account of this site");
+    await fill(user, "Username", "ada");
+    await fill(user, "Password", "wrong");
+    on("POST /auth/login", refuse(401, "no"));
+    await press(user, "Sign in");
+    expect(await screen.findByRole("alert")).toHaveTextContent("do not match an account");
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+  });
+  test("offers a password at once when the provider is down", async () => {
+    nobody();
+    on("GET /auth/options", { password: true, public: false, sso: "Example ID" });
+    askToSignIn("unavailable");
+    site();
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+    askToSignIn(null);
   });
   test("says why single sign-on failed", async () => {
     nobody();

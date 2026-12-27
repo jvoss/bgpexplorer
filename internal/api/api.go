@@ -39,10 +39,12 @@ type Config struct {
 	// PlainHTTP serves cookies without the Secure attribute, for development
 	// without TLS.
 	PlainHTTP bool
-	// SSO may be nil. NoPasswords leaves it as the only way in.
-	SSO         *sso.Provider
-	Roles       sso.Roles // Groups with a role, besides the access rules.
-	NoPasswords bool
+	// SSO may be nil.
+	SSO   *sso.Provider
+	Roles sso.Roles // Groups with a role, besides the access rules.
+	// Passwords says whether accounts of this site may sign in. Nil leaves that
+	// to administrators.
+	Passwords *bool
 	// LastingKeys allows API keys that never expire.
 	LastingKeys bool
 	// PersonalKeys lets people make keys for themselves. Those of people from an
@@ -163,6 +165,7 @@ func (s *Server) register(mux *http.ServeMux) huma.API {
 	api.UseMiddleware(s.observe, s.authorize(api))
 	s.registerAuth(api)
 	s.registerAccess(api, mux)
+	s.registerSignIn(api)
 	s.registerNetBox(api)
 	s.registerTheme(api)
 	s.registerRoutes(api)

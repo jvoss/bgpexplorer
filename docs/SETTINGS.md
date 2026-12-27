@@ -69,7 +69,7 @@ Each source is a file or an `https://` address, and is off until you name one.
 | `BGPX_OIDC_NAME_CLAIM`, `BGPX_OIDC_GROUPS_CLAIM` | `preferred_username`, `groups` | Where to find the name and the groups |
 | `BGPX_PROXY_AUTH_USER_HEADER`, `BGPX_PROXY_AUTH_GROUPS_HEADER`, `BGPX_PROXY_AUTH_FROM` | | Headers of a proxy that signs people in, and the ranges it connects from |
 | `BGPX_SSO_ADMINS`, `BGPX_SSO_OPERATORS`, `BGPX_SSO_VIEWERS` | | Groups that get each role |
-| `BGPX_DISABLE_PASSWORD_LOGIN` | `false` | Leave single sign-on as the only way in |
+| `BGPX_DISABLE_PASSWORD_LOGIN` | | `true` leaves single sign-on as the only way in, `false` always allows passwords. Empty leaves it to the switch under Administration, People |
 | `BGPX_SSO_FORGET_DAYS` | `180` | Forget accounts from single sign-on that were not used for so long |
 | `BGPX_DISABLE_PERSONAL_API_KEYS` | `false` | Only administrators make API keys |
 | `BGPX_API_KEYS_WITHOUT_EXPIRY` | `false` | Allow keys that never expire |

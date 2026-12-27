@@ -410,3 +410,42 @@ test("the audit log leads from one entry to all of a person", async () => {
   await fill(user, "Action", "x");
   expect(await screen.findByText("Nothing recorded for this")).toBeInTheDocument();
 });
+
+describe("signing in with a password", () => {
+  const state = (part: object) => ({ passwords: true, fixed: false, available: true, ...part });
+  const label = /Accounts of this site can sign in/;
+  test("has no switch without single sign-on", async () => {
+    await open("/admin/people");
+    expect(screen.queryByRole("switch", { name: label })).toBeNull();
+  });
+  test("is turned off after a warning, and on again", async () => {
+    on("GET /sign-in", state({}));
+    on("GET /auth/me", { name: "ada", role: "admin", via: "sso" });
+    const { user } = await open("/admin/people");
+    await user.click(screen.getByRole("switch", { name: label }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("signed out");
+    on("PUT /sign-in", refuse(409, "Not now."));
+    await press(user, "Turn off");
+    expect(await screen.findByText("Not now.")).toBeInTheDocument();
+    on("PUT /sign-in", state({ passwords: false }));
+    on("GET /sign-in", state({ passwords: false, updated_by: "ada", updated_at: "2026-12-27T20:00:00Z" }));
+    await press(user, "Turn off");
+    await closed();
+    expect(last("PUT").body).toEqual({ passwords: false });
+    expect(await screen.findByText(/by ada/)).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: label }));
+    await waitFor(() => expect(last("PUT").body).toEqual({ passwords: true }));
+  });
+  test("cannot be turned off by somebody who used one", async () => {
+    on("GET /sign-in", state({}));
+    await open("/admin/people");
+    expect(screen.getByRole("switch", { name: label })).toBeDisabled();
+    expect(screen.getByText(/Sign in through single sign-on to turn this off/)).toBeInTheDocument();
+  });
+  test("shows when the server decides", async () => {
+    on("GET /sign-in", state({ passwords: false, fixed: true }));
+    await open("/admin/people");
+    expect(screen.getByRole("switch", { name: label })).toBeDisabled();
+    expect(screen.getByText(/BGPX_DISABLE_PASSWORD_LOGIN/)).toBeInTheDocument();
+  });
+});

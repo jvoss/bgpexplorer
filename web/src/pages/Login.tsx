@@ -17,6 +17,7 @@ const REASONS: Record<string, string> = {
 export function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [own, setOwn] = useState(false);
   const queries = useQueryClient();
   const why = useSignIn();
   const options = useQuery({
@@ -38,12 +39,17 @@ export function Login() {
   const refused = login.error instanceof ApiError && login.error.status === 401;
   const reason = REASONS[why ?? ""];
   const sso = options.data?.sso;
+  const local = options.data?.password !== false;
+  // While the provider is down, a password is the way in.
+  const asked = own || sso === undefined || why === "unavailable" || why === "failed";
   return (
     <main className="login">
-      <form onSubmit={submit}>
-        <Logo size={56} />
-        <h1>BGP Explorer</h1>
-        <p>Sign in to see how your routers route.</p>
+      <div className="door">
+        <header>
+          <Logo size={48} />
+          <h1>BGP Explorer</h1>
+          <p>Sign in to see how your routers route.</p>
+        </header>
         {login.error !== null ? (
           <Notice tone="critical">
             {refused ? "That username and password do not match an account." : errorText(login.error)}
@@ -56,9 +62,9 @@ export function Login() {
             Sign in with {sso}
           </a>
         )}
-        {options.data?.password !== false && (
-          <>
-            {sso !== undefined && <p className="hint">Or use an account of this site</p>}
+        {local && asked && (
+          <form onSubmit={submit}>
+            {sso !== undefined && <p className="or">or with an account of this site</p>}
             <TextField label="Username" value={username} onChange={setUsername} autoComplete="username" required />
             <TextField
               label="Password"
@@ -71,14 +77,23 @@ export function Login() {
             <button type="submit" className={sso === undefined ? "primary" : undefined} disabled={login.isPending}>
               Sign in
             </button>
-          </>
+          </form>
         )}
-        {options.data?.public === true && (
-          <button type="button" className="link" onClick={() => askToSignIn(null)}>
-            Continue without signing in
-          </button>
+        {((local && !asked) || options.data?.public === true) && (
+          <footer>
+            {local && !asked && (
+              <button type="button" className="link" onClick={() => setOwn(true)}>
+                Use an account of this site
+              </button>
+            )}
+            {options.data?.public === true && (
+              <button type="button" className="link" onClick={() => askToSignIn(null)}>
+                Continue without signing in
+              </button>
+            )}
+          </footer>
         )}
-      </form>
+      </div>
     </main>
   );
 }
