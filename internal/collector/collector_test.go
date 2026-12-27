@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
+	"github.com/jvoss/bgpexplorer/internal/testbgp"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -251,6 +253,44 @@ func TestAssembly(t *testing.T) {
 	broken.BMP.Listen = "256.0.0.1:1"
 	_, err = collector.New(t.Context(), &broken, quiet)
 	require.ErrorContains(t, err, "BMP")
+}
+
+// Whoever starts the collector again, or removes its folder, must find it at rest.
+func TestNothingIsWrittenAfterTheEnd(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pw"), []byte("s3cret"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bmp-pw"), []byte("other"), 0o600))
+	cfg, err := load(t, dir, good)
+	require.NoError(t, err)
+	cfg.Spool.Dir = t.TempDir()
+	clock := filepath.Join(cfg.Spool.Dir, "clock")
+	require.NoError(t, os.WriteFile(clock, strconv.AppendInt(nil, time.Now().UnixNano(), 10), 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c, err := collector.New(ctx, cfg, quiet)
+	require.NoError(t, err)
+	// Opening a pipe takes until somebody reads it, like a very slow disk.
+	require.NoError(t, syscall.Mkfifo(clock+".tmp", 0o600))
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	testbgp.Eventually(t, "a batch, which moves the clock", func() bool {
+		batches, err := filepath.Glob(filepath.Join(cfg.Spool.Dir, "*.batch"))
+		return err == nil && len(batches) > 0
+	})
+	cancel()
+	early := false
+	select {
+	case err = <-done:
+		early = true
+	case <-time.After(time.Second):
+	}
+	_, readErr := os.ReadFile(clock + ".tmp")
+	require.NoError(t, readErr)
+	if !early {
+		err = <-done
+	}
+	require.NoError(t, err)
+	assert.False(t, early, "the collector ended while it still wrote its clock")
 }
 
 func attrs(n uint64) *pb.Attributes { return &pb.Attributes{Hash: n} }
