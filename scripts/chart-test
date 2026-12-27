@@ -73,6 +73,10 @@ collectors:
     spool: { size: 1Gi, maxBytes: 900000000 }
 YAML
 helm upgrade --install t deploy/helm/bgpexplorer -n bgpx -f "$tmp/values.yaml" --wait --timeout 5m
+# Without this, Kubernetes sets the owner of every file on a volume at each start.
+slow=$(k get statefulsets -o json | jq -r '.items[] | select(.spec.volumeClaimTemplates and
+  .spec.template.spec.securityContext.fsGroupChangePolicy != "OnRootMismatch") | .metadata.name')
+[ -z "$slow" ] || { echo "These start slowly with many files: $slow" >&2; exit 1; }
 
 collector=$(k get svc t-bgpexplorer-collector-kind-1 -o jsonpath='{.spec.clusterIP}')
 kubectl -n outside create configmap frr --from-literal=daemons=$'bgpd=yes\nbgpd_options="-A 127.0.0.1"\nzebra_options="-A 127.0.0.1"' \
