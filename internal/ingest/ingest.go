@@ -539,7 +539,7 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		if !sync.done(p, v.EndOfRib.GetFamily()) {
 			return nil
 		}
-		return s.meta.PeerSynced(ctx, id, p.GetId(), int64(p.GetSessionId())) //nolint:gosec // nanoseconds fit until 2262
+		return s.meta.PeerSynced(ctx, id, p.GetId(), int64(p.GetSessionId()), at) //nolint:gosec // nanoseconds fit until 2262
 	}
 	return nil
 }

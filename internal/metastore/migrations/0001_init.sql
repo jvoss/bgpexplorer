@@ -238,6 +238,9 @@ CREATE TABLE peers (
     synced      boolean NOT NULL DEFAULT false,
     -- Whether the live table may hold routes of earlier sessions.
     leftover    boolean NOT NULL DEFAULT true,
+    -- When its table was complete for the first time. What arrived until then is
+    -- not a change.
+    first_table_at timestamptz,
     PRIMARY KEY (collector, id)
 );
 CREATE INDEX peers_unsynced ON peers (since) WHERE NOT synced;

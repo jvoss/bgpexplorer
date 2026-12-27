@@ -171,7 +171,7 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID, Seq: p.SessionID}, true); err != nil {
 			return err
 		}
-		if err := r.Meta.PeerSynced(ctx, p.Collector, p.ID, p.SessionID); err != nil {
+		if err := r.Meta.PeerSynced(ctx, p.Collector, p.ID, p.SessionID, now); err != nil {
 			return err
 		}
 	}
@@ -202,23 +202,41 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 		if err != nil || len(ws) == 0 {
 			return err
 		}
-		var some, covered []routestore.Sweep
+		var some, covered, gone []routestore.Sweep
+		since := time.Now()
 		for i := range ws {
 			w := &ws[i]
-			x := routestore.Sweep{Collector: w.Collector, PeerID: w.PeerID, Family: w.Family, Before: uint64(w.Before), Seq: uint64(w.Seq)} //nolint:gosec // after 1970
+			x := routestore.Sweep{Collector: w.Collector, PeerID: w.PeerID, Family: w.Family, Before: uint64(w.Before), Seq: uint64(w.Seq), Gone: w.Gone()} //nolint:gosec // after 1970
 			if w.Covered {
 				covered = append(covered, x)
 			} else {
 				some = append(some, x)
+				if x.Gone && w.LostAt != nil {
+					gone, since = append(gone, x), earlier(since, *w.LostAt)
+				}
 			}
 		}
 		if err := errors.Join(r.Routes.Sweep(ctx, some, false), r.Routes.Sweep(ctx, covered, true)); err != nil {
+			return err
+		}
+		// After the others, which may be about the end of the same session.
+		if err := r.Routes.Gone(ctx, gone, since.Add(-clockSlack)); err != nil {
 			return err
 		}
 		if err := r.Meta.SweepsDone(ctx, ws); err != nil || len(ws) < maxSweeps {
 			return err
 		}
 	}
+}
+
+// clockSlack is by how much the clocks of the two databases may differ.
+const clockSlack = 10 * time.Minute
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 func days(n int) time.Duration { return time.Duration(n) * 24 * time.Hour }
