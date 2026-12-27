@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryHistory } from "@tanstack/react-router";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
@@ -75,6 +75,15 @@ describe("guests", () => {
     expect(await screen.findByLabelText("Password")).toBeInTheDocument();
     await press(user, "Continue without signing in");
     expect(await screen.findByRole("main")).toBeInTheDocument();
+  });
+  test("look up an example with a click", async () => {
+    as("guest", { global: true, vrfs: ["RED"] });
+    const { user, router, url } = await open("/");
+    await user.click(screen.getByRole("link", { name: "1.1.1.1" }));
+    await waitFor(() => expect(url()).toBe("/reach?address=1.1.1.1"));
+    await act(() => router.navigate({ to: "/" }));
+    await user.click(await screen.findByRole("link", { name: "vrf:RED 10.1.2.3" }));
+    await waitFor(() => expect(url()).toBe("/reach?address=10.1.2.3&vrf=RED"));
   });
   test("get suggestions while they type", async () => {
     as("guest", { global: true, search: true });
