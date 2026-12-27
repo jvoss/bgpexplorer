@@ -50,6 +50,7 @@ type stack struct {
 	srv    *grpc.Server
 	box    *alert.Box
 	halt   context.CancelFunc // Ends what belongs to the last server.
+	set    []func(*ingest.Server)
 }
 
 func newStack(t *testing.T) *stack {
@@ -57,9 +58,9 @@ func newStack(t *testing.T) *stack {
 	return newStackOn(t, testdb.Meta(t))
 }
 
-func newStackOn(t *testing.T, meta *metastore.Store) *stack {
+func newStackOn(t *testing.T, meta *metastore.Store, set ...func(*ingest.Server)) *stack {
 	t.Helper()
-	s := &stack{t: t, routes: testdb.Routes(t), meta: meta, pki: t.TempDir()}
+	s := &stack{t: t, routes: testdb.Routes(t), meta: meta, pki: t.TempDir(), set: set}
 	require.NoError(t, pki.InitCA(s.pki))
 	require.NoError(t, pki.Issue(s.pki, "server", []string{"127.0.0.1"}))
 	require.NoError(t, pki.Issue(s.pki, "edge-1", nil))
@@ -79,6 +80,9 @@ func (s *stack) listen(addr string) {
 	s.addr = l.Addr().String()
 	is := ingest.New(s.routes, s.meta, live.NewPublisher(s.meta, quiet), false, prometheus.NewRegistry(), quiet)
 	is.SetHeartbeat(20 * time.Millisecond)
+	for _, f := range s.set {
+		f(is)
+	}
 	hub := live.NewHub(s.meta, quiet)
 	if s.halt != nil {
 		s.halt()
@@ -332,6 +336,52 @@ func TestCollectorLeavesAtOnce(t *testing.T) {
 	require.NoError(t, conn.Close())
 	testbgp.Eventually(t, "it was noted", func() bool { return s.known("edge-1").ID != "" })
 	testbgp.Eventually(t, "it is gone", func() bool { return !s.known("edge-1").Connected })
+}
+
+// A commit can still count after the server has stopped waiting for it. The
+// collector was turned away then, so it must not stay connected on the pages.
+func TestSlowRegistrationLeavesNobodyConnected(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprintf("known before: %t", known), func(t *testing.T) {
+			dsn := testdb.MetaDSN(t)
+			meta, err := metastore.Open(t.Context(), dsn)
+			require.NoError(t, err)
+			t.Cleanup(meta.Close)
+			require.NoError(t, meta.Migrate(t.Context()))
+			db, err := pgx.Connect(t.Context(), dsn)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close(context.Background()) })
+			if known {
+				require.NoError(t, meta.CollectorOnline(t.Context(), &metastore.Collector{ID: "edge-1", BootID: 1, Stream: "before"}))
+				require.NoError(t, meta.CollectorOffline(t.Context(), "edge-1", "before"))
+			}
+			// Goes on after the server has given up, as a commit does that is
+			// too late to cancel.
+			_, err = db.Exec(t.Context(), `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$
+				DECLARE finish timestamptz := clock_timestamp() + interval '1 second';
+				BEGIN
+					WHILE clock_timestamp() < finish LOOP
+						BEGIN PERFORM pg_sleep(extract(epoch FROM finish - clock_timestamp()));
+						EXCEPTION WHEN query_canceled THEN NULL; END;
+					END LOOP;
+					RETURN NULL;
+				END $$;
+				CREATE CONSTRAINT TRIGGER slow AFTER INSERT OR UPDATE ON collectors DEFERRABLE INITIALLY DEFERRED
+				FOR EACH ROW WHEN (NEW.connected AND NEW.stream != 'before') EXECUTE FUNCTION slow()`)
+			require.NoError(t, err)
+			s := newStackOn(t, meta, func(is *ingest.Server) { is.SetRegisterTimeout(200 * time.Millisecond) })
+			st := s.dial("edge-1")
+			require.NoError(t, st.Send(hello("edge-1")))
+			_, err = answer(st)
+			require.Equal(t, codes.Unavailable, status.Code(err))
+			testbgp.Eventually(t, "the late commit counts", func() bool {
+				var n int
+				err := db.QueryRow(t.Context(), "SELECT count(*) FROM collectors WHERE id = 'edge-1' AND stream NOT IN ('', 'before')").Scan(&n)
+				return err == nil && n > 0
+			})
+			testbgp.Eventually(t, "it is gone", func() bool { return !s.known("edge-1").Connected })
+		})
+	}
 }
 
 func TestStreamIsProtected(t *testing.T) {

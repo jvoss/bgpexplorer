@@ -50,10 +50,16 @@ func (s *Store) Collectors(ctx context.Context) ([]Collector, error) {
 		CASE WHEN config_sent = config_applied THEN CASE WHEN config_problem = '' THEN 'applied' ELSE 'problem' END WHEN config_problem != '' THEN 'failed' ELSE 'pending' END AS config_state FROM collectors c ORDER BY id`)
 }
 
+// lockStreams is the first half of a lock that each collector has.
+const lockStreams int32 = 0x62677078
+
 // CollectorOnline registers a stream. Whether the collector may have one is
 // decided here once more, because it may have been revoked a moment ago.
 func (s *Store) CollectorOnline(ctx context.Context, c *Collector) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
+		if err := lockStream(ctx, tx, c.ID); err != nil {
+			return err
+		}
 		var revoked, joined bool
 		err := tx.QueryRow(ctx, "SELECT revoked_at IS NOT NULL, joined FROM collectors WHERE id = $1 FOR UPDATE", c.ID).Scan(&revoked, &joined)
 		switch {
@@ -91,11 +97,33 @@ func (s *Store) CollectorSeen(ctx context.Context, id, stream string) error {
 // CollectorOffline records the end of a stream. It returns ErrNotFound for one
 // that a newer one has replaced.
 func (s *Store) CollectorOffline(ctx context.Context, id, stream string) error {
-	// What it sent may be withdrawn from now on.
-	if _, err := s.pool.Exec(ctx, "UPDATE collector_purges SET stream = '' WHERE collector = $1 AND stream = $2", id, stream); err != nil {
+	found := false
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		// The start of the stream may still be on its way to the disk. Without
+		// waiting for it, there would be nothing to end yet.
+		if err := lockStream(ctx, tx, id); err != nil {
+			return err
+		}
+		// What it sent may be withdrawn from now on.
+		if _, err := tx.Exec(ctx, "UPDATE collector_purges SET stream = '' WHERE collector = $1 AND stream = $2", id, stream); err != nil {
+			return wrap("record end of stream", err)
+		}
+		tag, err := tx.Exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1 AND stream = $2", id, stream)
+		found = tag.RowsAffected() > 0
 		return wrap("record end of stream", err)
+	})
+	if err == nil && !found {
+		return ErrNotFound
 	}
-	return s.exec(ctx, "UPDATE collectors SET connected = false WHERE id = $1 AND stream = $2", id, stream)
+	return err
+}
+
+// lockStream lets the start and the end of the streams of one collector
+// happen one after the other. A lock on its row would not do: a new collector
+// has none yet.
+func lockStream(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", lockStreams, id)
+	return wrap("lock streams", err)
 }
 
 // CollectorBehind notes that a collector still sends what waited for long.

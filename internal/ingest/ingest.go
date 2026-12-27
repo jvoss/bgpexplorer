@@ -59,6 +59,7 @@ type Server struct {
 	hub      *live.Hub
 	box      *alert.Box
 	beat     time.Duration
+	register time.Duration
 	identity atomic.Pointer[pki.Identity]
 	asking   *auth.Limiter                   // Whoever proves a key, by network, or by key if it is known.
 	accepted atomic.Pointer[map[string]bool] // Keys of collectors, as of a moment ago.
@@ -76,7 +77,7 @@ type Server struct {
 // no certificate, for development.
 func New(routes *routestore.Store, meta *metastore.Store, pub *live.Publisher, allowInsecure bool, reg prometheus.Registerer, log *slog.Logger) *Server {
 	s := &Server{
-		routes: routes, meta: meta, pub: pub, log: log, insecure: allowInsecure, beat: heartbeat,
+		routes: routes, meta: meta, pub: pub, log: log, insecure: allowInsecure, beat: heartbeat, register: registerTimeout,
 		asking: auth.NewLimiter(joinRate, joinBurst), lookups: make(chan struct{}, maxLookups), requests: make(chan struct{}, maxAsking),
 		streams:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "bgpx_ingest_streams", Help: "Connected collectors."}),
 		batches:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "bgpx_ingest_batches_total", Help: "Batches stored."}, []string{"collector"}),
@@ -90,6 +91,9 @@ func New(routes *routestore.Store, meta *metastore.Store, pub *live.Publisher, a
 
 // SetHeartbeat changes how often a connected collector is marked as seen.
 func (s *Server) SetHeartbeat(d time.Duration) { s.beat = d }
+
+// SetRegisterTimeout changes how long noting that a collector came may take.
+func (s *Server) SetRegisterTimeout(d time.Duration) { s.register = d }
 
 // GRPC wraps the service in a server with limits suited to a few long streams.
 func (s *Server) GRPC(creds credentials.TransportCredentials) *grpc.Server {
@@ -139,9 +143,16 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 		return err
 	}
 	stream := rand.Text()
+	gone := func(ctx context.Context) {
+		// Another collector may see the same routers. If this fails, the
+		// periodic job catches up.
+		if s.meta.CollectorOffline(ctx, id, stream) == nil {
+			_ = s.meta.Elect(ctx)
+		}
+	}
 	// Finished even if the collector has left by now. A commit that is cut off
 	// may still count, and then nobody would note that it is gone.
-	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), registerTimeout)
+	octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.register)
 	defer cancel()
 	if err := s.meta.CollectorOnline(octx, &metastore.Collector{
 		Stream: stream, Joined: who.key != "", OwnSettings: hello.GetOwnSettings(),
@@ -159,6 +170,10 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 			return status.Error(codes.Unavailable, err.Error())
 		}
 		log.Error("could not register collector", "error", err)
+		// It may be registered all the same, if only the answer was late.
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), registerTimeout)
+		defer cancel()
+		gone(gctx)
 		return status.Error(codes.Unavailable, "storage is unavailable")
 	}
 	s.streams.Inc()
@@ -166,11 +181,7 @@ func (s *Server) Stream(st pb.CollectorService_StreamServer) error {
 	defer func() {
 		s.streams.Dec()
 		log.Info("collector disconnected")
-		// Another collector may see the same routers. If this fails, the
-		// periodic job catches up.
-		if s.meta.CollectorOffline(context.WithoutCancel(ctx), id, stream) == nil {
-			_ = s.meta.Elect(context.WithoutCancel(ctx))
-		}
+		gone(context.WithoutCancel(ctx))
 	}()
 
 	hbDone := make(chan struct{})
