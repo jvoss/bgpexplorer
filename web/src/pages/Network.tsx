@@ -136,8 +136,16 @@ function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemo
       columns={[
         {
           head: "State",
+          wide: rows.some((p) => !p.up), // A reason can be long.
           cell: (p) =>
-            p.up ? <Status tone="good">Up</Status> : <Status tone="critical">{p.down_reason ?? "Down"}</Status>,
+            p.up ? (
+              <Status tone="good">Up</Status>
+            ) : (
+              <>
+                <Status tone="critical">Down</Status>
+                {p.down_reason !== undefined && <div className="hint">{p.down_reason}</div>}
+              </>
+            ),
         },
         {
           head: "Shows",
