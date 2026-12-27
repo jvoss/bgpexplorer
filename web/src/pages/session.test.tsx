@@ -76,6 +76,21 @@ describe("guests", () => {
     await press(user, "Continue without signing in");
     expect(await screen.findByRole("main")).toBeInTheDocument();
   });
+  test("get suggestions while they type", async () => {
+    as("guest", { global: true, search: true });
+    on("GET /search/suggestions", (r: { query: URLSearchParams }) => ({
+      items:
+        r.query.get("q") === "cloud"
+          ? [{ kind: "as", term: "AS13335", name: "CLOUDFLARENET, US", hint: "AS13335" }]
+          : [],
+    }));
+    const { user } = await open("/");
+    const [box] = screen.getAllByRole("combobox", { name: "Search routes" });
+    if (box === undefined) throw new Error("no search box");
+    await user.type(box, "cloud");
+    await user.click(await screen.findByRole("option", { name: /CLOUDFLARENET/ }));
+    expect(box).toHaveValue("AS13335 ");
+  });
   test("are told when a page is not for them", async () => {
     as("guest", { global: true });
     const { user } = await open("/anomalies");

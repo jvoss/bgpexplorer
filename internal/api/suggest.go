@@ -97,6 +97,9 @@ func (s *Server) suggest(ctx context.Context, in *suggestIn) (*out[list[Suggesti
 	if !chosen && !named(value) {
 		return items(found), nil
 	}
+	if v := scoped(ctx); v != nil {
+		return s.suggestLimited(ctx, v, found, key, value, in.Limit)
+	}
 	if !chosen || key == "vrf" {
 		vs, err := s.meta.FindVRFs(ctx, value, "", in.Limit)
 		if err != nil {
@@ -138,15 +141,44 @@ func (s *Server) suggest(ctx context.Context, in *suggestIn) (*out[list[Suggesti
 		if err != nil {
 			return nil, s.failure(ctx, err)
 		}
-		for i := range as {
-			term := fmt.Sprintf("AS%d", as[i].ASN)
-			if key == "origin" {
-				term = fmt.Sprintf("origin:%d", as[i].ASN)
-			}
-			found = append(found, Suggestion{term, "as", as[i].Name, fmt.Sprintf("AS%d", as[i].ASN)})
-		}
+		found = append(found, networks(key, as)...)
 	}
 	return items(found), nil
+}
+
+// suggestLimited completes names that a limited caller may read: the VRFs of
+// the rule, the public names of networks, and those of the operator's own. It
+// says nothing of routers, places and customers.
+func (s *Server) suggestLimited(ctx context.Context, v *scope, found []Suggestion, key, value string, limit int) (*out[list[Suggestion]], error) {
+	if key == "" || key == "vrf" {
+		names, n := v.names(), 0
+		slices.Sort(names)
+		for _, name := range names {
+			if n < limit && strings.Contains(strings.ToLower(name), strings.ToLower(value)) {
+				found, n = append(found, Suggestion{searchTerm("vrf", name), "vrf", name, ""}), n+1
+			}
+		}
+	}
+	if key == "" || key == "origin" || key == "as" {
+		as, err := s.meta.FindOpenASNames(ctx, value, limit)
+		if err != nil {
+			return nil, s.failure(ctx, err)
+		}
+		found = append(found, networks(key, as)...)
+	}
+	return items(found), nil
+}
+
+func networks(key string, as []metastore.ASName) []Suggestion {
+	out := make([]Suggestion, len(as))
+	for i := range as {
+		term := fmt.Sprintf("AS%d", as[i].ASN)
+		if key == "origin" {
+			term = fmt.Sprintf("origin:%d", as[i].ASN)
+		}
+		out[i] = Suggestion{term, "as", as[i].Name, fmt.Sprintf("AS%d", as[i].ASN)}
+	}
+	return out
 }
 
 func routers(l metastore.Place) string {

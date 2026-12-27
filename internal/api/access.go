@@ -23,11 +23,13 @@ import (
 // value names what their access rule must allow besides.
 //
 // An operation belongs here only if every route it returns went through a
-// filter that confine has seen.
+// filter that confine has seen. What names something else has to look at the
+// scope itself.
 var limitedOps = map[string]func(*metastore.AccessRule) bool{
 	"me":                  always,
 	"logout":              always,
 	"as-names":            always,
+	"suggest":             always, // See suggestLimited.
 	streamID:              always, // See Subscriber.Limit.
 	"router-views":        always,
 	"router-view":         always,
