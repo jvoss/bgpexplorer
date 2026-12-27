@@ -1,16 +1,16 @@
 import type { Peer } from "../lib/api";
 import { familyName } from "../lib/bgp";
-import { count, stamp } from "../lib/format";
+import { count, plural, stamp } from "../lib/format";
 import { Status } from "./base";
 
 type Count = NonNullable<Peer["counted"]>["counts"][number];
 
 const DROPPED = {
-  rejected: "rejected",
-  "as-loop": "AS loops",
-  "originator-loop": "originator loops",
-  "cluster-loop": "cluster loops",
-  "confederation-loop": "confederation loops",
+  rejected: ["rejected", "rejected"],
+  "as-loop": ["AS loop", "AS loops"],
+  "originator-loop": ["originator loop", "originator loops"],
+  "cluster-loop": ["cluster loop", "cluster loops"],
+  "confederation-loop": ["confederation loop", "confederation loops"],
 } as const;
 
 /** Routes come and go while the router counts, so a small difference is normal. */
@@ -27,12 +27,14 @@ export function RouterCounts({ of }: { of: Peer }) {
   const total = (kind: string) => counts.find((c) => c.kind === kind && c.family === undefined)?.value;
   const table = total("table");
   const used = total("used");
+  // A router that keeps no copy of what it receives counts zero, however many routes it uses.
+  const keeps = table !== 0 || !used;
   const said = [
-    ...(table === undefined ? [] : [`${count(table)} routes`]),
+    ...(table === undefined || !keeps ? [] : [plural(table, "route")]),
     ...(used === undefined ? [] : [`${count(used)} in use`]),
-    ...Object.entries(DROPPED).flatMap(([kind, name]) => {
+    ...Object.entries(DROPPED).flatMap(([kind, [one, many]]) => {
       const n = total(kind) ?? 0;
-      return n === 0 ? [] : [`${count(n)} ${name}`];
+      return n === 0 ? [] : [plural(n, one, many)];
     }),
   ];
   return (

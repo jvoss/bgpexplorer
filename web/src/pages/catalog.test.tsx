@@ -554,6 +554,20 @@ describe("the network", () => {
         },
         { ...p, ...told, id: "3", address: "192.0.2.3", counted: { at, counts: [table(5000), table(50, 0, "vpnv4")] } },
         { ...p, ...told, id: "4", address: "192.0.2.4" },
+        {
+          ...p,
+          ...told,
+          id: "5",
+          address: "192.0.2.5",
+          counted: { at, counts: [table(0), { kind: "used", value: 2000 }, { kind: "as-loop", value: 1 }] },
+        },
+        {
+          ...p,
+          ...told,
+          id: "6",
+          address: "192.0.2.6",
+          counted: { at, counts: [table(0), { kind: "used", value: 0 }] },
+        },
       ],
     });
     const { user } = await open("/network");
@@ -570,6 +584,9 @@ describe("the network", () => {
     expect(row("192.0.2.2")).not.toHaveTextContent("rejected");
     expect(row("192.0.2.3")).toHaveTextContent("The router has 50 VPNv4, we had 0");
     expect(row("192.0.2.4")).not.toHaveTextContent("Router counts");
+    // It keeps no copy of what it receives, so its zero says nothing.
+    expect(row("192.0.2.5")).toHaveTextContent(/Router counts 2,000 in use, 1 AS loop(?!s)/);
+    expect(row("192.0.2.6")).toHaveTextContent("Router counts 0 routes, 0 in use");
   });
   test("forgets sessions that are gone for good", async () => {
     let peers = [
