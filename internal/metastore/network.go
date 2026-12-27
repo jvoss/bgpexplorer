@@ -482,16 +482,21 @@ func (s *Store) RemovePeers(ctx context.Context, router, collector, id, by strin
 		if gone, err = pgx.CollectRows(rows, pgx.RowToStructByName[Copy]); err != nil || len(gone) == 0 {
 			return wrap("remove sessions", err)
 		}
-		b := &pgx.Batch{}
-		for _, c := range gone {
-			b.Queue("UPDATE anomalies SET status = 'resolved', updated_by = $3 WHERE status != 'resolved' AND kind IN ('session-down', 'session-flapping') AND collector = $1 AND peer_id = $2",
-				c.Collector, c.PeerID, by)
-			b.Queue("DELETE FROM held_sessions WHERE collector = $1 AND peer_id = $2", c.Collector, c.PeerID)
-			b.Queue(closeSent+"about = $1 AND event->>'type' LIKE 'session.%'", c.Collector+"/"+c.PeerID)
-		}
-		return wrap("forget removed sessions", tx.SendBatch(ctx, b).Close())
+		return closeRemoved(ctx, tx, gone, by)
 	})
 	return len(gone), err
+}
+
+// closeRemoved ends what is open about sessions that were removed.
+func closeRemoved(ctx context.Context, tx pgx.Tx, gone []Copy, by string) error {
+	b := &pgx.Batch{}
+	for _, c := range gone {
+		b.Queue("UPDATE anomalies SET status = 'resolved', updated_by = $3 WHERE status != 'resolved' AND kind IN ('session-down', 'session-flapping') AND collector = $1 AND peer_id = $2",
+			c.Collector, c.PeerID, by)
+		b.Queue("DELETE FROM held_sessions WHERE collector = $1 AND peer_id = $2", c.Collector, c.PeerID)
+		b.Queue(closeSent+"about = $1 AND event->>'type' LIKE 'session.%'", c.Collector+"/"+c.PeerID)
+	}
+	return wrap("forget removed sessions", tx.SendBatch(ctx, b).Close())
 }
 
 // PeerSynced marks a session's initial table as complete.

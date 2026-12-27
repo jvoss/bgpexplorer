@@ -1758,6 +1758,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reported-vrfs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * VRFs that routers report over BMP
+         * @description Requires the viewer role.
+         */
+        get: operations["reported-vrfs"];
+        /**
+         * Let guests see a VRF that routers report, or close it
+         * @description Requires the admin role.
+         */
+        put: operations["open-reported-vrf"];
+        post?: never;
+        /**
+         * Forget a VRF on the routers that do not report it any more. It comes back if they do
+         * @description Requires the operator role.
+         */
+        delete: operations["remove-reported-vrf"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/route-targets": {
         parameters: {
             query?: never;
@@ -3082,6 +3110,8 @@ export interface components {
             communities: boolean;
             global: boolean;
             history: boolean;
+            /** @description Learns from the stream how many routes change in the tables that are open */
+            rate: boolean;
             search: boolean;
             vrfs: string[];
         };
@@ -3903,6 +3933,29 @@ export interface components {
              */
             role: "viewer" | "operator";
         };
+        OpenVRF: {
+            /** @description Whether guests may see it, when an access rule lets them in */
+            guests: boolean;
+            /** @description What the routers call it. Without a name its distinguisher, with the router where only that knows the number */
+            name: string;
+            /** @description The router sends only a number that can mean another VRF later, so guests cannot get it */
+            nameless: boolean;
+            /**
+             * Format: int64
+             * @description How many reported it, until it is removed
+             */
+            routers: number;
+            /**
+             * Format: int64
+             * @description How many of them report it now
+             */
+            up: number;
+        };
+        OpenVRFInBody: {
+            /** @description Whether guests may see it. It counts for every router that has a VRF of this name */
+            guests: boolean;
+            name: string;
+        };
         Options: {
             /** @description Whether accounts with a password can sign in */
             password: boolean;
@@ -4364,6 +4417,14 @@ export interface components {
             /** Format: int64 */
             removed: number;
         };
+        ReportedPage: {
+            items: components["schemas"]["OpenVRF"][];
+            /**
+             * Format: int64
+             * @description Matches in all
+             */
+            total: number;
+        };
         "Reset-passwordRequest": {
             password: string;
             /** @description Also revoke the personal API keys of the account. Otherwise they keep working */
@@ -4812,7 +4873,7 @@ export interface components {
         Update: {
             /**
              * Format: int64
-             * @description Route changes since the last message
+             * @description Route changes since the last message. For guests and limited accounts only those in the tables that are open, if their rule shows the whole global table
              */
             routes: number;
             /** @description What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, health, or resync when changes may have been missed */
@@ -12102,6 +12163,211 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListPeerEvent"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reported-vrfs": {
+        parameters: {
+            query?: {
+                /** @description Text in the name */
+                q?: string;
+                /** @description Continue after this name */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportedPage"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "open-reported-vrf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenVRFInBody"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "remove-reported-vrf": {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Removed"];
                 };
             };
             /** @description Unauthorized */

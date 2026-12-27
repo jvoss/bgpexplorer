@@ -319,6 +319,35 @@ describe("VRFs", () => {
     await press(one.user, "Delete VRF");
     await waitFor(() => expect(one.url()).toBe("/vrfs"));
   });
+  test("that routers report are opened to guests, closed and removed", async () => {
+    on("PUT /reported-vrfs", undefined);
+    on("DELETE /reported-vrfs", refuse(409, "Try again in a minute."));
+    const { user } = await open("/vrfs");
+    expect(screen.getByText("No router reports it now")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 routers")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open to guests 0:7 on ber-pe1" })).toBeNull();
+    await press(user, "Open to guests INET");
+    await press(user, "Open to guests");
+    await closed();
+    expect(last("PUT").body).toEqual({ name: "INET", guests: true });
+    await press(user, "Close to guests MGMT");
+    await press(user, "Close to guests");
+    await closed();
+    expect(last("PUT").body).toEqual({ name: "MGMT", guests: false });
+    await press(user, "Remove MGMT");
+    await press(user, "Remove");
+    expect(await screen.findByText("Try again in a minute.")).toBeInTheDocument();
+    on("DELETE /reported-vrfs", { removed: 1 });
+    await press(user, "Remove");
+    await closed();
+    expect(last("DELETE").query.get("name")).toBe("MGMT");
+  });
+  test("that routers report cannot be opened by an operator", async () => {
+    as("operator");
+    await open("/vrfs");
+    expect(screen.queryByRole("button", { name: /to guests/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove MGMT" })).toBeInTheDocument();
+  });
   test("an empty catalog tells how to begin", async () => {
     on("GET /vrfs", { items: [], total: 0 });
     on("GET /vrfs/topology", { edges: [], vrfs: [], total: 0 });

@@ -384,6 +384,20 @@ func TestSlowRegistrationLeavesNobodyConnected(t *testing.T) {
 	}
 }
 
+func TestOpenChanges(t *testing.T) {
+	route := func(peer uint32, family, rd, prefix string) *pb.Route {
+		p := netip.MustParsePrefix(prefix)
+		return &pb.Route{Peer: peer, Family: family, Rd: rd, Nlri: prefix, Addr: p.Addr().AsSlice(), PrefixLen: uint32(p.Bits())}
+	}
+	b := &pb.Batch{Peers: []*pb.Peer{{RouterName: "r1"}, {RouterName: "r1", Distinguisher: "0:5"}, {RouterName: "r1", Distinguisher: "0:6"}, {RouterName: "r2", Distinguisher: "0:5"}},
+		Routes: []*pb.Route{
+			route(0, "ipv4-unicast", "", "20.0.0.0/8"), route(0, "ipv6-unicast", "", "2a00::/16"), route(0, "ipv4-unicast", "", "10.0.0.0/8"), route(0, "vpnv4", "1:1", "20.0.0.0/8"),
+			route(1, "ipv4-unicast", "", "20.0.0.0/8"), route(2, "ipv4-unicast", "", "20.0.0.0/8"), route(3, "ipv4-unicast", "", "20.0.0.0/8"),
+		}}
+	assert.Equal(t, 2, ingest.OpenChanges(b, nil), "public addresses of the global table")
+	assert.Equal(t, 3, ingest.OpenChanges(b, map[metastore.Table]bool{{Router: "r1", RD: "0:5"}: true}), "and of the VRF that is open, on its router")
+}
+
 func TestStreamIsProtected(t *testing.T) {
 	s := newStack(t)
 	code := func(cert string, m *pb.StreamRequest) codes.Code {

@@ -13,6 +13,7 @@ type Scope struct {
 	Private bool           // Also private and reserved addresses there.
 	Within  []netip.Prefix // Only these ranges there. Empty means all.
 	Targets []string       // VPN routes with one of these route targets.
+	Tables  []Table        // VRFs that routers report, with the limits of the global table.
 }
 
 var (
@@ -31,20 +32,28 @@ var private = func() []netip.Prefix {
 	return out
 }()
 
-// Allows reports whether p may be looked up in the global table.
+// Allows reports whether p may be looked up in the global table, or in the
+// tables that are open like it.
 func (l *Scope) Allows(p netip.Prefix) bool {
 	inside := func(x netip.Prefix) bool { return x.Bits() <= p.Bits() && x.Contains(p.Addr()) }
-	return l.Global && (l.Private || !slices.ContainsFunc(private, inside)) && (len(l.Within) == 0 || slices.ContainsFunc(l.Within, inside))
+	return (l.Global || len(l.Tables) > 0) && (l.Private || !slices.ContainsFunc(private, inside)) && (len(l.Within) == 0 || slices.ContainsFunc(l.Within, inside))
 }
 
 // condition uses route targets, which belong to the content of a route.
 func (l *Scope) condition(q *query) string {
 	q.limited = true
 	either := []string{"0"} // An empty scope sees nothing.
-	if l.Global {
+	if l.Global || len(l.Tables) > 0 {
 		// A VRF that a router reports over BMP has a family like the global
 		// table. Only the distinguisher of the peer tells them apart.
-		all := []string{"family IN (" + q.list(globalFamilies) + ")", "rd = ''", "peer_rd = ''"}
+		var tables []string
+		if l.Global {
+			tables = append(tables, "peer_rd = ''")
+		}
+		if len(l.Tables) > 0 {
+			tables = append(tables, "(peer_rd != '' AND "+inTables(q, l.Tables)+")")
+		}
+		all := []string{"family IN (" + q.list(globalFamilies) + ")", "rd = ''", "(" + strings.Join(tables, " OR ") + ")"}
 		for _, p := range private {
 			if l.Private {
 				break

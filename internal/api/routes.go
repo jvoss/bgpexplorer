@@ -712,7 +712,7 @@ func (s *Server) history(ctx context.Context, in *historyIn) (*out[historyOut], 
 }
 
 func (s *Server) viewFilter(ctx context.Context, in *ViewsInput) (*routestore.Filter, error) {
-	if v := scoped(ctx); v != nil && in.VRF != "" && v.vrf(in.VRF) == nil {
+	if v := scoped(ctx); v != nil && in.VRF != "" && v.find(in.VRF) == nil {
 		return nil, huma.Error403Forbidden("Your access does not include this VRF.")
 	}
 	f, err := s.anyViewFilter(ctx, in)

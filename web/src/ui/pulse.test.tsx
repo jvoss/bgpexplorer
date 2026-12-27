@@ -88,6 +88,16 @@ describe("the live indicator", () => {
     expect(bars()).toEqual([]);
     expect(panel().closest("a")).toBeNull();
   });
+  test("shows guests the rate of what is open to them", async () => {
+    as("guest", { global: true, rate: true });
+    await open("/");
+    await wait(4_000);
+    act(() => FakeStream.all.at(-1)?.send({ topics: [], routes: 30 }));
+    await wait(2_000);
+    expect(panel()).toHaveTextContent(/[1-9]\s*changes\/s/);
+    expect(bars().at(-1)).toBeGreaterThan(0);
+    expect(panel().closest("a")).toBeNull();
+  });
 });
 
 describe("a small chart", () => {

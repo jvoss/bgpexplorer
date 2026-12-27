@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,7 @@ type Server struct {
 	asking   *auth.Limiter                   // Whoever proves a key, by network, or by key if it is known.
 	accepted atomic.Pointer[map[string]bool] // Keys of collectors, as of a moment ago.
 	given    atomic.Pointer[givenNames]
+	open     atomic.Pointer[openTables]
 	lookups  chan struct{} // Places for database work that strangers cause.
 	requests chan struct{}
 
@@ -422,7 +424,11 @@ func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync sy
 	if err != nil {
 		return err
 	}
-	s.announce(b)
+	open, err := s.openTables(ctx)
+	if err != nil {
+		return err
+	}
+	s.announce(b, open)
 	for _, c := range b.GetControls() {
 		err := s.control(ctx, id, c, sync, idle)
 		if metastore.Unstorable(err) {
@@ -444,12 +450,29 @@ func (s *Server) storeBatch(ctx context.Context, id string, b *pb.Batch, sync sy
 	return nil
 }
 
+// openChanges counts the changes that guests may know of: public addresses in the
+// global table, and in the VRFs that are open to them.
+func openChanges(b *pb.Batch, open map[metastore.Table]bool) int {
+	public, n := routestore.Scope{Global: true}, 0
+	for _, r := range b.GetRoutes() {
+		p := b.GetPeers()[r.GetPeer()]
+		if r.GetRd() != "" || !strings.HasPrefix(r.GetFamily(), "ipv") ||
+			p.GetDistinguisher() != "" && !open[metastore.Table{Router: p.GetRouterName(), RD: p.GetDistinguisher()}] {
+			continue
+		}
+		if a, ok := netip.AddrFromSlice(r.GetAddr()); ok && public.Allows(netip.PrefixFrom(a.Unmap(), int(r.GetPrefixLen()))) {
+			n++
+		}
+	}
+	return n
+}
+
 // announce tells open pages which destinations changed.
-func (s *Server) announce(b *pb.Batch) {
+func (s *Server) announce(b *pb.Batch, open map[metastore.Table]bool) {
 	if len(b.GetRoutes()) == 0 {
 		return
 	}
-	s.pub.Changed(len(b.GetRoutes()), func(yield func(string) bool) {
+	s.pub.Changed(len(b.GetRoutes()), openChanges(b, open), func(yield func(string) bool) {
 		for _, r := range b.GetRoutes() {
 			if !yield(r.GetNlri()) {
 				return
@@ -541,6 +564,30 @@ func (s *Server) names(ctx context.Context) (map[string]string, error) {
 		s.given.Store(&givenNames{names, at})
 	}
 	return names, err
+}
+
+type openTables struct {
+	tables map[metastore.Table]bool
+	at     time.Time
+}
+
+// openTables returns the VRFs that guests may see. It only decides which changes
+// their count includes, so it may be as old as the names.
+func (s *Server) openTables(ctx context.Context) (map[metastore.Table]bool, error) {
+	if o := s.open.Load(); o != nil && time.Since(o.at) < NamesTTL {
+		return o.tables, nil
+	}
+	at := time.Now()
+	ts, err := s.meta.PublicTables(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[metastore.Table]bool, len(ts))
+	for i := range ts {
+		out[ts[i].Table] = true
+	}
+	s.open.Store(&openTables{out, at})
+	return out, nil
 }
 
 // StandbyTTL is how long a server may keep treating a peer as on standby

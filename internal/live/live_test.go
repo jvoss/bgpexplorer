@@ -49,10 +49,10 @@ func TestLimitedPages(t *testing.T) {
 	h := live.NewHub(nil, quiet)
 	may, stop := h.Subscribe("20.1.2.3")
 	defer stop()
-	may.Limit(true)
+	may.Limit(true, false)
 	mayNot, stop := h.Subscribe("10.66.0.0/16")
 	defer stop()
-	mayNot.Limit(false)
+	mayNot.Limit(false, false)
 	h.Receive(`{"topic":"alerts"}`)
 	h.Receive(`{"topic":"routes","n":7,"k":["30.0.0.0/8"]}`)
 	assert.Equal(t, live.Update{Topics: []string{live.Routes}, Watched: true}, next(t, mayNot), "it says the same whatever changed")
@@ -68,6 +68,24 @@ func TestLimitedPages(t *testing.T) {
 	assert.Equal(t, live.Update{Topics: []string{live.Theme}}, next(t, may), "the colors are for everybody")
 }
 
+// Guests learn how much moves in what they may see, and that alone.
+func TestLimitedPagesCount(t *testing.T) {
+	h := live.NewHub(nil, quiet)
+	s, stop := h.Subscribe("20.1.2.3")
+	defer stop()
+	s.Limit(true, true)
+	h.Receive(`{"topic":"routes","n":7,"o":2,"k":["30.0.0.0/8"]}`)
+	assert.Equal(t, live.Update{Topics: []string{}, Routes: 2}, next(t, s), "nothing to load again")
+	h.Receive(`{"topic":"routes","n":7,"o":3,"k":["20.0.0.0/8"]}`)
+	assert.Equal(t, live.Update{Topics: []string{live.Routes}, Routes: 3, Watched: true}, next(t, s))
+	h.Receive(`{"topic":"routes","n":7,"k":["30.0.0.0/8"]}`)
+	select {
+	case <-s.Ready():
+		t.Fatal("told that something changed in a table that is closed")
+	default:
+	}
+}
+
 func TestRouteChangesReachWatchers(t *testing.T) {
 	h, p := start(t, testdb.Meta(t))
 	subs := map[string]*live.Subscriber{}
@@ -76,7 +94,7 @@ func TestRouteChangesReachWatchers(t *testing.T) {
 		defer stop()
 		subs[w] = s
 	}
-	p.Changed(3, slices.Values([]string{"10.1.2.0/24", "2001:db8::/32", "[2]:[0]:x", ""}))
+	p.Changed(3, 0, slices.Values([]string{"10.1.2.0/24", "2001:db8::/32", "[2]:[0]:x", ""}))
 	got := map[string]bool{}
 	for w, s := range subs {
 		u := next(t, s)
@@ -101,11 +119,11 @@ func TestManyChangesStayBounded(t *testing.T) {
 			}
 		}
 	}
-	p.Changed(1000, prefixes(1000)) // Needs several notifications.
+	p.Changed(1000, 0, prefixes(1000)) // Needs several notifications.
 	u, deadline := next(t, s), time.Now().Add(5*time.Second)
 	assert.Equal(t, 1000, u.Routes)
 	assert.False(t, u.Watched)
-	p.Changed(20000, prefixes(20000)) // A table transfer: too many to name.
+	p.Changed(20000, 0, prefixes(20000)) // A table transfer: too many to name.
 	for u.Routes != 20000 && time.Now().Before(deadline) {
 		u = next(t, s)
 	}
@@ -141,7 +159,7 @@ func TestOutage(t *testing.T) {
 	done := make(chan struct{}, 2)
 	go func() { h.Run(ctx); done <- struct{}{} }()
 	go func() { p.Run(ctx); done <- struct{}{} }()
-	p.Changed(1, slices.Values([]string{"10.0.0.0/8"}))
+	p.Changed(1, 0, slices.Values([]string{"10.0.0.0/8"}))
 	<-b.tries
 	<-b.tries // It tries again.
 	cancel()

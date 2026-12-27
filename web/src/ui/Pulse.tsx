@@ -23,7 +23,7 @@ const Sign = ({ of }: { of: FeedState }) => (
 /** Whether the page is current, and how much moves in the network. */
 export function Pulse({ onLeave }: { onLeave?: () => void }) {
   const { state, rate, minute } = useLive();
-  const { full } = useAccess();
+  const { full, rate: counted } = useAccess();
   const [name, more] = STATES[state];
   const head = (
     <span className="pulse-state" role="status">
@@ -31,23 +31,29 @@ export function Pulse({ onLeave }: { onLeave?: () => void }) {
       {name}
     </span>
   );
-  // The server keeps the number of changes from everybody with limits. A zero
+  // The server keeps the number from those who see only some addresses. A zero
   // would claim that the network is quiet.
-  if (!full)
+  if (!counted)
     return (
       <div className={`pulse ${state}`}>
         {head}
         {state !== "live" && <span className="hint">{more}</span>}
       </div>
     );
-  return (
-    <Link to="/changes" className={`pulse ${state}`} title="See what changes" {...(onLeave && { onClick: onLeave })}>
+  const all = (
+    <>
       {head}
       <span className="hint">{more}</span>
       <span className="pulse-rate">
         <strong>{short(Math.ceil(rate))}</strong> <span className="hint">changes/s</span>
       </span>
       <Spark label="Changes" values={minute} slots={MINUTE} floor={10} unit="changes a second" />
+    </>
+  );
+  if (!full) return <div className={`pulse ${state}`}>{all}</div>;
+  return (
+    <Link to="/changes" className={`pulse ${state}`} title="See what changes" {...(onLeave && { onClick: onLeave })}>
+      {all}
     </Link>
   );
 }

@@ -5,6 +5,7 @@ import { call, client, query, type Topology, type VRF, type VRFInput } from "../
 import { count, plural } from "../lib/format";
 import { useServerPages } from "../lib/rows";
 import { useCan } from "../lib/session";
+import { ReportedVRFs } from "./ReportedVRFs";
 import { Dialog, Empty, errorText, Finder, Load, Notice, Table, TextField } from "../ui/base";
 
 const split = (s: string): string[] => s.split(/[\s,]+/).filter(Boolean);
@@ -185,6 +186,7 @@ export function VRFs() {
           );
         }}
       </Load>
+      <ReportedVRFs find={find} />
       <Load of={topology}>
         {(t) =>
           t.edges.length === 0 ? null : (
