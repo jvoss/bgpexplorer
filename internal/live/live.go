@@ -16,6 +16,9 @@ import (
 // Topics.
 const (
 	Routes = "routes"
+	// Network is the collectors and their sessions.
+	Network   = "network"
+	Anomalies = "anomalies"
 	// Resync means that notifications may have been lost.
 	Resync = "resync"
 	Health = "health"
@@ -138,6 +141,7 @@ type Hub struct {
 	log  *slog.Logger
 	mu   sync.Mutex
 	subs map[*Subscriber]struct{}
+	then func(topic string)
 }
 
 // NewHub returns a hub. It receives nothing until Run is called.
@@ -170,9 +174,20 @@ func (h *Hub) receive(payload string) {
 // Announce tells the pages of this server that a topic changed.
 func (h *Hub) Announce(topic string) { h.send(&message{Topic: topic}) }
 
+// First calls f with every topic that changed, before any page learns of it.
+// f must not wait for anything.
+func (h *Hub) First(f func(topic string)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.then = f
+}
+
 func (h *Hub) send(m *message) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.then != nil {
+		h.then(m.Topic)
+	}
 	for s := range h.subs {
 		s.add(m)
 	}

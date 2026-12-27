@@ -11,6 +11,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/detect"
+	"github.com/jvoss/bgpexplorer/internal/live"
 	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/perspective"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
@@ -207,7 +208,7 @@ type overviewOut struct {
 }
 
 func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], error) {
-	o, err := remember(ctx, &s.cache, "overview", 5*time.Second, func(ctx context.Context) (o overviewOut, err error) {
+	o, err := remember(ctx, &s.cache, "overview", overviewTTL, func(ctx context.Context) (o overviewOut, err error) {
 		o.Families, o.Degraded = []routestore.FamilyCount{}, []string{}
 		if s.health.routesDown() {
 			o.Degraded = append(o.Degraded, "routes")
@@ -229,23 +230,6 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 				return o, err
 			}
 		}
-		if o.Anomalies, err = s.meta.OpenAnomalies(ctx); err != nil {
-			return o, err
-		}
-		if o.Anomalies == nil {
-			o.Anomalies = []metastore.AnomalyCount{}
-		}
-		ps, err := s.meta.Peers(ctx)
-		if err != nil {
-			return o, err
-		}
-		for i := range ps {
-			if ps[i].Up {
-				o.PeersUp++
-			} else {
-				o.PeersDown++
-			}
-		}
 		cs, err := s.meta.Collectors(ctx)
 		if err != nil {
 			return o, err
@@ -264,7 +248,46 @@ func (s *Server) overview(ctx context.Context, _ *empty) (*out[overviewOut], err
 		}
 		return o, err
 	})
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if o.Anomalies, err = remember(ctx, &s.cache, openAnomalies, overviewTTL, s.meta.OpenAnomalies); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if o.Anomalies == nil {
+		o.Anomalies = []metastore.AnomalyCount{}
+	}
+	n, err := remember(ctx, &s.cache, sessions, overviewTTL, func(ctx context.Context) (n struct{ up, down int }, err error) {
+		ps, err := s.meta.Peers(ctx)
+		for i := range ps {
+			if ps[i].Up {
+				n.up++
+			} else {
+				n.down++
+			}
+		}
+		return n, err
+	})
+	o.PeersUp, o.PeersDown = n.up, n.down
 	return &out[overviewOut]{o}, s.failure(ctx, err)
+}
+
+// Results of the cache that the menu shows. Pages ask for them once when they
+// change, so an answer from before the change would stay on the screen.
+const (
+	openAnomalies = "open anomalies"
+	sessions      = "sessions"
+	overviewTTL   = 5 * time.Second
+)
+
+// changed forgets what a change made wrong.
+func (s *Server) changed(topic string) {
+	if topic == live.Anomalies || topic == live.Resync {
+		s.cache.forget(openAnomalies)
+	}
+	if topic == live.Network || topic == live.Resync {
+		s.cache.forget(sessions)
+	}
 }
 
 type seriesIn struct {
