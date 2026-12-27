@@ -30,6 +30,12 @@ const (
 	// grow when they are written as text.
 	maxBatchBytes = MaxMessageSize / 4
 	flushInterval = 500 * time.Millisecond
+	// A write costs the database much the same for one change as for thousands.
+	// While more than fewWaiting batches are not stored yet, changes collect for
+	// up to maxCollect, or storage that needs longer than flushInterval for a
+	// batch would fall behind more and more.
+	fewWaiting = 1
+	maxCollect = 10 * time.Second
 	// routerTables is how many times max_prefixes one router may send in all
 	// its tables together.
 	routerTables = 4
@@ -47,6 +53,8 @@ const sizesEvery = 30 * time.Second
 // Sink stores a finished batch. It may block to apply backpressure.
 type Sink interface {
 	Put(b *pb.Batch) error
+	// Pending returns how many batches are not stored yet.
+	Pending() int
 }
 
 // ribState remembers what each peer currently announces, as a hash of the
@@ -150,7 +158,7 @@ func (p *Pipeline) SetDamping(limit int, period time.Duration) {
 func (p *Pipeline) Run(stop <-chan struct{}) {
 	t := time.NewTicker(flushInterval)
 	defer t.Stop()
-	var reported time.Time
+	var reported, flushed time.Time
 	for {
 		select {
 		case <-stop:
@@ -162,6 +170,10 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 				reported = now
 				p.ReportSizes()
 			}
+			if p.sink.Pending() > fewWaiting && now.Sub(flushed) < maxCollect {
+				continue
+			}
+			flushed = now
 			p.Flush()
 		}
 	}
