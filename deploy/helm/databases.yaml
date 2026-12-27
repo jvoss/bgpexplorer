@@ -63,13 +63,15 @@ spec:
           livenessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6 }
           readinessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 10, timeoutSeconds: 5 }
           resources: { requests: { cpu: 250m, memory: 1Gi }, limits: { memory: 4Gi } }
-          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           volumeMounts:
             - { name: data, mountPath: /var/lib/clickhouse }
-            - { name: logs, mountPath: /var/log/clickhouse-server }
+            - { name: scratch, mountPath: /var/log/clickhouse-server, subPath: logs }
+            - { name: scratch, mountPath: /etc/clickhouse-server/users.d, subPath: users } # It writes its user here when it starts.
+            - { name: scratch, mountPath: /tmp, subPath: tmp }
             - { name: config, mountPath: /etc/clickhouse-server/config.d/bgpx.xml, subPath: bgpx.xml, readOnly: true }
       volumes:
-        - { name: logs, emptyDir: {} }
+        - { name: scratch, emptyDir: {} }
         - { name: config, configMap: { name: bgpx-clickhouse } }
   volumeClaimTemplates:
     - metadata: { name: data }
@@ -103,8 +105,12 @@ spec:
           startupProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, bgpx] }, periodSeconds: 2, failureThreshold: 150 }
           readinessProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, bgpx] }, periodSeconds: 10, timeoutSeconds: 5 }
           resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
-          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
-          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: scratch, mountPath: /var/run/postgresql, subPath: run }
+            - { name: scratch, mountPath: /tmp, subPath: tmp }
+      volumes: [{ name: scratch, emptyDir: {} }]
   volumeClaimTemplates:
     - metadata: { name: data }
       spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 5Gi } } }
