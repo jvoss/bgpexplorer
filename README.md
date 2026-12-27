@@ -1,4 +1,4 @@
-# bgpexplorer
+# BGP Explorer
 
 **Ask your whole network one question: where does it go?**
 
@@ -11,7 +11,7 @@ disagree. In plain words, with the evidence one click below.
   <img alt="Searching, opening a route, going back in time, and reading what changed" src="docs/images/tour.gif">
 </picture>
 
-A looking glass shows one router at a time. bgpexplorer listens to all of them,
+A looking glass shows one router at a time. BGP Explorer listens to all of them,
 over BGP or BMP, remembers every change, and explains it to the engineer on call,
 to the support desk, and to your scripts and AI agents.
 
