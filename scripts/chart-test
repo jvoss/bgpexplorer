@@ -48,7 +48,7 @@ k create secret generic bgpx-databases --from-literal=postgres=test-pg --from-li
 k create secret generic bgpx-secrets \
   --from-literal=BGPX_POSTGRES_DSN='postgres://bgpx:test-pg@bgpx-postgres/bgpx?sslmode=disable' \
   --from-literal=BGPX_CLICKHOUSE_DSN=clickhouse://bgpx:test-ch@bgpx-clickhouse:9000/bgpx \
-  --from-literal=BGPX_SECRET_KEY="$(head -c 32 /dev/urandom | base64)"
+  --from-literal=BGPX_SECRET_KEY="$(head -c 32 /dev/urandom | base64)" --from-literal=BGPX_ADMIN_PASSWORD=test-password
 k apply -f deploy/helm/databases.yaml -f deploy/helm/isolation.yaml
 
 cat >"$tmp/values.yaml" <<YAML
@@ -73,7 +73,6 @@ collectors:
     spool: { size: 1Gi, maxBytes: 900000000 }
 YAML
 helm upgrade --install t deploy/helm/bgpexplorer -n bgpx -f "$tmp/values.yaml" --wait --timeout 5m
-echo test-password | k exec -i deploy/t-bgpexplorer-web -- /bgpx-server user create admin admin
 
 collector=$(k get svc t-bgpexplorer-collector-kind-1 -o jsonpath='{.spec.clusterIP}')
 kubectl -n outside create configmap frr --from-literal=daemons=$'bgpd=yes\nbgpd_options="-A 127.0.0.1"\nzebra_options="-A 127.0.0.1"' \

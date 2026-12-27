@@ -60,6 +60,8 @@ type Config struct {
 	ProxyAuth      *sso.Proxy
 	SSORoles       sso.Roles
 	NoPasswords    bool
+	AdminUser      string // The first administrator, made while there are no accounts.
+	AdminPassword  string
 	LastingKeys    bool // Allows API keys that never expire.
 	PersonalKeys   bool
 	NoMCP          bool
@@ -84,7 +86,7 @@ type reader struct {
 }
 
 // secrets are never shown, not even to administrators.
-var secrets = []string{"CLICKHOUSE_DSN", "POSTGRES_DSN", "SECRET_KEY", "OIDC_CLIENT_SECRET", "KAFKA_PASSWORD"}
+var secrets = []string{"CLICKHOUSE_DSN", "POSTGRES_DSN", "SECRET_KEY", "OIDC_CLIENT_SECRET", "KAFKA_PASSWORD", "ADMIN_PASSWORD"}
 
 func (r *reader) str(key, def string) string {
 	v := r.read(key, def)
@@ -199,6 +201,7 @@ func (r *reader) sso(c *Config) {
 		}
 	}
 	c.SSORoles = sso.Roles{Viewers: r.list("SSO_VIEWERS", ""), Operators: r.list("SSO_OPERATORS", ""), Admins: r.list("SSO_ADMINS", "")}
+	c.AdminUser, c.AdminPassword = r.str("ADMIN_USER", "admin"), r.str("ADMIN_PASSWORD", "")
 	if issuer := r.str("OIDC_ISSUER", ""); issuer != "" {
 		c.SSO = &sso.Config{Issuer: issuer, ClientID: r.str("OIDC_CLIENT_ID", ""), ClientSecret: r.str("OIDC_CLIENT_SECRET", ""), PublicURL: r.str("PUBLIC_URL", ""),
 			Label: r.str("OIDC_NAME", "single sign-on"), Scopes: r.list("OIDC_SCOPES", "profile,email,groups"),

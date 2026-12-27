@@ -3,7 +3,8 @@ bgpexplorer is starting. Wait for it:
 
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ $name }}-web
 
-Make the first administrator. The password is read from standard input:
+Make the first administrator, unless BGPX_ADMIN_PASSWORD or single sign-on does it.
+The password is read from standard input:
 
   printf '%s\n' "$PASSWORD" | kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ $name }}-web -- /bgpx-server user create admin admin
 {{ if .Values.ingress.enabled }}

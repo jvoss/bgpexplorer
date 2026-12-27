@@ -34,6 +34,28 @@ func (s *Store) CreateUser(ctx context.Context, name, hash, role string) (User, 
 	return one[User](ctx, s, "INSERT INTO users (username, password_hash, role) VALUES (lower($1), $2, $3) RETURNING "+userColumns, name, hash, role)
 }
 
+// CreateFirstUser adds an account if there is none at all, and says whether it
+// did. Of several servers that start at once, one does.
+func (s *Store) CreateFirstUser(ctx context.Context, name, hash, role string) (bool, error) {
+	var made bool
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return wrap("lock users", err)
+		}
+		tag, err := tx.Exec(ctx, "INSERT INTO users (username, password_hash, role) SELECT lower($1), $2, $3 WHERE NOT EXISTS (SELECT 1 FROM users)", name, hash, role)
+		made = err == nil && tag.RowsAffected() == 1
+		return wrap("create first user", err)
+	})
+	return made, err
+}
+
+// HasUsers says whether there is any account.
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	var has bool
+	err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users)").Scan(&has)
+	return has, wrap("look for users", err)
+}
+
 // SaveSSOUser adds or updates the account of somebody the identity provider
 // vouches for. A name that another account has gives ErrConflict: the provider
 // must not take over accounts that were made here.

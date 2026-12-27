@@ -17,6 +17,7 @@ import (
 	"github.com/jvoss/bgpexplorer/internal/alert"
 	"github.com/jvoss/bgpexplorer/internal/api"
 	"github.com/jvoss/bgpexplorer/internal/asnames"
+	"github.com/jvoss/bgpexplorer/internal/auth"
 	"github.com/jvoss/bgpexplorer/internal/bogons"
 	"github.com/jvoss/bgpexplorer/internal/communities"
 	"github.com/jvoss/bgpexplorer/internal/detect"
@@ -93,6 +94,25 @@ func connect(ctx context.Context, c *Config, log *slog.Logger) (*routestore.Stor
 	}
 }
 
+// firstAdmin makes the administrator of the settings, for people who cannot run a
+// command in the container. It does nothing once there is any account, so that a
+// secret that somebody forgot cannot reset a password later.
+func firstAdmin(ctx context.Context, c *Config, meta *metastore.Store, log *slog.Logger) error {
+	if has, err := meta.HasUsers(ctx); has || err != nil {
+		return err
+	}
+	hash, err := auth.New(meta).HashPassword(ctx, c.AdminUser, c.AdminPassword)
+	if err != nil {
+		return fmt.Errorf("BGPX_ADMIN_PASSWORD: %w", err)
+	}
+	made, err := meta.CreateFirstUser(ctx, c.AdminUser, hash, string(auth.Admin))
+	if !made || err != nil {
+		return err
+	}
+	log.Info("made the first administrator from BGPX_ADMIN_PASSWORD", "user", c.AdminUser)
+	return meta.Audit(ctx, "settings", "user.create", c.AdminUser, "", map[string]any{"role": auth.Admin})
+}
+
 // Run serves the configured roles until the context ends.
 func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	routes, meta, err := connect(ctx, c, log)
@@ -100,6 +120,11 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		return err
 	}
 	defer closeAll(routes, meta)
+	if c.has(RoleAPI) && c.AdminPassword != "" {
+		if err := firstAdmin(ctx, c, meta, log); err != nil {
+			return err
+		}
+	}
 	box, err := alert.NewBox(c.SecretKey)
 	if err != nil {
 		return err

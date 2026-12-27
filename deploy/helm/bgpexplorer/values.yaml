@@ -21,6 +21,7 @@ secrets:
     # BGPX_POSTGRES_DSN: postgres://bgpx:PASSWORD@db.example.net/bgpx?sslmode=verify-full
     # BGPX_CLICKHOUSE_DSN: clickhouse://bgpx:PASSWORD@ch.example.net:9440/bgpx?secure=true
     # BGPX_SECRET_KEY: ""
+    # BGPX_ADMIN_PASSWORD: "" # Makes the user "admin" at the first start, if there are no accounts.
 
 # Every other setting, by its name in docs/SETTINGS.md.
 settings:
