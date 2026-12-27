@@ -130,6 +130,7 @@ func (s *Server) removePeers(ctx context.Context, in *struct {
 
 func (s *Server) peerEvents(ctx context.Context, in *struct {
 	Since  time.Time `query:"since" doc:"Defaults to 7 days ago"`
+	Router string    `query:"router" maxLength:"200" doc:"Only of the router with this name"`
 	Q      string    `query:"q" maxLength:"100" doc:"Part of a router, a neighbor, a collector or a reason"`
 	Before int64     `query:"before" minimum:"0" doc:"Continue after the event with this ID"`
 	Limit  int       `query:"limit" default:"200" minimum:"1" maximum:"1000"`
@@ -137,7 +138,7 @@ func (s *Server) peerEvents(ctx context.Context, in *struct {
 	if in.Since.IsZero() {
 		in.Since = time.Now().Add(-7 * 24 * time.Hour)
 	}
-	es, err := s.meta.PeerEvents(ctx, in.Since, in.Q, in.Before, in.Limit)
+	es, err := s.meta.PeerEvents(ctx, in.Since, in.Router, in.Q, in.Before, in.Limit)
 	return items(es), s.failure(ctx, err)
 }
 
@@ -155,7 +156,7 @@ func (s *Server) registerAnalytics(api huma.API) {
 	const tag = "Analytics"
 	add(api, auth.Viewer, http.MethodGet, "/overview", "overview", "Totals and health", tag, s.overview)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/churn", "churn", "Announcements and withdrawals over time", tag, func(ctx context.Context, in *seriesIn) (*out[list[routestore.ChurnPoint]], error) {
-		f, err := in.filter()
+		f, err := s.series(ctx, in)
 		if err != nil {
 			return nil, err
 		}
@@ -163,13 +164,14 @@ func (s *Server) registerAnalytics(api huma.API) {
 		return items(ps), s.failure(ctx, err)
 	})
 	add(api, auth.Viewer, http.MethodGet, "/analytics/sizes", "table-sizes", "Table size over time by family", tag, func(ctx context.Context, in *seriesIn) (*out[list[routestore.SizePoint]], error) {
-		f, err := in.filter()
+		f, err := s.series(ctx, in)
 		if err != nil {
 			return nil, err
 		}
 		ps, err := s.routes.Sizes(ctx, f)
 		return items(ps), s.failure(ctx, err)
 	})
+	add(api, auth.Viewer, http.MethodGet, "/analytics/drops", "drops", "What a router rejected or dropped over time, if it sends statistics over BMP", tag, s.drops)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/distribution/{by}", "distribution", "Rank destinations by an attribute", tag, s.distribution)
 	add(api, auth.Viewer, http.MethodGet, "/analytics/egress", "egress", "Which routers carry each router's traffic out", tag, func(ctx context.Context, in *struct {
 		Family string `query:"family" default:"ipv4-unicast" enum:"ipv4-unicast,ipv6-unicast,ipv4-labeled,ipv6-labeled,vpnv4,vpnv6,l2vpn-evpn,l2vpn-vpls"`
@@ -270,7 +272,50 @@ type seriesIn struct {
 	Family    string `query:"family" maxLength:"40"`
 	Collector string `query:"collector" maxLength:"100"`
 	Peer      string `query:"peer_id" maxLength:"100"`
+	Router    string `query:"router" maxLength:"200" doc:"Only the sessions of the router with this name"`
 	Points    int    `query:"points" default:"120" minimum:"10" maximum:"500" doc:"Roughly how many points to return"`
+}
+
+// viewsOf lists the sessions of a router. It is never nil, which would mean all.
+func (s *Server) viewsOf(ctx context.Context, router string, standby bool) ([]routestore.View, error) {
+	ps, err := s.meta.PeersOf(ctx, router)
+	views := make([]routestore.View, 0, len(ps))
+	for i := range ps {
+		if standby || !ps[i].Standby() {
+			views = append(views, routestore.View{Collector: ps[i].Collector, PeerID: ps[i].ID})
+		}
+	}
+	return views, err
+}
+
+func (s *Server) series(ctx context.Context, in *seriesIn) (routestore.SeriesFilter, error) {
+	f, err := in.filter()
+	if err != nil || in.Router == "" {
+		return f, err
+	}
+	f.Views, err = s.viewsOf(ctx, in.Router, true)
+	return f, s.failure(ctx, err)
+}
+
+// drops adds up only one copy of each session, or one that several collectors
+// see would count twice.
+func (s *Server) drops(ctx context.Context, in *struct {
+	RangeInput
+	Router    string `query:"router" required:"true" minLength:"1" maxLength:"200" doc:"The name of the router"`
+	Collector string `query:"collector" maxLength:"100"`
+	Peer      string `query:"peer_id" maxLength:"100"`
+	Points    int    `query:"points" default:"120" minimum:"10" maximum:"500" doc:"Roughly how many points to return"`
+}) (*out[list[routestore.DropPoint]], error) {
+	series := seriesIn{RangeInput: in.RangeInput, Collector: in.Collector, Peer: in.Peer, Points: in.Points}
+	f, err := series.filter()
+	if err != nil {
+		return nil, err
+	}
+	if f.Views, err = s.viewsOf(ctx, in.Router, in.Peer != ""); err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	ps, err := s.routes.Drops(ctx, f)
+	return items(ps), s.failure(ctx, err)
 }
 
 func (in *seriesIn) filter() (routestore.SeriesFilter, error) {
@@ -296,10 +341,18 @@ func (s *Server) distribution(ctx context.Context, in *struct {
 }
 
 func (s *Server) flapping(ctx context.Context, in *struct {
-	Hours int `query:"hours" default:"1" minimum:"1" maximum:"168"`
-	Limit int `query:"limit" default:"50" minimum:"1" maximum:"500"`
+	Hours  int    `query:"hours" default:"1" minimum:"1" maximum:"168"`
+	Router string `query:"router" maxLength:"200" doc:"Only as this router reports them"`
+	Limit  int    `query:"limit" default:"50" minimum:"1" maximum:"500"`
 }) (*out[list[routestore.Flapper]], error) {
-	fs, err := s.routes.Flappers(ctx, time.Now().Add(-time.Duration(in.Hours)*time.Hour), 3, nil, in.Limit)
+	var views []routestore.View
+	if in.Router != "" {
+		var err error
+		if views, err = s.viewsOf(ctx, in.Router, true); err != nil {
+			return nil, s.failure(ctx, err)
+		}
+	}
+	fs, err := s.routes.Flappers(ctx, time.Now().Add(-time.Duration(in.Hours)*time.Hour), 3, nil, views, in.Limit)
 	return items(fs), s.failure(ctx, err)
 }
 

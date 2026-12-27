@@ -122,6 +122,25 @@ ENGINE = ReplacingMergeTree(seq)
 ORDER BY (collector, peer_id, kind, family)
 TTL toDateTime(intDiv(seq, 1000000000)) + INTERVAL 7 DAY;
 
+-- What routers had dropped by each minute, for charts. These totals only grow,
+-- until a session or its router starts anew.
+CREATE TABLE IF NOT EXISTS router_drops_1m (
+    minute    DateTime('UTC') CODEC(Delta, ZSTD(1)),
+    collector LowCardinality(String),
+    peer_id   LowCardinality(String),
+    kind      LowCardinality(String),
+    value     UInt64 CODEC(Delta, ZSTD(1)),
+    seq       UInt64
+)
+ENGINE = ReplacingMergeTree(seq)
+PARTITION BY toYYYYMM(minute)
+ORDER BY (collector, peer_id, kind, minute);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS router_drops_1m_mv TO router_drops_1m AS
+SELECT toStartOfMinute(toDateTime(intDiv(seq, 1000000000), 'UTC')) AS minute, collector, peer_id, kind, value, seq
+FROM router_counts
+WHERE family = '' AND kind NOT IN ('table', 'used');
+
 -- What takes a read of the whole live table, prepared for pages as JSON.
 CREATE TABLE IF NOT EXISTS summaries (
     name String,

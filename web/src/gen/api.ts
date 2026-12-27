@@ -268,6 +268,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/drops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a router rejected or dropped over time, if it sends statistics over BMP
+         * @description Requires the viewer role.
+         */
+        get: operations["drops"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/egress": {
         parameters: {
             query?: never;
@@ -2797,6 +2817,26 @@ export interface components {
             items: components["schemas"]["ListedDestination"][];
             next_cursor?: string;
         };
+        DropPoint: {
+            /**
+             * Format: int64
+             * @description Updates with the router's own AS in the path
+             */
+            as_loops: number;
+            /** Format: int64 */
+            cluster_loops: number;
+            /** Format: int64 */
+            confederation_loops: number;
+            /** Format: int64 */
+            originator_loops: number;
+            /**
+             * Format: int64
+             * @description Prefixes that a policy rejected
+             */
+            rejected: number;
+            /** Format: date-time */
+            time: string;
+        };
         Edge: {
             /** Format: int64 */
             from: number;
@@ -3083,6 +3123,9 @@ export interface components {
         };
         ListDestination: {
             items: components["schemas"]["Destination"][];
+        };
+        ListDropPoint: {
+            items: components["schemas"]["DropPoint"][];
         };
         ListFlapper: {
             items: components["schemas"]["Flapper"][];
@@ -6038,6 +6081,8 @@ export interface operations {
                 family?: string;
                 collector?: string;
                 peer_id?: string;
+                /** @description Only the sessions of the router with this name */
+                router?: string;
                 /** @description Roughly how many points to return */
                 points?: number;
             };
@@ -6126,6 +6171,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TallyBucket"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    drops: {
+        parameters: {
+            query: {
+                /** @description Defaults to 24 hours before the end */
+                from?: string;
+                /** @description Defaults to now */
+                to?: string;
+                /** @description The name of the router */
+                router: string;
+                collector?: string;
+                peer_id?: string;
+                /** @description Roughly how many points to return */
+                points?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListDropPoint"];
                 };
             };
             /** @description Unauthorized */
@@ -6323,6 +6444,8 @@ export interface operations {
         parameters: {
             query?: {
                 hours?: number;
+                /** @description Only as this router reports them */
+                router?: string;
                 limit?: number;
             };
             header?: never;
@@ -6397,6 +6520,8 @@ export interface operations {
                 family?: string;
                 collector?: string;
                 peer_id?: string;
+                /** @description Only the sessions of the router with this name */
+                router?: string;
                 /** @description Roughly how many points to return */
                 points?: number;
             };
@@ -11956,6 +12081,8 @@ export interface operations {
             query?: {
                 /** @description Defaults to 7 days ago */
                 since?: string;
+                /** @description Only of the router with this name */
+                router?: string;
                 /** @description Part of a router, a neighbor, a collector or a reason */
                 q?: string;
                 /** @description Continue after the event with this ID */

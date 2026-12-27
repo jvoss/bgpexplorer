@@ -201,7 +201,7 @@ func TestCollectorsAndPeers(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ps[0].Up)
 	assert.Equal(t, int64(1), ps[0].Flaps)
-	ev, err := s.PeerEvents(ctx, old.Add(-time.Hour), "", 0, 10)
+	ev, err := s.PeerEvents(ctx, old.Add(-time.Hour), "", "", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, ev, 3)
 	assert.Equal(t, "hold timer", ev[0].Reason)

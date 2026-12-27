@@ -71,6 +71,39 @@ func TestRouterCountsAreTheNewest(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+func TestWhatRoutersDroppedOverTime(t *testing.T) {
+	s, ctx := testdb.Routes(t), t.Context()
+	at := time.Now().Truncate(time.Hour).Add(-time.Hour)
+	save := func(minute int, collector, peer, kind string, value uint64) {
+		t.Helper()
+		seq := uint64(at.Add(time.Duration(minute) * time.Minute).UnixNano())
+		require.NoError(t, s.SaveRouterCounts(ctx, collector, seq, []routestore.RouterCount{{PeerID: peer, Kind: kind, Value: value}, {PeerID: peer, Kind: "table", Value: 9}}))
+	}
+	view := routestore.View{Collector: "c1", PeerID: "a"}
+	drops := func(views ...routestore.View) []routestore.DropPoint {
+		t.Helper()
+		ps, err := s.Drops(ctx, routestore.SeriesFilter{Views: views, From: at, To: at.Add(30 * time.Minute), Step: 10 * time.Minute})
+		require.NoError(t, err)
+		return ps
+	}
+	save(1, "c1", "a", "table", 5)
+	assert.Empty(t, drops(view), "it counts no drops")
+	for minute, n := range map[int]uint64{1: 100, 5: 107, 11: 110, 12: 2, 13: 6} { // At 12 the router started anew.
+		save(minute, "c1", "a", "rejected", n)
+	}
+	save(5, "c1", "a", "rejected", 107) // Sent again.
+	save(1, "c1", "b", "as-loop", 1)
+	save(2, "c1", "b", "as-loop", 4)
+	save(1, "c2", "a", "rejected", 1)
+	save(2, "c2", "a", "rejected", 1000)
+	got := drops(view, routestore.View{Collector: "c1", PeerID: "b"})
+	require.Len(t, got, 3, "with the intervals in which nothing happened")
+	assert.Equal(t, []uint64{7, 9, 0}, []uint64{got[0].Rejected, got[1].Rejected, got[2].Rejected}, "the total at the start is from before")
+	assert.Equal(t, uint64(3), got[0].ASLoops)
+	assert.True(t, at.Equal(got[0].Time))
+	assert.Empty(t, drops(routestore.View{Collector: "c9", PeerID: "a"}))
+}
+
 func TestSummaries(t *testing.T) {
 	s, ctx := testdb.Routes(t), t.Context()
 	var got []string

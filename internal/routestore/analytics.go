@@ -48,8 +48,44 @@ type ChurnPoint struct {
 // SeriesFilter narrows time series.
 type SeriesFilter struct {
 	Collector, PeerID, Family string
+	Views                     []View // Only these. Nil means all.
 	From, To                  time.Time
 	Step                      time.Duration
+}
+
+// DropPoint is what routers dropped in one interval, by their own count.
+type DropPoint struct {
+	Time               time.Time `ch:"t" json:"time"`
+	Rejected           uint64    `ch:"rejected" json:"rejected" doc:"Prefixes that a policy rejected"`
+	ASLoops            uint64    `ch:"as_loops" json:"as_loops" doc:"Updates with the router's own AS in the path"`
+	OriginatorLoops    uint64    `ch:"originator_loops" json:"originator_loops"`
+	ClusterLoops       uint64    `ch:"cluster_loops" json:"cluster_loops"`
+	ConfederationLoops uint64    `ch:"confederation_loops" json:"confederation_loops"`
+}
+
+// Drops returns what routers dropped over time, with empty intervals filled in.
+// It returns nothing if none of them counted. Routers report totals, so the
+// first report in the range only says where counting starts, and a lower one
+// that counting started anew.
+func (s *Store) Drops(ctx context.Context, f SeriesFilter) ([]DropPoint, error) {
+	q := newQuery()
+	step := f.seconds()
+	cond := f.conditions(q, "minute")
+	sql := fmt.Sprintf(`SELECT toStartOfInterval(minute, INTERVAL %[1]d SECOND) AS t, sumIf(more, kind = 'rejected') AS rejected, sumIf(more, kind = 'as-loop') AS as_loops,
+		  sumIf(more, kind = 'originator-loop') AS originator_loops, sumIf(more, kind = 'cluster-loop') AS cluster_loops, sumIf(more, kind = 'confederation-loop') AS confederation_loops
+		FROM (SELECT minute, kind, value, lagInFrame(toNullable(value)) OVER (PARTITION BY collector, peer_id, kind ORDER BY minute ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS before,
+		        multiIf(isNull(before), 0, value >= before, toUInt64(value - assumeNotNull(before)), value) AS more
+		      FROM router_drops_1m FINAL WHERE %[2]s)
+		GROUP BY t ORDER BY t
+		WITH FILL FROM toStartOfInterval(toDateTime(%[3]s), INTERVAL %[1]d SECOND) TO toDateTime(%[4]s) STEP %[1]d`,
+		step, cond, q.time(f.From), q.time(f.To))
+	counted, err := fetch[struct {
+		N uint64 `ch:"n"`
+	}](ctx, s, "SELECT count() AS n FROM router_drops_1m WHERE "+cond, q)
+	if err != nil || len(counted) == 0 || counted[0].N == 0 {
+		return nil, err
+	}
+	return fetch[DropPoint](ctx, s, sql, q)
 }
 
 func (f *SeriesFilter) conditions(q *query, col string) string {
@@ -58,6 +94,9 @@ func (f *SeriesFilter) conditions(q *query, col string) string {
 		base.Families = []string{f.Family}
 	}
 	key, _ := base.conditions(q)
+	if f.Views != nil {
+		key = append(key, among(q, f.Views))
+	}
 	return where(append(key, col+" >= "+q.time(f.From), col+" < "+q.time(f.To)))
 }
 
@@ -228,19 +267,23 @@ var carried = []struct{ name, columns string }{
 
 // Flappers ranks destinations by number of changes since a time.
 // A session reset withdraws and announces every route once. That says nothing
-// about the route, so it does not count.
-func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, only *Mine, limit int) ([]Flapper, error) {
+// about the route, so it does not count. With views it looks only at these.
+func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64, only *Mine, of []View, limit int) ([]Flapper, error) {
 	q := newQuery()
 	t := q.u64(nanos(since))
+	in := "1"
+	if of != nil {
+		in = among(q, of)
+	}
 	const view = "family, nlri, rd, collector, peer_id, path_id"
 	ranked := fmt.Sprintf(`SELECT family, nlri, rd, toUInt64(max(n)) AS changes, toUInt64(sum(greatest(w, 0))) AS withdraws,
 		  uniqExact(view) AS peers, max(m) AS last
 		FROM (SELECT family, nlri, rd, uniqExact(session_id) - 1 AS resets, toInt64(count()) - 2 * resets AS n,
 		        toInt64(countIf(withdrawn = 1)) - resets AS w, max(ts) AS m,
 		        any((router_name, rib, peer_addr, peer_rd)) AS view, max(%s) AS wanted
-		      FROM route_events WHERE seq >= %s
+		      FROM route_events WHERE seq >= %s AND %s
 		      GROUP BY %s HAVING n >= %s)
-		GROUP BY family, nlri, rd HAVING max(wanted) ORDER BY changes DESC, nlri LIMIT %d`, q.mine(only), t, view, q.u64(minChanges), limit)
+		GROUP BY family, nlri, rd HAVING max(wanted) ORDER BY changes DESC, nlri LIMIT %d`, q.mine(only), t, in, view, q.u64(minChanges), limit)
 	hashes, names := "", ""
 	for i, a := range carried {
 		if i > 0 {
@@ -258,10 +301,10 @@ func (s *Store) Flappers(ctx context.Context, since time.Time, minChanges uint64
 		          arraySort(e -> e.1, groupArray((seq, cityHash64(withdrawn, next_hop, as_path_text, as_path_asns), [%[4]s]))) AS e,
 		          arrayFilter(p -> p.1.2 = p.2.2 AND p.1.3 != p.2.3, arrayZip(arrayPopBack(e), arrayPopFront(e))) AS same,
 		          arrayFilter((name, i) -> arrayExists(p -> p.1.3[i] != p.2.3[i], same), [%[5]s] AS names, arrayEnumerate(names)) AS what
-		        FROM route_events WHERE seq >= %[2]s AND (family, nlri, rd) IN (SELECT family, nlri, rd FROM ranked)
+		        FROM route_events WHERE seq >= %[2]s AND %[6]s AND (family, nlri, rd) IN (SELECT family, nlri, rd FROM ranked)
 		        GROUP BY %[3]s)
 		  GROUP BY family, nlri, rd) AS s ON r.family = s.family AND r.nlri = s.nlri AND r.rd = s.rd
-		ORDER BY changes DESC, nlri`, ranked, t, view, hashes, names)
+		ORDER BY changes DESC, nlri`, ranked, t, view, hashes, names, in)
 	return fetch[Flapper](ctx, s, sql, q)
 }
 

@@ -12,6 +12,7 @@ const PAGES = [
   "/vrfs/1",
   "/route-targets",
   "/network",
+  "/network/ams-edge1",
   "/collectors",
   "/egress",
   "/as-names",
