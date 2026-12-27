@@ -77,6 +77,7 @@ A rule picks anomalies, monitors, sessions or route changes, and sends them to a
 destination or only to the Alerts page, which updates by itself. Destinations:
 webhooks (signed JSON), Alertmanager, Alerta, PagerDuty, Slack and what
 understands its format such as Mattermost, Microsoft Teams, Discord, and Kafka.
+[Sending alerts elsewhere](DESTINATIONS.md) sets up each of them step by step.
 
 **Rules about route changes** tell what differs, not that a session ended. While a
 router is away they stay quiet, because nobody knows what became of its routes.
