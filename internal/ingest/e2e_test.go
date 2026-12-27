@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/osrg/gobgp/v4/api"
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	"github.com/prometheus/client_golang/prometheus"
@@ -53,7 +54,12 @@ type stack struct {
 
 func newStack(t *testing.T) *stack {
 	t.Helper()
-	s := &stack{t: t, routes: testdb.Routes(t), meta: testdb.Meta(t), pki: t.TempDir()}
+	return newStackOn(t, testdb.Meta(t))
+}
+
+func newStackOn(t *testing.T, meta *metastore.Store) *stack {
+	t.Helper()
+	s := &stack{t: t, routes: testdb.Routes(t), meta: meta, pki: t.TempDir()}
 	require.NoError(t, pki.InitCA(s.pki))
 	require.NoError(t, pki.Issue(s.pki, "server", []string{"127.0.0.1"}))
 	require.NoError(t, pki.Issue(s.pki, "edge-1", nil))
@@ -292,6 +298,40 @@ func (s *stack) dial(cert string) pb.CollectorService_StreamClient {
 
 func hello(id string) *pb.StreamRequest {
 	return &pb.StreamRequest{Body: &pb.StreamRequest_Hello{Hello: &pb.Hello{CollectorId: id, BootId: 1}}}
+}
+
+// A collector that leaves while the database notes that it came must not stay
+// connected on the pages.
+func TestCollectorLeavesAtOnce(t *testing.T) {
+	dsn := testdb.MetaDSN(t)
+	meta, err := metastore.Open(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(meta.Close)
+	require.NoError(t, meta.Migrate(t.Context()))
+	db, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	// Makes the commit slow, and like a real one, too late to cancel.
+	_, err = db.Exec(t.Context(), `CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN PERFORM pg_sleep(1); RETURN NULL; EXCEPTION WHEN query_canceled THEN RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER slow AFTER INSERT ON collectors DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow()`)
+	require.NoError(t, err)
+	s := newStackOn(t, meta)
+	tc, err := pki.ClientTLS(s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), "")
+	require.NoError(t, err)
+	conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(credentials.NewTLS(tc)))
+	require.NoError(t, err)
+	st, err := pb.NewCollectorServiceClient(conn).Stream(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, st.Send(hello("edge-1")))
+	testbgp.Eventually(t, "the commit has begun", func() bool {
+		var n int
+		err := db.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'").Scan(&n)
+		return err == nil && n > 0
+	})
+	require.NoError(t, conn.Close())
+	testbgp.Eventually(t, "it was noted", func() bool { return s.known("edge-1").ID != "" })
+	testbgp.Eventually(t, "it is gone", func() bool { return !s.known("edge-1").Connected })
 }
 
 func TestStreamIsProtected(t *testing.T) {
