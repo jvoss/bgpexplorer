@@ -220,7 +220,7 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 			return err
 		}
 		// After the others, which may be about the end of the same session.
-		if err := r.Routes.Gone(ctx, gone, since.Add(-clockSlack)); err != nil {
+		if err := r.Routes.Gone(ctx, gone, since.Add(-routestore.ClockSlack)); err != nil {
 			return err
 		}
 		if err := r.Meta.SweepsDone(ctx, ws); err != nil || len(ws) < maxSweeps {
@@ -228,9 +228,6 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 		}
 	}
 }
-
-// clockSlack is by how much the clocks of the two databases may differ.
-const clockSlack = 10 * time.Minute
 
 func earlier(a, b time.Time) time.Time {
 	if b.Before(a) {

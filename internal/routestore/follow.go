@@ -17,7 +17,7 @@ const (
 )
 
 // followed is how many changes are looked at together. Most may say nothing new.
-const followed = 2000
+const followed = 10000
 
 // Followed is a change that matters to whoever follows routes.
 type Followed struct {
@@ -67,9 +67,19 @@ func (s *Store) Follow(ctx context.Context, f *Filter, kind string, after Positi
 	}
 	// Any filter fits a withdrawal that says no more than the route itself.
 	unsure := func(i int) bool { return rows[i].Withdrawn == 1 && rows[i].Bare && len(content) > 0 }
+	var withdrawn []change
+	for i := range rows {
+		if unsure(i) {
+			withdrawn = append(withdrawn, change{rows[i].Seq, rows[i].KeyHash})
+		}
+	}
+	matched, err := s.matched(ctx, f, withdrawn)
+	if err != nil {
+		return nil, after, false, err
+	}
 	var ask []change
 	for i := range rows {
-		if rows[i].Withdrawn == 0 || unsure(i) {
+		if rows[i].Withdrawn == 0 || unsure(i) && matched[rows[i].KeyHash] {
 			ask = append(ask, change{rows[i].Seq, rows[i].KeyHash})
 		}
 	}
@@ -132,6 +142,51 @@ func (s *Store) before(ctx context.Context, f *Filter, of []change) (map[change]
 	return out, s.beforeSince(ctx, f, missing, time.Time{}, time.Unix(0, 0), out)
 }
 
+// matched says which of the routes were ever like the filter since the last
+// snapshot, by hash. Most are not. This reads no more than the columns that the
+// filter names, so that the many withdrawals of a large network cost little.
+func (s *Store) matched(ctx context.Context, f *Filter, of []change) (map[uint64]bool, error) {
+	out := map[uint64]bool{}
+	if len(of) == 0 {
+		return out, nil
+	}
+	first, last := span(of)
+	snap, since, err := s.known(ctx, first, last)
+	if err != nil {
+		return nil, err
+	}
+	q := newQuery()
+	_, content := f.conditions(q)
+	conds := where(append(content, q.keysOf(of)))
+	sql := fmt.Sprintf("SELECT DISTINCT key_hash AS k FROM route_events WHERE %s AND %s", conds, q.during(since, last))
+	if !snap.IsZero() {
+		sql += fmt.Sprintf(" UNION ALL SELECT DISTINCT key_hash AS k FROM route_snapshots WHERE %s AND full = 1 AND taken = %s", conds, q.time(snap))
+	}
+	rows, err := fetch[struct {
+		Key uint64 `ch:"k"`
+	}](ctx, s, sql, q)
+	for _, r := range rows {
+		out[r.Key] = true
+	}
+	return out, err
+}
+
+// these is a list of changes. It is too long for the text of a statement.
+func (q *query) these(of []change) string {
+	list := make([]string, len(of))
+	for i, c := range of {
+		list[i] = fmt.Sprintf("(%d, %d)", c.seq, c.key)
+	}
+	return "(SELECT (w.1, w.2) FROM (SELECT arrayJoin(" + q.arg("Array(Tuple(UInt64, UInt64))", raw("["+strings.Join(list, ",")+"]")) + ") AS w))"
+}
+
+// keysOf picks the routes that changed.
+func (q *query) keysOf(of []change) string {
+	first, last := span(of)
+	const key = "family, prefix_addr, prefix_len, nlri, rd"
+	return fmt.Sprintf("(%[1]s) IN (SELECT %[1]s FROM route_events WHERE %[2]s AND (seq, key_hash) IN %[3]s)", key, q.during(first, last), q.these(of))
+}
+
 func span(of []change) (first, last time.Time) {
 	a, b := of[0].seq, of[0].seq
 	for _, c := range of {
@@ -143,15 +198,8 @@ func span(of []change) (first, last time.Time) {
 func (s *Store) beforeSince(ctx context.Context, f *Filter, of []change, snap, since time.Time, out map[change]before) error {
 	q := newQuery()
 	_, content := f.conditions(q)
-	first, last := span(of)
-	list := make([]string, len(of))
-	for i, c := range of {
-		list[i] = fmt.Sprintf("(%d, %d)", c.seq, c.key)
-	}
-	// Too many for the text of a statement.
-	these := "(SELECT (w.1, w.2) FROM (SELECT arrayJoin(" + q.arg("Array(Tuple(UInt64, UInt64))", raw("["+strings.Join(list, ",")+"]")) + ") AS w))"
-	const key = "family, prefix_addr, prefix_len, nlri, rd"
-	keys := fmt.Sprintf("(%[1]s) IN (SELECT %[1]s FROM route_events WHERE %[2]s AND (seq, key_hash) IN %[3]s)", key, q.during(first, last), these)
+	_, last := span(of)
+	keys := q.keysOf(of)
 	columns := fmt.Sprintf("seq, key_hash AS k, attr_hash AS h, withdrawn = 0 OR %s AS there, %s AS matched, family, nlri, %s", lost, where(content), view)
 	from := fmt.Sprintf("SELECT %s, 0 AS kept FROM route_events WHERE %s AND %s", columns, keys, q.during(since, last))
 	if !snap.IsZero() {
@@ -161,12 +209,15 @@ func (s *Store) beforeSince(ctx context.Context, f *Filter, of []change, snap, s
 		FROM (SELECT *, row_number() OVER v AS n, lagInFrame(h) OVER v AS held, lagInFrame(there) OVER v AS had, lagInFrame(matched) OVER v AS fitted
 		  FROM (SELECT * FROM (%s) ORDER BY kept LIMIT 1 BY seq, k)
 		  WINDOW v AS (PARTITION BY family, nlri, %s ORDER BY seq, k ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING))
-		WHERE n > 1 AND (seq, k) IN %s`, from, view, these), q)
+		WHERE n > 1 AND (seq, k) IN %s`, from, view, q.these(of)), q)
 	for _, r := range rows {
 		out[change{r.Seq, r.Key}] = r
 	}
 	return err
 }
+
+// ClockSlack is by how much the clocks of the two databases may differ.
+const ClockSlack = 10 * time.Minute
 
 // Gone withdraws for good what an ended session left open: the router is back,
 // its table is complete, and the route is not in it. The routes are withdrawn
@@ -191,4 +242,26 @@ func (s *Store) Gone(ctx context.Context, ws []Sweep, since time.Time) error {
 		  INNER JOIN (SELECT w.1 AS c, w.2 AS p, arraySort(x -> x.3, groupArray(w.3)) AS todo
 		    FROM (SELECT arrayJoin(%[4]s) AS w) GROUP BY c, p) AS s USING (c, p)
 		) WHERE last > 0`, storedColumns, in, lost, q.arg("Array(Tuple(String, String, Tuple(String, UInt64, UInt64)))", raw("["+strings.Join(todo, ",")+"]"))))
+}
+
+// Left is what went away with sessions that have not come back.
+type Left struct {
+	Router string   `ch:"router_name"`
+	Routes uint64   `ch:"routes"`
+	Some   []string `ch:"some"` // The first ten.
+}
+
+// LeftBy counts the matching routes that some views had when their sessions
+// ended, and of which nothing was heard since. The sessions ended after since.
+func (s *Store) LeftBy(ctx context.Context, f *Filter, views []View, since time.Time) ([]Left, error) {
+	if len(views) == 0 {
+		return nil, nil
+	}
+	q := newQuery()
+	conds, content := f.conditions(q)
+	conds = append(conds, among(q, views), "inserted_at >= "+q.time(since))
+	return fetch[Left](ctx, s, fmt.Sprintf(`SELECT router_name, uniqExact(family, route, distinguisher) AS routes, arraySort(groupUniqArray(10)(route)) AS some
+		FROM (SELECT any(toString(router_name)) AS router_name, any(toString(family)) AS family, any(nlri) AS route, any(toString(rd)) AS distinguisher
+		  FROM route_events WHERE %s GROUP BY key_hash HAVING argMax(%s AND %s, seq))
+		GROUP BY router_name ORDER BY router_name`, where(conds), lost, where(content)), q)
 }
