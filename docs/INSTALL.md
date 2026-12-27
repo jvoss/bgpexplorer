@@ -281,6 +281,10 @@ kubectl -n bgpx exec -it deploy/bgpexplorer-web -- /bgpx-server user create ada 
 kubectl -n bgpx get service bgpexplorer-ingest     # shows the address for collectors
 ```
 
+If you cannot run commands in the containers, leave out the second one. Put
+`BGPX_ADMIN_PASSWORD` into the secret before the first start, or use
+[single sign-on](ACCESS.md#single-sign-on).
+
 That address, with port 7443, is what collectors need. Set it as
 `BGPX_SERVER_ADDRESS`, and the web interface shows it. It is a load balancer for
 TCP of its own and not the ingress, which only carries the web interface. No

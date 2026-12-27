@@ -61,6 +61,8 @@ Each source is a file or an `https://` address, and is off until you name one.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `BGPX_PUBLIC_URL` | | Address of the site as people type it. Needed for OpenID Connect. With `https://`, cookies are always secure |
+| `BGPX_ADMIN_PASSWORD` | | Password of the first administrator, at least 12 characters and without the name in it. Only used while there are no accounts. Changing it later does nothing |
+| `BGPX_ADMIN_USER` | `admin` | Name of the first administrator |
 | `BGPX_OIDC_ISSUER`, `BGPX_OIDC_CLIENT_ID`, `BGPX_OIDC_CLIENT_SECRET` | | The identity provider |
 | `BGPX_OIDC_NAME` | `single sign-on` | Text on the button |
 | `BGPX_OIDC_SCOPES` | `profile,email,groups` | |

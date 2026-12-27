@@ -12,8 +12,17 @@ web interface has no way in that the API does not have.
 
 ## Accounts of its own
 
-Good for the first administrator and for small teams. Add them under
-Administration, People. Passwords are at least 12 characters and stored with
+Good for the first administrator and for small teams. There is no default password.
+Make the first administrator in one of these ways:
+
+- **A command:** `bgpx-server user create NAME admin`, in the container of the
+  server. It asks for the password. For a name that exists, it resets the password.
+- **A setting:** `BGPX_ADMIN_PASSWORD`, best from a secret, for places where nobody
+  can run commands in containers. It counts only while there are no accounts at all,
+  so later changes do nothing. Change the password in the web interface.
+- **Single sign-on** needs neither: `BGPX_SSO_ADMINS` names the group, see below.
+
+Add everybody else under Administration, People. Passwords are at least 12 characters and stored with
 Argon2id. The last local administrator cannot be removed.
 
 ## Single sign-on
