@@ -412,8 +412,10 @@ func (s *Speaker) start(ctx context.Context, conn *net.TCPConn, n Neighbor, dial
 		defer s.wg.Done()
 		defer close(sess.done)
 		s.guard(sess)
-		s.settle(sess)
+		// In one step, or a router that may come back collides with the
+		// session that it just lost.
 		s.mu.Lock()
+		s.settle(sess)
 		if s.sessions[addr] == sess {
 			delete(s.sessions, addr)
 		}
