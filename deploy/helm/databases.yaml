@@ -1,0 +1,128 @@
+# PostgreSQL and ClickHouse for BGP Explorer, one of each and without backups. Enough
+# to try it, or for a small network. docs/INSTALL.md says how to use it.
+#
+# They read their passwords from a Secret "bgpx-databases", with the keys "postgres"
+# and "clickhouse". Only the server of BGP Explorer reaches them, and they reach
+# nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: bgpx-clickhouse }
+data:
+  bgpx.xml: |
+    <clickhouse>
+      <!--
+        ClickHouse keeps records about itself, without a limit unless told so. They
+        grow by gigabytes a day, far more than the routes. Only the queries of the last
+        three days stay, to find out what was slow.
+      -->
+      <query_log replace="1">
+        <database>system</database>
+        <table>query_log</table>
+        <partition_by>event_date</partition_by>
+        <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+      </query_log>
+      <asynchronous_insert_log remove="1"/>
+      <asynchronous_metric_log remove="1"/>
+      <background_schedule_pool_log remove="1"/>
+      <blob_storage_log remove="1"/>
+      <error_log remove="1"/>
+      <latency_log remove="1"/>
+      <metric_log remove="1"/>
+      <opentelemetry_span_log remove="1"/>
+      <part_log remove="1"/>
+      <processors_profile_log remove="1"/>
+      <query_metric_log remove="1"/>
+      <query_thread_log remove="1"/>
+      <query_views_log remove="1"/>
+      <s3queue_log remove="1"/>
+      <text_log remove="1"/>
+      <trace_log remove="1"/>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: bgpx-clickhouse }
+spec:
+  serviceName: bgpx-clickhouse
+  selector: { matchLabels: { app.kubernetes.io/name: bgpx-clickhouse } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: bgpx-clickhouse, bgpexplorer/database: "true" } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:26.9-alpine # On x86 it needs a processor with AVX2.
+          env:
+            - { name: CLICKHOUSE_USER, value: bgpx }
+            - { name: CLICKHOUSE_DB, value: bgpx }
+            - { name: CLICKHOUSE_PASSWORD, valueFrom: { secretKeyRef: { name: bgpx-databases, key: clickhouse } } }
+          ports: [{ name: native, containerPort: 9000 }, { name: http, containerPort: 8123 }]
+          startupProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 2, failureThreshold: 150 }
+          livenessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6 }
+          readinessProbe: { httpGet: { path: /ping, port: http }, periodSeconds: 10, timeoutSeconds: 5 }
+          resources: { requests: { cpu: 250m, memory: 1Gi }, limits: { memory: 4Gi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/clickhouse }
+            - { name: logs, mountPath: /var/log/clickhouse-server }
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/bgpx.xml, subPath: bgpx.xml, readOnly: true }
+      volumes:
+        - { name: logs, emptyDir: {} }
+        - { name: config, configMap: { name: bgpx-clickhouse } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 50Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: bgpx-clickhouse }
+spec: { selector: { app.kubernetes.io/name: bgpx-clickhouse }, ports: [{ name: native, port: 9000 }] }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: bgpx-postgres }
+spec:
+  serviceName: bgpx-postgres
+  selector: { matchLabels: { app.kubernetes.io/name: bgpx-postgres } }
+  template:
+    metadata: { labels: { app.kubernetes.io/name: bgpx-postgres, bgpexplorer/database: "true" } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_USER, value: bgpx }
+            - { name: POSTGRES_DB, value: bgpx }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: bgpx-databases, key: postgres } } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ name: postgres, containerPort: 5432 }]
+          startupProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, bgpx] }, periodSeconds: 2, failureThreshold: 150 }
+          readinessProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, bgpx] }, periodSeconds: 10, timeoutSeconds: 5 }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 5Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: bgpx-postgres }
+spec: { selector: { app.kubernetes.io/name: bgpx-postgres }, ports: [{ name: postgres, port: 5432 }] }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: bgpx-databases }
+spec:
+  podSelector: { matchLabels: { bgpexplorer/database: "true" } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: bgpexplorer }
+            matchExpressions: [{ key: app.kubernetes.io/component, operator: In, values: [web, ingest, jobs] }]
+      ports: [{ port: 5432 }, { port: 9000 }]

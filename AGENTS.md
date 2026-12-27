@@ -17,7 +17,7 @@
 | `internal/sources`, `netbox`, `rpki` | Data from outside |
 | `internal/sim`, `deploy/dev` | The lab |
 | `deploy/compose` | Everything on one machine with Docker. `make compose-test` tries it |
-| `deploy/helm` | The chart for Kubernetes. `make chart-test` tries it in a real cluster |
+| `deploy/helm` | The chart for Kubernetes, and databases and isolation to go with it. `make chart-test` tries it in a real cluster |
 | `web/` | The interface: React, TypeScript, Vite |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how they fit together.

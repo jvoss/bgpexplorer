@@ -109,6 +109,12 @@ Under **Administration**, **Theme**, choose the colors that everyone sees. Five
 themes are ready, and each color can be changed. The page warns when words would
 be hard to read.
 
+ClickHouse keeps records about itself, without a limit unless told so, and they can
+grow by gigabytes a day. Put [clickhouse.xml](../deploy/compose/clickhouse.xml) into
+`/etc/clickhouse-server/config.d/` of your own ClickHouse, if nothing else uses these
+records. The routes have limits of their own: `BGPX_RETENTION_DAYS` and
+`BGPX_HISTORY_MAX_GB`.
+
 PgBouncer works only in session mode, because the server uses `LISTEN` and
 advisory locks.
 
@@ -226,8 +232,38 @@ The Helm chart is in [deploy/helm/bgpexplorer](../deploy/helm/bgpexplorer).
 - Network policies, disruption budgets, an ingress, autoscaling, and scraping and
   rules for the Prometheus operator.
 
-Bring your own PostgreSQL and ClickHouse. A small `values.yaml`, with
-collectors [outside of the cluster](#collectors):
+### Databases
+
+The chart does not install PostgreSQL and ClickHouse, it only takes their addresses.
+Use those you have, or an operator such as CloudNativePG. To try it, or for a small
+network, [databases.yaml](../deploy/helm/databases.yaml) has one of each, without
+backups. Look at the size of the volumes first.
+
+```sh
+kubectl create namespace bgpx
+pg=$(openssl rand -hex 24) ch=$(openssl rand -hex 24)
+kubectl -n bgpx create secret generic bgpx-databases \
+  --from-literal=postgres=$pg --from-literal=clickhouse=$ch
+kubectl -n bgpx apply -f databases.yaml
+```
+
+Either way, the server reads the addresses from a secret. For your own databases,
+write their names here:
+
+```sh
+kubectl -n bgpx create secret generic bgpx-secrets \
+  --from-literal=BGPX_POSTGRES_DSN="postgres://bgpx:$pg@bgpx-postgres/bgpx?sslmode=disable" \
+  --from-literal=BGPX_CLICKHOUSE_DSN="clickhouse://bgpx:$ch@bgpx-clickhouse:9000/bgpx" \
+  --from-literal=BGPX_SECRET_KEY="$(openssl rand -base64 32)"
+```
+
+Keep a copy of `BGPX_SECRET_KEY`, and do not change it: it encrypts what the site
+stores. If a tool such as External Secrets writes this secret, restart the server
+after a change, for example with Reloader.
+
+### The chart
+
+A small `values.yaml`, with collectors [outside of the cluster](#collectors):
 
 ```yaml
 publicURL: https://bgp.example.net
@@ -241,6 +277,7 @@ networkPolicy: { collectorCIDRs: [198.51.100.0/24] } # Where the collectors are.
 ```sh
 helm install bgpexplorer oci://ghcr.io/jvoss/charts/bgpexplorer --version 0.1.0 \
   -n bgpx --create-namespace -f values.yaml
+kubectl -n bgpx exec -it deploy/bgpexplorer-web -- /bgpx-server user create ada admin
 kubectl -n bgpx get service bgpexplorer-ingest     # shows the address for collectors
 ```
 
@@ -248,6 +285,18 @@ That address, with port 7443, is what collectors need. Set it as
 `BGPX_SERVER_ADDRESS`, and the web interface shows it. It is a load balancer for
 TCP of its own and not the ingress, which only carries the web interface. No
 certificates are needed for it.
+
+### A site that is open to the internet
+
+The network policies of the chart say who may connect to it, but not where it may
+connect. [isolation.yaml](../deploy/helm/isolation.yaml) adds that: the databases in
+the same namespace, DNS, and HTTPS to the internet, but no private address. So a hole
+in the site does not lead into your network. Add the routers that a collector dials.
+
+```sh
+kubectl label namespace bgpx pod-security.kubernetes.io/enforce=restricted
+kubectl -n bgpx apply -f isolation.yaml
+```
 
 ### Collectors in the cluster
 
