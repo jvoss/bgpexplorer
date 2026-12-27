@@ -53,12 +53,16 @@ with access rules in the web interface.
   `BGPX_PROXY_AUTH_GROUPS_HEADER` and `BGPX_PROXY_AUTH_FROM`. Headers from any
   other address are ignored. Make sure that nobody can reach the server from
   that address without going through the proxy.
-- **Turning passwords off** is up to you: `BGPX_DISABLE_PASSWORD_LOGIN=true`
-  leaves only single sign-on. It does not happen by itself, because a local
-  administrator is the way in when the provider is down or a group was renamed.
-  First sign in once through the provider as an administrator. If you ever lock
-  yourself out, remove the setting, restart, and reset a password with
-  `bgpx-server user create NAME admin`.
+- **Turning passwords off** is up to you. It does not happen by itself, because a
+  local administrator is the way in when the provider is down or a group was
+  renamed. Sign in through the provider as an administrator, and use the switch
+  under Administration, People. It signs out everybody who used a password. Their
+  API keys keep working.
+- **The setting** `BGPX_DISABLE_PASSWORD_LOGIN` goes before the switch: `true`
+  turns passwords off, `false` turns them on. If you ever lock yourself out, set
+  it to `false` and restart. If nobody knows a password, set one with
+  `bgpx-server user create NAME admin`. Then remove the setting, or the switch
+  stays locked.
 
 Groups are read at each sign-in. Rules apply at once, also to people who are
 signed in.

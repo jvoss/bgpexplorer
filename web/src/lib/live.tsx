@@ -15,6 +15,7 @@ type Topic =
   | "lookups"
   | "public"
   | "theme"
+  | "sign-in"
   | "health";
 
 /**
@@ -80,6 +81,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   "netbox-prefixes": { lookups: 0 },
   destinations: { alerts: 500 },
   theme: { theme: 0 },
+  "sign-in": { "sign-in": 0 },
 };
 
 /** Reloads the queries on the page when what they show has changed. */

@@ -6071,6 +6071,11 @@
       }
     ]
   },
+  "GET /sign-in": {
+    "available": false,
+    "fixed": false,
+    "passwords": true
+  },
   "GET /theme": {},
   "GET /users": {
     "items": [

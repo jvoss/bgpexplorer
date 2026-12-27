@@ -98,7 +98,9 @@ type loginIn struct {
 }
 
 func (s *Server) login(ctx context.Context, in *loginIn) (*sessionOut, error) {
-	if s.cfg.NoPasswords {
+	if v, err := s.signIn(ctx); err != nil {
+		return nil, s.failure(ctx, err)
+	} else if !v.Passwords {
 		return nil, huma.Error403Forbidden("Signing in with a password is turned off here.")
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Body.Username))

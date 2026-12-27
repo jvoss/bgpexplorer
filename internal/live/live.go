@@ -135,7 +135,7 @@ func (p *Publisher) take() []message {
 
 // Update is what a page learns.
 type Update struct {
-	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, health, or resync when changes may have been missed"`
+	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, sign-in, health, or resync when changes may have been missed"`
 	Routes  int      `json:"routes" doc:"Route changes since the last message. For guests and limited accounts only those in the tables that are open, if their rule shows the whole global table"`
 	Watched bool     `json:"watched" doc:"Whether the watched destination may be among them"`
 }
