@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,12 +39,17 @@ func allFamilies(t *testing.T) []bgp.Family {
 
 func start(t *testing.T, rec *testbgp.Recorder, neighbors ...speaker.Neighbor) *speaker.Speaker {
 	t.Helper()
+	return startLogging(t, rec, quiet, neighbors...)
+}
+
+func startLogging(t *testing.T, rec *testbgp.Recorder, log *slog.Logger, neighbors ...speaker.Neighbor) *speaker.Speaker {
+	t.Helper()
 	cfg := speaker.Config{
 		ASN: asn, RouterID: netip.MustParseAddr("10.0.0.254"),
 		Listen: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0")}, Neighbors: neighbors,
 	}
 	require.NoError(t, cfg.Validate())
-	s := speaker.New(cfg, rec, quiet)
+	s := speaker.New(cfg, rec, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t, s.Listen(ctx))
 	done := make(chan struct{})
@@ -446,10 +452,23 @@ func TestHandshakeInterrupted(t *testing.T) {
 	assert.Empty(t, rec.Ups())
 }
 
-// Each reset makes a router send its whole table again.
+// slowly takes its time to log that a router is refused for a while.
+type slowly struct{ slog.Handler }
+
+func (h slowly) WithAttrs(as []slog.Attr) slog.Handler { return slowly{h.Handler.WithAttrs(as)} }
+
+func (slowly) Handle(_ context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, "router keeps resetting") {
+		time.Sleep(300 * time.Millisecond)
+	}
+	return nil
+}
+
+// Each reset makes a router send its whole table again. Once it is refused for
+// that, its last session is gone and cannot be in the way of the next.
 func TestRouterThatKeepsResetting(t *testing.T) {
 	rec := &testbgp.Recorder{}
-	s := start(t, rec, neighbor(t, "127.0.0.40/32"))
+	s := startLogging(t, rec, slog.New(slowly{quiet.Handler()}), neighbor(t, "127.0.0.40/32"))
 	for i := range 4 {
 		var r raw
 		testbgp.Eventually(t, "the last session is gone", func() bool { return len(rec.Reasons()) == i })
