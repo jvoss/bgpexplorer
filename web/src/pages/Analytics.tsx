@@ -80,7 +80,6 @@ export function Analytics() {
       </div>
       <RouteChanges of={{ range, family }} />
       <TableSizes of={{ range, family }} />
-      <LeastStable of={{ range }} />
       <section>
         <h2>What the tables hold now</h2>
         <p>Destinations by attribute, largest first. In a large network these numbers can be some minutes old.</p>
@@ -90,6 +89,7 @@ export function Analytics() {
           ))}
         </div>
       </section>
+      <LeastStable of={{ range }} />
     </>
   );
 }
