@@ -187,7 +187,9 @@ func (c *Collector) Run(ctx context.Context) error {
 		defer close(flushed)
 		c.pipeline.Run(stopFlush)
 	}()
+	muted := make(chan struct{})
 	context.AfterFunc(ctx, func() {
+		defer close(muted)
 		// A restart of the collector says nothing about the network. Muting
 		// the pipeline first keeps session teardown from being recorded as a
 		// mass withdrawal; the server drops what does not come back.
@@ -218,7 +220,8 @@ func (c *Collector) Run(ctx context.Context) error {
 			return obs.Serve(ctx, addr, c.reg, func(context.Context) error { return nil })
 		})
 	}
-	err := g.Wait()
+	err := g.Wait() // Ends the context as well.
+	<-muted
 	close(stopFlush)
 	<-flushed
 	if err != nil {
