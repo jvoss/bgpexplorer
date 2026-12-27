@@ -1,7 +1,7 @@
 # Installing
 
 bgpexplorer is one server, at least one collector, PostgreSQL 17 and ClickHouse
-25.8. Three ways to run them:
+25.8 or later. Three ways to run them:
 
 | | For |
 | --- | --- |
@@ -24,6 +24,11 @@ Firefox 120.
 
 A Linux machine with Docker. 4 processors and 8 GB of memory are a sensible start.
 Use an SSD, and give it space: history grows with every change.
+
+On x86, ClickHouse needs a processor with AVX2: Intel since 2013, AMD since 2015.
+Virtual machines often hide it. If `grep -c avx2 /proc/cpuinfo` says 0, set the
+processor type of the machine to `host`, and start it again. Otherwise ClickHouse
+stops at once, and `docker compose up` calls it unhealthy.
 
 Take `bgpexplorer-compose.tar.gz` from the
 [latest release](https://github.com/jvoss/bgpexplorer/releases), or the folder
