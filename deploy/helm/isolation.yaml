@@ -1,0 +1,24 @@
+# Keeps BGP Explorer away from your own network, for a site that is open to the
+# internet: a hole in it should not lead further. The network policies of the chart
+# only say who may connect to it. This one says where it may connect. It needs a
+# network plugin that enforces policies, such as Cilium or Calico.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: bgpx-isolation }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: bgpexplorer } }
+  policyTypes: [Egress]
+  egress:
+    # Itself, and databases in the same namespace. Add a rule for databases elsewhere.
+    - to: [{ podSelector: {} }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    # Outside sources and alerts. Leave it out if you use neither.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4]
+      ports: [{ port: 443 }]
+    # Routers that a collector dials. Those that connect to it need no rule here.
+    # - to: [{ ipBlock: { cidr: 192.0.2.1/32 } }]
+    #   ports: [{ port: 179 }]

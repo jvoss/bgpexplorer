@@ -48,6 +48,15 @@ printf 'a long password\n' | docker compose exec -T server /bgpx-server user cre
 site=https://localhost:18443/api/v1
 ask() { curl -fsS -k -b cookies -c cookies -H "Origin: https://localhost:18443" -H 'Content-Type: application/json' "$@"; }
 ask -o /dev/null -d '{"username":"ada","password":"a long password"}' "$site/auth/login"
+# What ClickHouse writes about itself must end some day. Otherwise it fills the disk.
+# shellcheck disable=SC2016 # The container reads the password.
+endless=$(docker compose exec -T clickhouse sh -c 'clickhouse-client --user bgpx --password "$(cat /run/secrets/clickhouse_password)" -n' <<'END'
+SYSTEM FLUSH LOGS;
+SELECT name FROM system.tables WHERE database = 'system' AND endsWith(name, '_log')
+  AND engine LIKE '%MergeTree' AND engine_full NOT LIKE '% TTL %' AND total_rows > 0;
+END
+)
+[ -z "$endless" ] || { echo "ClickHouse keeps these without a limit: $endless" >&2; exit 1; }
 joining=$site/collector-joining
 [ "$(ask "$joining" | jq -r .address)" = localhost:17443 ]
 docker run -d --name "$box" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \

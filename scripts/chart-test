@@ -43,32 +43,17 @@ kubectl create namespace bgpx
 # which "restricted" allows as well.
 kubectl label namespace bgpx pod-security.kubernetes.io/enforce=restricted
 kubectl create namespace outside
-kubectl -n outside apply -f - <<'YAML'
-apiVersion: v1
-kind: Pod
-metadata: { name: databases, labels: { app: databases } }
-spec:
-  containers:
-    - name: postgres
-      image: postgres:17-alpine
-      env: [{ name: POSTGRES_USER, value: bgpx }, { name: POSTGRES_PASSWORD, value: test }, { name: POSTGRES_DB, value: bgpx }]
-    - name: clickhouse
-      image: clickhouse/clickhouse-server:25.8-alpine
-      env: [{ name: CLICKHOUSE_USER, value: bgpx }, { name: CLICKHOUSE_PASSWORD, value: test }, { name: CLICKHOUSE_DB, value: bgpx }]
----
-apiVersion: v1
-kind: Service
-metadata: { name: databases }
-spec: { selector: { app: databases }, ports: [{ name: pg, port: 5432 }, { name: ch, port: 9000 }] }
-YAML
+# The databases and the isolation as docs/INSTALL.md shows them.
+k create secret generic bgpx-databases --from-literal=postgres=test-pg --from-literal=clickhouse=test-ch
+k create secret generic bgpx-secrets \
+  --from-literal=BGPX_POSTGRES_DSN='postgres://bgpx:test-pg@bgpx-postgres/bgpx?sslmode=disable' \
+  --from-literal=BGPX_CLICKHOUSE_DSN=clickhouse://bgpx:test-ch@bgpx-clickhouse:9000/bgpx \
+  --from-literal=BGPX_SECRET_KEY="$(head -c 32 /dev/urandom | base64)"
+k apply -f deploy/helm/databases.yaml -f deploy/helm/isolation.yaml
 
 cat >"$tmp/values.yaml" <<YAML
 image: { registry: chart-test.local, tag: "$version", pullPolicy: Never }
-secrets:
-  values:
-    BGPX_POSTGRES_DSN: postgres://bgpx:test@databases.outside.svc/bgpx?sslmode=disable
-    BGPX_CLICKHOUSE_DSN: clickhouse://bgpx:test@databases.outside.svc:9000/bgpx
-    BGPX_SECRET_KEY: $(head -c 32 /dev/urandom | base64)
+secrets: { existingSecret: bgpx-secrets }
 web: { replicas: 1, resources: { requests: { cpu: 10m } } }
 ingest: { service: { type: NodePort }, resources: { requests: { cpu: 10m } } }
 networkPolicy: { collectorCIDRs: [0.0.0.0/0] }

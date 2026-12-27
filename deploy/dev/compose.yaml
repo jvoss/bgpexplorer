@@ -16,7 +16,7 @@ services:
     image: clickhouse/clickhouse-server:26.9-alpine
     environment: { CLICKHOUSE_USER: bgpx, CLICKHOUSE_PASSWORD: lab, CLICKHOUSE_DB: bgpx }
     ulimits: { nofile: 262144 }
-    volumes: ["clickhouse:/var/lib/clickhouse"]
+    volumes: ["clickhouse:/var/lib/clickhouse", "../compose/clickhouse.xml:/etc/clickhouse-server/config.d/bgpx.xml:ro"]
     tmpfs: [/var/log/clickhouse-server]
     healthcheck: { test: ["CMD", "clickhouse-client", "-u", "bgpx", "--password", "lab", "-q", "SELECT 1"], interval: 5s, start_period: 60s, start_interval: 1s }
     restart: unless-stopped
