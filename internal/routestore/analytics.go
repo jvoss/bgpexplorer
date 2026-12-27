@@ -32,10 +32,10 @@ type PeerCount struct {
 	Routes    uint64 `ch:"routes" json:"routes"`
 }
 
-// PeerCounts returns the newest sampled table size of every peer.
+// PeerCounts returns the table size of every peer, as its collector last
+// reported it.
 func (s *Store) PeerCounts(ctx context.Context) ([]PeerCount, error) {
-	return fetch[PeerCount](ctx, s, `SELECT collector, peer_id, family, routes FROM rib_counts
-		WHERE ts = (SELECT max(ts) FROM rib_counts) ORDER BY collector, peer_id, family`, newQuery())
+	return fetch[PeerCount](ctx, s, `SELECT collector, peer_id, family, routes FROM table_sizes FINAL WHERE `+newestSizes+` ORDER BY collector, peer_id, family`, newQuery())
 }
 
 // ChurnPoint is update activity in one interval.

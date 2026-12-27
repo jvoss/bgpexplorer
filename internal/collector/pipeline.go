@@ -337,9 +337,9 @@ func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
 	rib.sizesMu.Lock()
 	rib.arrived[family] = true
 	rib.sizesMu.Unlock()
-	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
-	// A new table shows its size at once.
+	// The size first: a table that is complete must not look empty.
 	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
+	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
 }
 
 // Update records route changes, dropping those that change nothing.

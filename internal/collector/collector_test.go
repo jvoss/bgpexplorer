@@ -473,6 +473,30 @@ func TestSizesOfTablesAreReported(t *testing.T) {
 	assert.Equal(t, map[string]uint64{"p2 ": 0}, report())
 }
 
+// The server takes a table for complete when its end arrives. Its size must be
+// known by then, or people see a complete table without routes.
+func TestTheSizeComesBeforeTheEndOfTheTable(t *testing.T) {
+	s := &sink{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	pr := peer()
+	p.PeerUp(pr)
+	require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.0.0/24")))
+	p.EndOfRib(pr, "ipv4-unicast")
+	var size uint64
+	for _, b := range s.batches {
+		for _, c := range b.GetControls() {
+			for _, x := range c.GetTableSizes().GetSizes() {
+				size += x.GetRoutes()
+			}
+			if c.GetEndOfRib() != nil {
+				assert.Equal(t, uint64(1), size)
+				return
+			}
+		}
+	}
+	assert.Fail(t, "the end was not reported")
+}
+
 func TestCountsOfTheRouterAreCompared(t *testing.T) {
 	s := &sink{}
 	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)

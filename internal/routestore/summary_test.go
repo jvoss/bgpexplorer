@@ -25,8 +25,6 @@ func TestSizesComeFromTheNewestReport(t *testing.T) {
 	}
 	counted := func() map[string]uint64 {
 		t.Helper()
-		at = at.Add(time.Minute)
-		require.NoError(t, s.SampleCounts(ctx, at, nil))
 		ps, err := s.PeerCounts(ctx)
 		require.NoError(t, err)
 		out := map[string]uint64{}

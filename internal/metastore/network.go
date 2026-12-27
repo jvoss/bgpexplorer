@@ -324,6 +324,7 @@ type Router struct {
 	Sessions   int       `db:"sessions" json:"sessions"`
 	Down       int       `db:"down" json:"down" doc:"Sessions that are down"`
 	Lost       int       `db:"lost" json:"lost" doc:"Those of them that no other collector covers"`
+	Arriving   int       `db:"arriving" json:"arriving" doc:"Sessions whose first table still arrives, so that the number of routes is too low"`
 	Resets     int64     `db:"resets" json:"resets"`
 	Changed    time.Time `db:"changed" json:"changed" doc:"When one of its sessions last went up or down"`
 }
@@ -333,8 +334,10 @@ type Router struct {
 func (s *Store) Routers(ctx context.Context) ([]Router, error) {
 	return collect[Router](ctx, s, `SELECT router_name AS name, max(location) AS location, min(router) AS address,
 		array_agg(DISTINCT collector ORDER BY collector) AS collectors, sum(n)::int AS sessions, sum(down)::int AS down,
-		sum(CASE WHEN seen THEN 0 ELSE down END)::int AS lost, sum(flaps)::bigint AS resets, max(since) AS changed
-		FROM (SELECT router_name, collector, max(location) AS location, min(router) AS router, count(*) AS n, count(*) FILTER (WHERE NOT up) AS down,
+		sum(CASE WHEN seen THEN 0 ELSE down END)::int AS lost, sum(CASE WHEN whole THEN 0 ELSE arriving END)::int AS arriving,
+		sum(flaps)::bigint AS resets, max(since) AS changed
+		FROM (SELECT router_name, collector, max(location) AS location, min(router) AS router, count(*) AS n, count(*) FILTER (WHERE NOT up) AS down, count(*) FILTER (WHERE up AND NOT synced) AS arriving,
+		    bool_or(bool_or(up AND synced)) OVER (PARTITION BY router_name, source, rib, vrf_rd, address) AS whole,
 		    sum(flaps) AS flaps, max(since) AS since, bool_or(bool_or(up)) OVER (PARTITION BY router_name, source, rib, vrf_rd, address) AS seen
 		  FROM peers WHERE collector NOT IN (SELECT id FROM collectors WHERE revoked_at IS NOT NULL)
 		  GROUP BY router_name, collector, source, rib, vrf_rd, address) p

@@ -128,6 +128,7 @@ function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemo
               {Object.entries(p.routes)
                 .map(([f, n]) => `${count(n)} ${familyName(f)}`)
                 .join(", ")}
+              {p.up && !p.synced && <div className="hint">Still arriving</div>}
               <RouterCounts of={p} />
             </>
           ),

@@ -139,7 +139,9 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 	space := &bogons.Set{}
 	outside := sources.NewSet(sources.Builtin(), meta, reg)
 	g, ctx := errgroup.WithContext(ctx)
-	if c.RPKISource != "" {
+	// Receiving routes needs no lists, and may run where nothing leads outside.
+	lists := c.has(RoleAPI) || c.has(RoleJobs)
+	if lists && c.RPKISource != "" {
 		g.Go(func() error {
 			obs.Keep(ctx, log, "RPKI refresh", func(ctx context.Context) { validator.Refresh(ctx, c.RPKISource, c.RPKIRefresh, log) })
 			return nil
@@ -189,7 +191,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		g.Go(func() error { obs.Keep(ctx, log, "server key", in.Identify); return nil })
 		g.Go(func() error { return serveIngest(ctx, c, in, log) })
 	}
-	if len(c.UnassignedSources) > 0 {
+	if lists && len(c.UnassignedSources) > 0 {
 		g.Go(func() error {
 			obs.Keep(ctx, log, "unassigned space refresh", func(ctx context.Context) {
 				fetch.Repeat(ctx, "unassigned address space", 6*time.Hour, log, func(ctx context.Context) (int, error) {

@@ -539,6 +539,31 @@ describe("the network", () => {
     await press(user, "1 of 2 down");
     expect(await screen.findByRole("region", { name: "Sessions of part" })).toBeInTheDocument();
   });
+  test("does not take a table that still arrives for an empty one", async () => {
+    on(
+      "GET /routers",
+      page([
+        router("new", { routes: 0, arriving: 1 }),
+        router("some", { routes: 1234, arriving: 1 }),
+        router("done", { routes: 0, arriving: 0 }),
+      ]),
+    );
+    const mine = { ...p, source: "bgp" as const, collector: "a", speaker: "a" };
+    on("GET /peers", {
+      items: [
+        { ...mine, id: "1", address: "192.0.2.1", up: true, synced: false, routes: {} },
+        { ...mine, id: "2", address: "192.0.2.2", up: true, synced: true, routes: { "ipv4-unicast": 5 } },
+      ],
+    });
+    const { user } = await open("/network");
+    expect(await screen.findByRole("row", { name: /^new/ })).toHaveTextContent("Still arriving");
+    expect(screen.getByRole("row", { name: /^some/ })).toHaveTextContent(/1,234.*Still arriving/);
+    expect(screen.getByRole("row", { name: /^done/ })).not.toHaveTextContent("Still arriving");
+    await pressIn(user, /^new/, "new");
+    const sessions = await screen.findByRole("region", { name: "Sessions of new" });
+    const rows = within(sessions).getAllByRole("row").slice(1);
+    expect(rows.map((x) => x.textContent.includes("Still arriving"))).toEqual([true, false]);
+  });
   test("shows what a router says about its sessions", async () => {
     const at = new Date().toISOString();
     const told = {
