@@ -337,7 +337,7 @@ func TestGroupAccess(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	_, body := ask("/auth/me")
-	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false},
+	assert.JSONEq(t, `{"name":"wile","role":"limited","via":"sso","limits":{"global":false,"vrfs":["ACME"],"search":true,"history":false,"communities":false,"rate":false},
 		"operations":["as-names","compare-routers","count-routes","create-own-key","logout","me","own-keys","revoke-own-key","router-view","router-views","search-destinations","stream"]}`, body)
 	for _, path := range []string{"/routes/destinations", "/routes/destinations?q=within:10.0.0.0/8", "/routes/destinations?q=vrf:ACME", "/routes/routers?address=10.1.0.1&vrf=acme"} {
 		code, body := ask(path)
