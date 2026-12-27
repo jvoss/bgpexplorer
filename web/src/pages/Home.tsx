@@ -46,7 +46,10 @@ function Lookup() {
       <ul className="examples">
         {global && (
           <li>
-            <span className="addr">1.1.1.1</span> <span className="hint">in the global table</span>
+            <Link to="/reach" search={{ address: "1.1.1.1" }}>
+              1.1.1.1
+            </Link>{" "}
+            <span className="hint">in the global table</span>
           </li>
         )}
         {vrfs.slice(0, 20).map((v) => (
@@ -56,7 +59,9 @@ function Lookup() {
                 {term("vrf", v)}
               </Link>
             ) : (
-              <span className="addr">{term("vrf", v)} 10.1.2.3</span>
+              <Link to="/reach" search={{ address: "10.1.2.3", vrf: v }}>
+                {term("vrf", v)} 10.1.2.3
+              </Link>
             )}{" "}
             <span className="hint">{search ? "every route of this VRF" : "an address in this VRF"}</span>
           </li>
