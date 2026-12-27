@@ -196,7 +196,7 @@ Your own webhook and Kafka get this:
 | Field | Meaning |
 | --- | --- |
 | `id` | The same when an event is sent again |
-| `type` | `anomaly.open`, `anomaly.acknowledged`, `anomaly.resolved`, `session.up`, `session.down`, `route.announce`, `route.withdraw`, or `test` |
+| `type` | `anomaly.open`, `anomaly.acknowledged`, `anomaly.resolved`, `session.up`, `session.down`, `route.announce`, `route.withdraw`, `route.away` for a router that stays away with routes of the rule, or `test` |
 | `time` | When it happened |
 | `title` | One sentence for people |
 | `rule` | The name of the rule |
