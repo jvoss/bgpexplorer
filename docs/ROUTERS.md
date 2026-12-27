@@ -224,7 +224,8 @@ none is shown. Its development version has that fixed.
 - **The software** that the router runs.
 - **What the router counts:** routes in a table, routes in use, rejected prefixes
   and loops. That needs statistics, which most routers send only when told to, on
-  FRRouting with `bmp stats interval`.
+  FRRouting with `bmp stats interval`. FRRouting counts the routes that it
+  received only with `soft-reconfiguration inbound` for the neighbor.
 
 When the router counts a table, the collector notes how many routes it has at the
 same moment. A difference of more than 1% is shown as a warning. The two are
