@@ -270,6 +270,11 @@ export function RuleForm({ rule, group, onClose }: RuleFormProps) {
                 onChange={setRanges}
               />
             )}
+            {v.guests && (
+              <p className="hint">
+                They also see the VRFs that are open to guests on the VRFs page, within the same limits.
+              </p>
+            )}
             <VRFPicker value={v.vrfs} onChange={(vrfs) => change({ vrfs })} />
             <fieldset className="stack">
               <legend>What they can do</legend>

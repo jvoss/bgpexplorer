@@ -20,6 +20,7 @@ export type Destination = Schemas["Destination"];
 export type Anomaly = Schemas["Anomaly"];
 export type Peer = Schemas["PeerInfo"];
 export type VRF = Schemas["VRF"];
+export type ReportedVRF = Schemas["OpenVRF"];
 export type VRFInput = Schemas["VRFInput"];
 export type Suggestion = Schemas["Suggestion"];
 export type Neighbor = Schemas["NeighborInfo"];

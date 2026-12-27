@@ -46,6 +46,7 @@ const USES: Record<string, Partial<Record<Topic, number>>> = {
   anomalies: { anomalies: 500 },
   vrf: { routes: 10_000, vrfs: 0, health: 0 },
   vrfs: { vrfs: 0 },
+  "reported-vrfs": { vrfs: 0, network: 2_000 },
   topology: { vrfs: 0 },
   targets: { routes: 30_000, vrfs: 0, health: 0 },
   target: { vrfs: 0, health: 0 },
@@ -121,7 +122,7 @@ export class Refresher {
 
 interface Live {
   state: FeedState;
-  /** Route changes per second in the whole network, over the last ten seconds. */
+  /** Route changes per second over the last ten seconds, in the whole network or in what guests may see. */
   rate: number;
   /** The rate as it was measured in the last minute, oldest first. Nothing is filled in. */
   minute: number[];

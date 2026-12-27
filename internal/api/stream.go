@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -66,7 +67,7 @@ func (s *Server) stream(_ context.Context, in *streamIn) (*huma.StreamResponse, 
 		defer cancel()
 		sub, stop := s.hub.Subscribe(in.Watch)
 		defer stop()
-		pause := streamPause
+		vague := false
 		if v := scoped(c.Context()); v != nil {
 			p, err := netip.ParsePrefix(in.Watch)
 			if a, bad := netip.ParseAddr(in.Watch); bad == nil {
@@ -75,13 +76,14 @@ func (s *Server) stream(_ context.Context, in *streamIn) (*huma.StreamResponse, 
 			f := routestore.Filter{}
 			confine(c.Context(), &f)
 			open := err == nil && f.Scope.Allows(p.Masked())
-			if sub.Limit(open); !open {
-				pause = vaguePause
-			}
+			sub.Limit(open, v.rate())
+			vague = !open
 		}
 		if !send("retry: 2000\n: connected\n\n") {
 			return
 		}
+		var hinted time.Time // When it said last that something changed somewhere.
+		held := false
 		beat := time.NewTicker(streamBeat)
 		defer beat.Stop()
 		for {
@@ -91,18 +93,37 @@ func (s *Server) stream(_ context.Context, in *streamIn) (*huma.StreamResponse, 
 			case <-s.closing:
 				return
 			case <-beat.C:
+				if held && time.Since(hinted) >= vaguePause {
+					held, hinted = false, time.Now()
+					b, err := json.Marshal(live.Update{Topics: []string{live.Routes}, Watched: true})
+					if err != nil || !send("event: change\ndata: "+string(b)+"\n\n") {
+						return
+					}
+					continue
+				}
 				if !send("event: beat\ndata: {}\n\n") {
 					return
 				}
 			case <-sub.Ready():
-				b, err := json.Marshal(sub.Take())
+				u := sub.Take()
+				if i := slices.Index(u.Topics, live.Routes); vague && i >= 0 {
+					if held = time.Since(hinted) < vaguePause; held {
+						u.Topics, u.Watched = slices.Delete(u.Topics, i, i+1), false
+						if len(u.Topics) == 0 && u.Routes == 0 {
+							continue
+						}
+					} else {
+						hinted = time.Now()
+					}
+				}
+				b, err := json.Marshal(u)
 				if err != nil || !send("event: change\ndata: "+string(b)+"\n\n") {
 					return
 				}
 				select {
 				case <-ctx.Done():
 				case <-s.closing:
-				case <-time.After(pause):
+				case <-time.After(streamPause):
 				}
 			}
 		}

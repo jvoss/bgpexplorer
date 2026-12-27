@@ -28,6 +28,8 @@ export interface Access {
   search: boolean;
   history: boolean;
   communities: boolean;
+  /** Learns how many routes change in what is open. */
+  rate: boolean;
   /** What of the API is open. Everything when left out. */
   operations?: string[] | undefined;
 }
@@ -38,7 +40,7 @@ export function useAccess(): Access {
   const guest = data?.role === "guest";
   const limits = data?.limits;
   if (limits === undefined)
-    return { full: true, guest, global: true, vrfs: [], search: true, history: true, communities: true };
+    return { full: true, guest, global: true, vrfs: [], search: true, history: true, communities: true, rate: true };
   return { full: false, guest, ...limits, operations: data?.operations ?? [] };
 }
 

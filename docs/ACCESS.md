@@ -62,7 +62,8 @@ without private addresses, and only within ranges if you like), chosen VRFs,
 searching, history, and what communities mean. If several rules match, the most powerful one counts.
 
 A public looking glass is one rule for guests. A customer portal is one rule for
-each customer's group, limited to their VRFs. Guests have limits of their own on
+each customer's group, limited to their VRFs. If your routers keep the internet
+in a VRF of its own, open that VRF as well, see below. Guests have limits of their own on
 the number of requests, so that they cannot slow the others down.
 
 Know what a limited rule shows and what it does not:
@@ -77,6 +78,28 @@ Know what a limited rule shows and what it does not:
 - A rule names VRFs, and shows what they import at the moment. Operators can
   change the import targets of a VRF, so they can also widen what such a rule
   shows. The audit log records it.
+
+### VRFs that routers report
+
+Over BMP a router also reports VRFs that nobody added here, with or without route
+targets. They are on the VRFs page under "Reported by your routers", and closed to
+guests. An administrator can open one there:
+
+- Guests can then look up its routes, and do not have to know its name: a search
+  without a VRF finds an address that only this VRF has. The limits of their
+  access rule count, such as no private addresses and only some ranges.
+- It goes by name, on every router that reports a VRF of this name, now or later.
+  So a router decides with a name what guests see. The audit log records who
+  opened it.
+- A VRF for which a router sends only a number that it made up stays closed. The
+  number can mean another VRF after a restart.
+- Groups with limited access do not get it. Give them VRFs in their own rule.
+
+A VRF that you delete on a router stays on the list as not reported, so that you
+notice when it was a mistake. Remove takes it away, and closes it to guests.
+
+Whoever sees the whole global table also sees how many routes change each second,
+there and in the VRFs that are open to guests. Changes elsewhere are not counted.
 
 Limits are applied inside every database query rather than to its results, and a
 new part of the API stays closed to guests until somebody opens it in the code.

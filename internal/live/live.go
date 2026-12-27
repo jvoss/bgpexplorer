@@ -31,8 +31,10 @@ const (
 type message struct {
 	Topic string `json:"topic"`
 	// Count, Keys and More describe route changes. More means that Keys is
-	// not complete.
+	// not complete. Open counts those that everybody may know of who sees the
+	// global table.
 	Count int      `json:"n,omitempty"`
+	Open  int      `json:"o,omitempty"`
 	Keys  []string `json:"k,omitempty"`
 	More  bool     `json:"more,omitempty"`
 }
@@ -55,6 +57,7 @@ type Publisher struct {
 	log   *slog.Logger
 	mu    sync.Mutex
 	count int
+	open  int
 	size  int
 	more  bool
 	keys  map[string]struct{}
@@ -66,11 +69,13 @@ func NewPublisher(bus Bus, log *slog.Logger) *Publisher {
 }
 
 // Changed notes that n routes changed, among them those with the given keys,
-// which are prefixes or NLRI.
-func (p *Publisher) Changed(n int, keys func(yield func(string) bool)) {
+// which are prefixes or NLRI. open of them are public addresses in the global
+// table, or in a VRF that is open to guests.
+func (p *Publisher) Changed(n, open int, keys func(yield func(string) bool)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.count += n
+	p.open += open
 	for k := range keys {
 		if p.more {
 			return
@@ -114,7 +119,7 @@ func (p *Publisher) take() []message {
 	if p.count == 0 {
 		return nil
 	}
-	msgs, size := []message{{Topic: Routes, Count: p.count, More: p.more}}, 0
+	msgs, size := []message{{Topic: Routes, Count: p.count, Open: p.open, More: p.more}}, 0
 	if !p.more { // An incomplete list helps nobody.
 		for k := range p.keys {
 			if size += len(k) + 3; size > maxPayload {
@@ -124,14 +129,14 @@ func (p *Publisher) take() []message {
 			m.Keys = append(m.Keys, k)
 		}
 	}
-	p.count, p.size, p.more, p.keys = 0, 0, false, map[string]struct{}{}
+	p.count, p.open, p.size, p.more, p.keys = 0, 0, 0, false, map[string]struct{}{}
 	return msgs
 }
 
 // Update is what a page learns.
 type Update struct {
 	Topics  []string `json:"topics" doc:"What changed: routes, network, anomalies, vrfs, alerts, collectors, theme, health, or resync when changes may have been missed"`
-	Routes  int      `json:"routes" doc:"Route changes since the last message"`
+	Routes  int      `json:"routes" doc:"Route changes since the last message. For guests and limited accounts only those in the tables that are open, if their rule shows the whole global table"`
 	Watched bool     `json:"watched" doc:"Whether the watched destination may be among them"`
 }
 
@@ -202,17 +207,18 @@ type Subscriber struct {
 	next   Update
 	ready  chan struct{}
 	// See Limit.
-	limited, vague bool
+	limited, vague, counts bool
 }
 
 // Limit is for people who may see only some routes. They learn about changes of
 // what they watch if open says that they may see it. Keys do not say which
 // customer a route belongs to, so for anything else they learn only that
-// something changed somewhere, and the reader of Ready must not ask often.
-func (s *Subscriber) Limit(open bool) {
+// something changed somewhere, and the reader of Ready must not pass that on
+// often. With counts they also learn how many open routes changed.
+func (s *Subscriber) Limit(open, counts bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.limited, s.vague = true, !open
+	s.limited, s.vague, s.counts = true, !open, counts
 }
 
 // Subscribe registers a page. target is an address, a prefix, an NLRI, or
@@ -237,10 +243,18 @@ func (s *Subscriber) add(m *message) {
 			return
 		}
 		changed := m.Topic == Routes && (s.vague || m.More || s.watch.any(m.Keys))
+		n := 0
+		if s.counts {
+			n = m.Open
+		}
 		if m.Topic == Routes && !changed {
+			if n > 0 {
+				s.next.Routes += n
+				s.wake()
+			}
 			return
 		}
-		m = &message{Topic: m.Topic, More: changed}
+		m = &message{Topic: m.Topic, Count: n, More: changed}
 	}
 	if _, ok := s.topics[m.Topic]; !ok {
 		s.topics[m.Topic] = struct{}{}
@@ -248,6 +262,10 @@ func (s *Subscriber) add(m *message) {
 	}
 	s.next.Routes += m.Count
 	s.next.Watched = s.next.Watched || m.More || s.watch.any(m.Keys)
+	s.wake()
+}
+
+func (s *Subscriber) wake() {
 	select {
 	case s.ready <- struct{}{}:
 	default:
@@ -262,6 +280,9 @@ func (s *Subscriber) Take() Update {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.next
+	if c.Topics == nil { // Only a count.
+		c.Topics = []string{}
+	}
 	s.next = Update{}
 	clear(s.topics)
 	return c

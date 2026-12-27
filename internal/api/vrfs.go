@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -40,6 +41,9 @@ func (s *Server) registerVRFs(api huma.API) {
 		s.audit(ctx, "vrf.delete", formatID(in.ID), nil)
 		return &empty{}, nil
 	})
+	add(api, auth.Viewer, http.MethodGet, "/reported-vrfs", "reported-vrfs", "VRFs that routers report over BMP", tag, s.reportedVRFs)
+	add(api, auth.Admin, http.MethodPut, "/reported-vrfs", "open-reported-vrf", "Let guests see a VRF that routers report, or close it", tag, s.openVRF)
+	add(api, auth.Operator, http.MethodDelete, "/reported-vrfs", "remove-reported-vrf", "Forget a VRF on the routers that do not report it any more. It comes back if they do", tag, s.removeReported)
 	add(api, auth.Viewer, http.MethodGet, "/route-targets", "route-targets", "Route targets seen in the network and the VRFs they belong to", tag, s.targets)
 }
 
@@ -65,6 +69,53 @@ func (s *Server) listVRFs(ctx context.Context, in *vrfsIn) (*out[vrfPage], error
 		return nil, s.failure(ctx, err)
 	}
 	return &out[vrfPage]{vrfPage{append([]metastore.VRF{}, vs...), n}}, nil
+}
+
+type reportedIn struct {
+	Q     string `query:"q" maxLength:"200" doc:"Text in the name"`
+	After string `query:"after" maxLength:"300" doc:"Continue after this name"`
+	Limit int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+}
+
+type reportedPage struct {
+	Items []metastore.OpenVRF `json:"items"`
+	Total int                 `json:"total" doc:"Matches in all"`
+}
+
+func (s *Server) reportedVRFs(ctx context.Context, in *reportedIn) (*out[reportedPage], error) {
+	vs, n, err := s.meta.ReportedVRFs(ctx, strings.TrimSpace(in.Q), in.After, in.Limit)
+	return &out[reportedPage]{reportedPage{append([]metastore.OpenVRF{}, vs...), n}}, s.failure(ctx, err)
+}
+
+type openVRFIn struct {
+	Body struct {
+		Name   string `json:"name" minLength:"1" maxLength:"300"`
+		Guests bool   `json:"guests" doc:"Whether guests may see it. It counts for every router that has a VRF of this name"`
+	}
+}
+
+func (s *Server) openVRF(ctx context.Context, in *openVRFIn) (*empty, error) {
+	if err := s.meta.OpenToGuests(ctx, in.Body.Name, in.Body.Guests, caller(ctx).Name); errors.Is(err, metastore.ErrNotFound) {
+		return nil, huma.Error404NotFound("No router reports a VRF by this name. One that has only a number cannot be opened, because the number can mean another VRF later.")
+	} else if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	s.audit(ctx, "reported-vrf.guests", in.Body.Name, map[string]any{"guests": in.Body.Guests})
+	return &empty{}, nil
+}
+
+func (s *Server) removeReported(ctx context.Context, in *struct {
+	Name string `query:"name" required:"true" minLength:"1" maxLength:"300"`
+}) (*out[removed], error) {
+	n, err := s.meta.RemoveReported(ctx, in.Name, caller(ctx).Name)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	if n == 0 {
+		return nil, huma.Error409Conflict("Nothing to remove. The routers still report this VRF, or its routes are still being withdrawn. Try again in a minute.")
+	}
+	s.audit(ctx, "reported-vrf.remove", in.Name, map[string]any{"sessions": n})
+	return &out[removed]{removed{n}}, nil
 }
 
 // IDInput names a record.

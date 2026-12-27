@@ -53,6 +53,7 @@ const (
 type scope struct {
 	rule *metastore.AccessRule
 	vrfs []metastore.VRF
+	open []metastore.PublicTable // VRFs that routers report and that guests may see.
 }
 
 func scoped(ctx context.Context) *scope {
@@ -60,10 +61,19 @@ func scoped(ctx context.Context) *scope {
 	return v
 }
 
+// rate reports whether the caller may know how much changes in the open tables.
+// Who sees only some addresses must not learn about the others.
+func (v *scope) rate() bool { return v.rule.Global && len(v.rule.Ranges) == 0 }
+
 func (v *scope) names() []string {
-	out := make([]string, len(v.vrfs))
+	out := make([]string, 0, len(v.vrfs)+len(v.open))
 	for i := range v.vrfs {
-		out[i] = v.vrfs[i].Name
+		out = append(out, v.vrfs[i].Name)
+	}
+	for i := range v.open {
+		if !slices.ContainsFunc(out, func(n string) bool { return strings.EqualFold(n, v.open[i].Name) }) {
+			out = append(out, v.open[i].Name)
+		}
 	}
 	return out
 }
@@ -129,6 +139,7 @@ func (s *Server) settle(ctx context.Context, p auth.Principal) (auth.Principal, 
 		return p, nil, err
 	}
 	var rule *metastore.AccessRule
+	var open []metastore.PublicTable
 	if p.Via == "guest" {
 		for i := range rules {
 			if rules[i].Guests && rules[i].Enabled {
@@ -138,13 +149,16 @@ func (s *Server) settle(ctx context.Context, p auth.Principal) (auth.Principal, 
 		if rule == nil {
 			return p, nil, metastore.ErrNotFound
 		}
+		if open, err = s.meta.PublicTables(ctx); err != nil {
+			return p, nil, err
+		}
 	} else if p.Role, rule = decide(&s.cfg.Roles, rules, p.Groups); p.Role == "" {
 		return p, nil, metastore.ErrNotFound
 	}
 	if rule == nil {
 		return p.Capped(), nil, nil
 	}
-	v := &scope{rule: rule}
+	v := &scope{rule: rule, open: open}
 	if len(rule.VRFs) > 0 {
 		if v.vrfs, err = s.meta.VRFsByID(ctx, rule.VRFs); err != nil {
 			return p, nil, err
@@ -159,14 +173,33 @@ func (s *Server) catalog(ctx context.Context) search.Lookup {
 	l := search.Catalog(ctx, s.meta)
 	if v := scoped(ctx); v != nil {
 		l.VRF = func(name string) (routestore.VRF, error) {
-			if x := v.vrf(name); x != nil {
-				return routestore.VRF{Targets: x.Import}, nil
+			x := v.find(name)
+			if x == nil {
+				return routestore.VRF{}, search.ErrUnknownVRF
 			}
-			return routestore.VRF{}, search.ErrUnknownVRF
+			return *x, nil
 		}
 		l.Reported = nil
 	}
 	return l
+}
+
+// find returns what a name stands for, among what a limited caller may see.
+func (v *scope) find(name string) *routestore.VRF {
+	var out routestore.VRF
+	x := v.vrf(name)
+	if x != nil {
+		out.Targets = x.Import
+	}
+	for i := range v.open {
+		if strings.EqualFold(v.open[i].Name, name) {
+			out.Tables = append(out.Tables, routestore.Table(v.open[i].Table))
+		}
+	}
+	if x == nil && len(out.Tables) == 0 {
+		return nil
+	}
+	return &out
 }
 
 // confine keeps a limited caller to what the access rule opens.
@@ -179,6 +212,9 @@ func confine(ctx context.Context, f *routestore.Filter) {
 	for i := range v.vrfs {
 		f.Scope.Targets = append(f.Scope.Targets, v.vrfs[i].Import...)
 	}
+	for i := range v.open {
+		f.Scope.Tables = append(f.Scope.Tables, routestore.Table(v.open[i].Table))
+	}
 }
 
 // mayLookUp explains a refusal, where a filter alone would find nothing.
@@ -186,8 +222,8 @@ func mayLookUp(f *routestore.Filter, vrf string) error {
 	switch {
 	case f.Scope == nil || vrf != "":
 	case f.Prefix.IsValid() && !f.Scope.Allows(f.Prefix):
-		return huma.Error403Forbidden("Your access does not include this address in the global table.")
-	case !f.Scope.Global && !slices.ContainsFunc(f.Families, func(x string) bool { return slices.Contains(vpnTables, x) || x == "l2vpn-vpls" }):
+		return huma.Error403Forbidden("Your access does not include this address.")
+	case !f.Scope.Global && len(f.Scope.Tables) == 0 && !slices.ContainsFunc(f.Families, func(x string) bool { return slices.Contains(vpnTables, x) || x == "l2vpn-vpls" }):
 		return huma.Error403Forbidden("Your access does not include the global table.")
 	}
 	return nil

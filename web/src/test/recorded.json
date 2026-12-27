@@ -3590,6 +3590,32 @@
       }
     ]
   },
+  "GET /reported-vrfs": {
+    "items": [
+      {
+        "guests": false,
+        "name": "INET",
+        "nameless": false,
+        "routers": 2,
+        "up": 2
+      },
+      {
+        "guests": true,
+        "name": "MGMT",
+        "nameless": false,
+        "routers": 2,
+        "up": 1
+      },
+      {
+        "guests": false,
+        "name": "0:7 on ber-pe1",
+        "nameless": true,
+        "routers": 1,
+        "up": 0
+      }
+    ],
+    "total": 3
+  },
   "GET /route-targets": {
     "counted_at": "2026-12-26T17:29:34.1Z",
     "items": [

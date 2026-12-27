@@ -452,6 +452,13 @@ CREATE TABLE access_rules (
     CHECK (NOT guests OR role = 'limited')
 );
 CREATE UNIQUE INDEX access_rules_guests ON access_rules (guests) WHERE guests;
+-- VRFs that routers report over BMP and that guests may see, by name in lower
+-- case. Without a rule for guests they see nothing.
+CREATE TABLE public_vrfs (
+    name       text PRIMARY KEY,
+    updated_by text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- Every status change of an anomaly, for alert rules to follow.
 CREATE TABLE anomaly_events (
@@ -600,6 +607,7 @@ CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON communities FOR EACH STA
 CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_communities_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON maintenance FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');
 CREATE TRIGGER live AFTER INSERT OR UPDATE ON public_as_names_load FOR EACH STATEMENT EXECUTE FUNCTION announce_change('names');
+CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON public_vrfs FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrfs FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON vrf_targets FOR EACH STATEMENT EXECUTE FUNCTION announce_change('vrfs');
 CREATE TRIGGER live AFTER INSERT OR UPDATE OR DELETE ON alert_destinations FOR EACH STATEMENT EXECUTE FUNCTION announce_change('alerts');

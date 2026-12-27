@@ -58,6 +58,7 @@ type Limits struct {
 	Search      bool     `json:"search"`
 	History     bool     `json:"history"`
 	Communities bool     `json:"communities" doc:"Sees what communities mean"`
+	Rate        bool     `json:"rate" doc:"Learns from the stream how many routes change in the tables that are open"`
 }
 
 type sessionOut struct {
@@ -81,7 +82,7 @@ func (s *Server) registerAuth(api huma.API) {
 			p := caller(ctx)
 			m := me{Name: p.Name, Role: p.Role, Via: p.Via}
 			if v := scoped(ctx); v != nil {
-				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History, Communities: v.rule.Communities}
+				m.Limits = &Limits{Global: v.rule.Global, VRFs: v.names(), Search: v.rule.Search, History: v.rule.History, Communities: v.rule.Communities, Rate: v.rate()}
 				m.Operations = v.operations()
 			}
 			return &out[me]{m}, nil
