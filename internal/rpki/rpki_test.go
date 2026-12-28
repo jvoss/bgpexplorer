@@ -57,8 +57,9 @@ func TestValidate(t *testing.T) {
 func TestLoadErrorsKeepOldData(t *testing.T) {
 	v := &rpki.Validator{}
 	require.NoError(t, v.Load(strings.NewReader(export)))
-	for _, bad := range []string{"", "{}", `{"roas":[{"asn":1,"prefix":"x"}]}`, `{"roas":[{"asn":"ASx","prefix":"10.0.0.0/8"}]}`} {
-		require.Error(t, v.Load(strings.NewReader(bad)))
+	for _, bad := range []string{"", "{}", `{"roas":[{"asn":1,"prefix":"x"}]}`, `{"roas":[{"asn":"ASx","prefix":"10.0.0.0/8"}]}`,
+		"[]", `{"roas":null}`, `{"roas":{}}`, `{"roas":[1]}`, `{"other":[`, `{"roas"`, export[:len(export)-1], export[:len(export)-2], export[:len(export)-30]} {
+		require.Error(t, v.Load(strings.NewReader(bad)), bad)
 	}
 	n, _ := v.Status()
 	assert.Equal(t, 4, n)
