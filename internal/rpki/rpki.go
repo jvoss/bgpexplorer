@@ -10,8 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
+	"unique"
 
 	"github.com/jvoss/bgpexplorer/internal/rtarget"
 
@@ -38,10 +40,19 @@ type ROA struct {
 	TA        string       `json:"trust_anchor,omitempty"`
 }
 
+// An entry is a ROA as it is kept. There are about a million, and twice as many
+// while new data replaces the old, so they are small.
+type entry struct {
+	asn       uint32
+	prev      int32 // The entry before it with the same prefix, or -1.
+	ta        unique.Handle[string]
+	maxLength uint8
+}
+
 type table struct {
-	roas   map[netip.Prefix][]ROA
+	roas   []entry
+	last   map[netip.Prefix]int32     // The last entry of each prefix.
 	aspas  map[uint32]map[uint32]bool // Providers by customer.
-	count  int
 	loaded time.Time
 }
 
@@ -50,71 +61,180 @@ type Validator struct {
 	cur atomic.Pointer[table]
 }
 
-// Load replaces the data from a JSON export.
+type roaJSON struct {
+	ASN       any    `json:"asn"` // A number or "AS64496", by exporter.
+	Prefix    string `json:"prefix"`
+	MaxLength int    `json:"maxLength"`
+	TA        string `json:"ta"`
+}
+
+type aspaJSON struct {
+	Customer  any   `json:"customer_asid"` // rpki-client.
+	Customer2 any   `json:"customer"`      // Routinator.
+	Providers []any `json:"providers"`
+}
+
+// Load replaces the data from a JSON export. It reads one entry at a time: an
+// export has more than 100 MB, too much to hold as a whole.
 func (v *Validator) Load(r io.Reader) error {
-	var doc struct {
-		ROAs []struct {
-			ASN       any    `json:"asn"` // A number or "AS64496", by exporter.
-			Prefix    string `json:"prefix"`
-			MaxLength int    `json:"maxLength"`
-			TA        string `json:"ta"`
-		} `json:"roas"`
-		ASPAs []struct {
-			Customer  any   `json:"customer_asid"` // rpki-client.
-			Customer2 any   `json:"customer"`      // Routinator.
-			Providers []any `json:"providers"`
-		} `json:"aspas"`
+	t := &table{last: map[netip.Prefix]int32{}, aspas: map[uint32]map[uint32]bool{}}
+	if old := v.cur.Load(); old != nil { // Growing step by step needs more memory.
+		t.roas = make([]entry, 0, len(old.roas)+len(old.roas)/50)
+		t.last = make(map[netip.Prefix]int32, len(old.last))
 	}
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	if err := t.read(dec); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
 		return fmt.Errorf("decode ROA export: %w", err)
 	}
-	if len(doc.ROAs) == 0 {
+	if len(t.roas) == 0 {
 		return errors.New("ROA export is empty")
 	}
-	t := &table{roas: make(map[netip.Prefix][]ROA, len(doc.ROAs)), aspas: make(map[uint32]map[uint32]bool, len(doc.ASPAs)), loaded: time.Now()}
-	for _, x := range doc.ROAs {
-		p, err := netip.ParsePrefix(x.Prefix)
-		if err != nil {
-			return fmt.Errorf("decode ROA prefix: %w", err)
-		}
-		asn, err := rtarget.ParseASN(fmt.Sprint(x.ASN))
-		if err != nil {
-			return fmt.Errorf("decode ROA: %w", err)
-		}
-		p = p.Masked()
-		t.roas[p] = append(t.roas[p], ROA{ASN: asn, Prefix: p, MaxLength: max(x.MaxLength, p.Bits()), TA: x.TA})
-		t.count++
-	}
-	for _, x := range doc.ASPAs {
-		c := x.Customer
-		if c == nil {
-			c = x.Customer2
-		}
-		customer, err := rtarget.ParseASN(fmt.Sprint(c))
-		if err != nil {
-			return fmt.Errorf("decode ASPA: %w", err)
-		}
-		if t.aspas[customer] == nil {
-			t.aspas[customer] = map[uint32]bool{}
-		}
-		for _, p := range x.Providers {
-			asn, err := rtarget.ParseASN(fmt.Sprint(p))
-			if err != nil {
-				return fmt.Errorf("decode ASPA: %w", err)
-			}
-			t.aspas[customer][asn] = true
-		}
-	}
+	t.loaded = time.Now()
 	v.cur.Store(t)
 	return nil
+}
+
+func token(dec *json.Decoder) (json.Token, error) {
+	t, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	return t, nil
+}
+
+func (t *table) read(dec *json.Decoder) error {
+	if tok, err := token(dec); err != nil {
+		return err
+	} else if tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	for dec.More() {
+		key, err := token(dec)
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "roas":
+			err = each(dec, t.addROA)
+		case "aspas":
+			err = each(dec, t.addASPA)
+		default:
+			err = skip(dec)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err := token(dec) // The end. Without it, something is missing.
+	return err
+}
+
+// each decodes a list, or null, one element at a time.
+func each[T any](dec *json.Decoder, add func(T) error) error {
+	tok, err := token(dec)
+	if err != nil || tok == nil {
+		return err
+	}
+	if tok != json.Delim('[') {
+		return errors.New("not a list")
+	}
+	for dec.More() {
+		var x T
+		if err := dec.Decode(&x); err != nil {
+			return fmt.Errorf("entry: %w", err)
+		}
+		if err := add(x); err != nil {
+			return err
+		}
+	}
+	_, err = token(dec)
+	return err
+}
+
+// skip passes over a value without holding it.
+func skip(dec *json.Decoder) error {
+	for depth := 0; ; {
+		tok, err := token(dec)
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
+}
+
+func (t *table) addROA(x roaJSON) error {
+	p, err := netip.ParsePrefix(x.Prefix)
+	if err != nil {
+		return fmt.Errorf("prefix: %w", err)
+	}
+	asn, err := rtarget.ParseASN(fmt.Sprint(x.ASN))
+	if err != nil {
+		return err
+	}
+	p = p.Masked()
+	before, ok := t.last[p]
+	if !ok {
+		before = -1
+	}
+	longest := min(max(x.MaxLength, p.Bits()), p.Addr().BitLen())
+	t.last[p] = int32(len(t.roas))                                                                           //nolint:gosec // a download has room for far fewer
+	t.roas = append(t.roas, entry{asn: asn, prev: before, ta: unique.Make(x.TA), maxLength: uint8(longest)}) //nolint:gosec // at most 128
+	return nil
+}
+
+func (t *table) addASPA(x aspaJSON) error {
+	c := x.Customer
+	if c == nil {
+		c = x.Customer2
+	}
+	customer, err := rtarget.ParseASN(fmt.Sprint(c))
+	if err != nil {
+		return fmt.Errorf("ASPA: %w", err)
+	}
+	if t.aspas[customer] == nil {
+		t.aspas[customer] = map[uint32]bool{}
+	}
+	for _, p := range x.Providers {
+		asn, err := rtarget.ParseASN(fmt.Sprint(p))
+		if err != nil {
+			return fmt.Errorf("ASPA: %w", err)
+		}
+		t.aspas[customer][asn] = true
+	}
+	return nil
+}
+
+// at returns the ROAs of exactly this prefix, in the order of the export.
+func (t *table) at(p netip.Prefix) []ROA {
+	i, ok := t.last[p]
+	if !ok {
+		return nil
+	}
+	var out []ROA
+	for ; i >= 0; i = t.roas[i].prev {
+		e := t.roas[i]
+		out = append(out, ROA{ASN: e.asn, Prefix: p, MaxLength: int(e.maxLength), TA: e.ta.Value()})
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // Status describes the loaded data.
 func (v *Validator) Status() (count int, loaded time.Time) {
 	if t := v.cur.Load(); t != nil {
-		return t.count, t.loaded
+		return len(t.roas), t.loaded
 	}
 	return 0, time.Time{}
 }
@@ -134,7 +254,7 @@ func (v *Validator) Validate(p netip.Prefix, origin uint32) (State, []ROA) {
 		if err != nil {
 			break
 		}
-		for _, r := range t.roas[c] {
+		for _, r := range t.at(c) {
 			covering = append(covering, r)
 			if r.ASN == origin && origin != 0 && p.Bits() <= r.MaxLength {
 				state = Valid
