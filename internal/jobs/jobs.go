@@ -156,11 +156,17 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	// is newer, and must not lose against them.
 	for i := range orphaned {
 		p := &orphaned[i]
-		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID + 1, Seq: boots[p.Collector]}, false); err != nil {
+		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.TableID + 1, Seq: boots[p.Collector]}, false); err != nil {
 			return err
 		}
 		if err := r.Routes.SaveSizes(ctx, p.Collector, uint64(now.UnixNano()), []routestore.Size{{PeerID: p.ID}}); err != nil {
 			return err
+		}
+		if p.HeldSince != nil { // Its end is known already.
+			if err := r.Meta.TableLost(ctx, p); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := r.Meta.PeerDown(ctx, p, now, "did not return after the collector restarted"); err != nil {
 			return err
@@ -168,7 +174,7 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 	}
 	for i := range unsynced {
 		p := &unsynced[i]
-		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.SessionID, Seq: p.SessionID}, true); err != nil {
+		if err := r.Meta.QueueSweep(ctx, &metastore.Sweep{Collector: p.Collector, PeerID: p.ID, Before: p.TableID, Seq: p.TableID}, true); err != nil {
 			return err
 		}
 		if err := r.Meta.PeerSynced(ctx, p.Collector, p.ID, p.SessionID, now); err != nil {
@@ -180,6 +186,9 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 
 // maxSweeps is how many sessions are cleaned up in one statement.
 const maxSweeps = 2000
+
+// maxMissing is how many lists of missing routes are withdrawn in one statement.
+const maxMissing = 10
 
 // Withdraw withdraws the routes of sessions that have ended, and those of
 // collectors that were revoked or removed.
@@ -197,6 +206,10 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 			return err
 		}
 	}
+	return errors.Join(r.sweep(ctx), r.withdrawMissing(ctx))
+}
+
+func (r *Runner) sweep(ctx context.Context) error {
 	for {
 		ws, err := r.Meta.Sweeps(ctx, maxSweeps)
 		if err != nil || len(ws) == 0 {
@@ -224,6 +237,32 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 			return err
 		}
 		if err := r.Meta.SweepsDone(ctx, ws); err != nil || len(ws) < maxSweeps {
+			return err
+		}
+	}
+}
+
+// withdrawMissing withdraws the routes of kept tables that did not return.
+func (r *Runner) withdrawMissing(ctx context.Context) error {
+	for {
+		ms, err := r.Meta.Missing(ctx, maxMissing)
+		if err != nil || len(ms) == 0 {
+			return err
+		}
+		var some, covered []routestore.Missing
+		for i := range ms {
+			m := &ms[i]
+			x := routestore.Missing{Collector: m.Collector, PeerID: m.PeerID, Seq: uint64(m.Seq), Keys: m.Keys} //nolint:gosec // after 1970
+			if m.Covered {
+				covered = append(covered, x)
+			} else {
+				some = append(some, x)
+			}
+		}
+		if err := errors.Join(r.Routes.Missing(ctx, some, false), r.Routes.Missing(ctx, covered, true)); err != nil {
+			return err
+		}
+		if err := r.Meta.MissingDone(ctx, ms); err != nil || len(ms) < maxMissing {
 			return err
 		}
 	}

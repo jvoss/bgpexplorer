@@ -500,17 +500,29 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		return idle.elect(ctx, s.meta, id, p.ID)
 	case *pb.Control_PeerDown:
 		p := v.PeerDown.GetPeer()
-		// Routes first: if the second step fails, the retry repeats both.
-		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Before: int64(p.GetSessionId()) + 1, Seq: int64(c.GetSeq())}, false); err != nil { //nolint:gosec // nanoseconds fit until 2262
-			return err
+		if v.PeerDown.GetKept() {
+			if err := s.meta.PeerKept(ctx, record(id, p), at, v.PeerDown.GetReason()); err != nil {
+				return err
+			}
+			return idle.elect(ctx, s.meta, id, p.GetId())
 		}
-		if err := s.routes.SaveSizes(ctx, id, c.GetSeq(), []routestore.Size{{PeerID: p.GetId()}}); err != nil {
+		// Routes first: if the second step fails, the retry repeats both.
+		if err := s.withdraw(ctx, id, p, c.GetSeq(), c.GetSeq()); err != nil {
 			return err
 		}
 		if err := s.meta.PeerDown(ctx, record(id, p), at, v.PeerDown.GetReason()); err != nil {
 			return err
 		}
 		return idle.elect(ctx, s.meta, id, p.GetId())
+	case *pb.Control_TableLost:
+		// It stands for the end of the session, which came before.
+		p := v.TableLost.GetPeer()
+		if err := s.withdraw(ctx, id, p, v.TableLost.GetDropped(), c.GetSeq()); err != nil {
+			return err
+		}
+		return s.meta.TableLost(ctx, record(id, p))
+	case *pb.Control_Missing:
+		return s.meta.QueueMissing(ctx, id, v.Missing.GetPeer().GetId(), int64(c.GetSeq()), v.Missing.GetKeys()) //nolint:gosec // nanoseconds fit until 2262
 	case *pb.Control_RouterInfo:
 		r := v.RouterInfo
 		return s.meta.DescribeRouter(ctx, id, r.GetSource(), r.GetRouter(), r.GetLocation(), r.GetAddresses())
@@ -534,7 +546,7 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 		// an earlier session is gone. Other families wait for their own marker
 		// or the periodic job.
 		p := v.EndOfRib.GetPeer()
-		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Family: v.EndOfRib.GetFamily(), Before: int64(p.GetSessionId()), Seq: int64(c.GetSeq())}, true); err != nil { //nolint:gosec // nanoseconds fit until 2262
+		if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Family: v.EndOfRib.GetFamily(), Before: int64(table(p)), Seq: int64(c.GetSeq())}, true); err != nil { //nolint:gosec // nanoseconds fit until 2262
 			return err
 		}
 		if !sync.done(p, v.EndOfRib.GetFamily()) {
@@ -544,6 +556,17 @@ func (s *Server) control(ctx context.Context, id string, c *pb.Control, sync syn
 	}
 	return nil
 }
+
+// withdraw takes back all routes of a session that ended, as of a time.
+func (s *Server) withdraw(ctx context.Context, id string, p *pb.Peer, ended, seq uint64) error {
+	if err := s.meta.QueueSweep(ctx, &metastore.Sweep{Collector: id, PeerID: p.GetId(), Before: int64(table(p)) + 1, Seq: int64(ended)}, false); err != nil { //nolint:gosec // nanoseconds fit until 2262
+		return err
+	}
+	return s.routes.SaveSizes(ctx, id, seq, []routestore.Size{{PeerID: p.GetId()}})
+}
+
+// table names the table that a session goes on with, or its own.
+func table(p *pb.Peer) uint64 { return cmp.Or(p.GetTableId(), p.GetSessionId()) }
 
 // NamesTTL is how long a server may keep giving routes the name that a router
 // had before.
@@ -662,6 +685,6 @@ func record(collector string, p *pb.Peer) *metastore.Peer {
 		Collector: collector, ID: p.GetId(), Source: p.GetSource(), Router: p.GetRouter(), RouterName: p.GetRouterName(),
 		Address: p.GetAddress(), ASN: int64(p.GetAsn()), LocalASN: int64(p.GetLocalAsn()), BGPID: p.GetBgpId(),
 		VRFRD: p.GetDistinguisher(), VRFName: p.GetVrfName(), Description: p.GetDescription(), Software: p.GetSoftware(), RIB: p.GetRib(), Families: fams, Addresses: p.GetAddresses(), Location: p.GetLocation(),
-		SessionID: int64(p.GetSessionId()), //nolint:gosec // nanoseconds fit until 2262
+		SessionID: int64(p.GetSessionId()), TableID: int64(table(p)), //nolint:gosec // nanoseconds fit until 2262
 	}
 }

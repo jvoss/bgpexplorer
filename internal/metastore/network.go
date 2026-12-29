@@ -1,6 +1,7 @@
 package metastore
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -168,11 +169,15 @@ type Peer struct {
 	Up          bool      `db:"up" json:"up"`
 	Since       time.Time `db:"since" json:"since"`
 	SessionID   int64     `db:"session_id" json:"-"`
-	Flaps       int64     `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
-	DownReason  string    `db:"down_reason" json:"down_reason,omitempty"`
-	Synced      bool      `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
-	Speaker     string    `db:"speaker" json:"speaker" doc:"Collector whose copy of this view is used. Another one than collector means that this copy is on standby"`
-	LiveCopies  int64     `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
+	// TableID is the session that began the table, which can go on after a short
+	// break. Routes are stored under it.
+	TableID    int64      `db:"current_table" json:"-"`
+	HeldSince  *time.Time `db:"kept_since" json:"held_since,omitempty" doc:"The session is down since then, and its last known routes are kept in case the router returns soon"`
+	Flaps      int64      `db:"flaps" json:"flaps" doc:"Times the session has gone down"`
+	DownReason string     `db:"down_reason" json:"down_reason,omitempty"`
+	Synced     bool       `db:"synced" json:"synced" doc:"False while the initial table is still arriving"`
+	Speaker    string     `db:"speaker" json:"speaker" doc:"Collector whose copy of this view is used. Another one than collector means that this copy is on standby"`
+	LiveCopies int64      `db:"live_copies" json:"live_copies" doc:"Collectors that see this view now"`
 }
 
 // Neighbor describes whom a router talks to in a session that it reports over
@@ -302,7 +307,7 @@ func (p *Peer) view() string {
 	return string(b)
 }
 
-const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, vrf_name, description, software, rib, families, addresses, location, up, since, session_id, flaps, down_reason, synced, speaker, live_copies"
+const peerColumns = "collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, vrf_name, description, software, rib, families, addresses, location, up, since, session_id, current_table, kept_since, flaps, down_reason, synced, speaker, live_copies"
 
 // Peers lists every known peer, but not those of collectors whose access was
 // withdrawn: that they are down is no news about the network.
@@ -388,7 +393,7 @@ func (s *Store) AddressOwners(ctx context.Context, addresses []string) ([]Addres
 // PeersAt lists the peers there were at a time, with the state they had. Of
 // sessions older than what is kept, the present state is all that is known.
 func (s *Store) PeersAt(ctx context.Context, at time.Time) ([]Peer, error) {
-	return collect[Peer](ctx, s, `SELECT `+strings.NewReplacer(", up, since,", ", was AS up, coalesce(at, since) AS since,", "live_copies", "CASE WHEN was THEN 1 ELSE 0 END::bigint AS live_copies").Replace(peerColumns)+` FROM (
+	return collect[Peer](ctx, s, `SELECT `+strings.NewReplacer(", up, since,", ", was AS up, coalesce(at, since) AS since,", "kept_since", "NULL::timestamptz AS kept_since", "live_copies", "CASE WHEN was THEN 1 ELSE 0 END::bigint AS live_copies").Replace(peerColumns)+` FROM (
 		  SELECT p.*, e.ts AS at, coalesce(e.up, p.up) AS was FROM peer_views p LEFT JOIN LATERAL (
 		    SELECT ts, up FROM peer_events e WHERE e.collector = p.collector AND e.peer_id = p.id AND ts <= $1 ORDER BY ts DESC LIMIT 1) e ON true
 		  WHERE e.ts IS NOT NULL OR p.since <= $1) p
@@ -440,13 +445,15 @@ func (s *Store) RoutersAt(ctx context.Context, location string) ([]string, error
 // PeerUp records a new session. Replays of older sessions are ignored.
 func (s *Store) PeerUp(ctx context.Context, p *Peer) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, vrf_name, description, software, up, since, session_id)
-			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, $18, $19, $20, true, $13, $14)
+		if _, err := tx.Exec(ctx, `INSERT INTO peers (collector, id, source, router, router_name, reported_name, address, asn, local_asn, bgp_id, vrf_rd, rib, families, addresses, given_location, location, view, vrf_name, description, software, up, since, session_id, table_id, table_session)
+			VALUES ($1, $2, $3, $4, `+named("$4", "$5")+`, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($15::text[], '{}'), $16, `+placed("$16", "$4")+`, $17, $18, $19, $20, true, $13, $14, $21, $14)
 			ON CONFLICT (collector, id) DO UPDATE SET router_name = excluded.router_name, reported_name = excluded.reported_name, asn = excluded.asn, local_asn = excluded.local_asn,
 			  bgp_id = excluded.bgp_id, families = excluded.families, addresses = excluded.addresses, given_location = excluded.given_location, location = excluded.location, view = excluded.view, vrf_name = excluded.vrf_name, description = excluded.description, software = excluded.software, up = true, since = excluded.since, session_id = excluded.session_id,
-			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up
+			  down_reason = '', synced = false, leftover = peers.leftover OR peers.up OR peers.held_since IS NOT NULL,
+			  table_id = excluded.table_id, table_session = excluded.table_session, held_since = NULL, withdrawn_at = NULL,
+			  renew = peers.renew AND excluded.table_id != excluded.session_id
 			WHERE peers.session_id < excluded.session_id`,
-			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view(), p.VRFName, p.Description, p.Software); err != nil {
+			p.Collector, p.ID, p.Source, p.Router, p.RouterName, p.Address, p.ASN, p.LocalASN, p.BGPID, p.VRFRD, p.RIB, p.Families, p.Since, p.SessionID, p.Addresses, p.Location, p.view(), p.VRFName, p.Description, p.Software, cmp.Or(p.TableID, p.SessionID)); err != nil {
 			return wrap("record peer", err)
 		}
 		return peerEvent(ctx, tx, p, true, p.Since, "")
@@ -472,12 +479,13 @@ func (s *Store) PeerDown(ctx context.Context, p *Peer, at time.Time, reason stri
 
 // RemovePeers forgets sessions of a router that are down: one, or without an ID
 // all of them. A session whose routes are still being withdrawn stays, because
-// that needs to know whether another collector sees them. It returns how many
+// that needs to know whether another collector sees them. So does one whose
+// routes are kept: its collector may go on with them any moment. It returns how many
 // are gone. One that the router reports again comes back.
 func (s *Store) RemovePeers(ctx context.Context, router, collector, id, by string) (int, error) {
 	var gone []Copy
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `DELETE FROM peers p WHERE router_name = $1 AND NOT up AND ($3 = '' OR (collector = $2 AND id = $3))
+		rows, err := tx.Query(ctx, `DELETE FROM peers p WHERE router_name = $1 AND NOT up AND ($3 = '' OR (collector = $2 AND id = $3)) AND NOT `+kept+`
 			AND NOT EXISTS (SELECT 1 FROM sweeps w WHERE w.collector = p.collector AND w.peer_id = p.id) RETURNING collector, id`, router, collector, id)
 		if err != nil {
 			return wrap("remove sessions", err)
@@ -558,7 +566,7 @@ func (s *Store) Stale(ctx context.Context, grace time.Duration) (unsynced, orpha
 	if err != nil {
 		return nil, nil, err
 	}
-	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peer_views p WHERE up`+settled+` AND p.session_id < c.boot_id)`, grace)
+	orphaned, err = collect[Peer](ctx, s, `SELECT `+peerColumns+` FROM peer_views p WHERE (up OR kept_since IS NOT NULL)`+settled+` AND p.session_id < c.boot_id)`, grace)
 	return unsynced, orphaned, err
 }
 
@@ -596,8 +604,7 @@ func (s *Store) QueueSweep(ctx context.Context, w *Sweep, ifLeft bool) error {
 // Sweeps returns what to withdraw, oldest first.
 func (s *Store) Sweeps(ctx context.Context, limit int) ([]Sweep, error) {
 	return collect[Sweep](ctx, s, `WITH w AS (SELECT * FROM sweeps ORDER BY seq LIMIT $1),
-		v AS (SELECT collector, id, speaker != collector OR (NOT up AND live_copies > 0) AS covered FROM peer_views
-		      WHERE view IN (SELECT p.view FROM peers p JOIN w ON p.collector = w.collector AND p.id = w.peer_id))
+		v AS (`+covering("w")+`)
 		SELECT w.*, coalesce(v.covered, false) AS covered,
 		  (SELECT min(stored_at) FROM peer_events e WHERE e.collector = w.collector AND e.peer_id = w.peer_id AND NOT up
 		     AND (stored_at > now() - interval '2 days' OR ts = (SELECT max(ts) FROM peer_events e WHERE e.collector = w.collector AND e.peer_id = w.peer_id AND NOT up))) AS lost_at

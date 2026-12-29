@@ -4233,6 +4233,11 @@ export interface components {
              * @description Times the session has gone down
              */
             flaps: number;
+            /**
+             * Format: date-time
+             * @description The session is down since then, and its last known routes are kept in case the router returns soon
+             */
+            held_since?: string;
             id: string;
             /**
              * Format: int64
