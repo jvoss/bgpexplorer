@@ -166,13 +166,19 @@ func freePort(t *testing.T) int {
 
 func (s *stack) router(addr net.Addr) *testbgp.Peer {
 	s.t.Helper()
+	return testbgp.Start(s.t, s.to(addr))
+}
+
+// to is how the router connects to a collector.
+func (s *stack) to(addr net.Addr) testbgp.Options {
+	s.t.Helper()
 	var fams []bgp.Family
 	for _, n := range bgpdecode.AllFamilies() {
 		f, err := bgpdecode.ParseFamily(n)
 		require.NoError(s.t, err)
 		fams = append(fams, f)
 	}
-	return testbgp.Start(s.t, testbgp.Options{ASN: 65000, CollectorASN: 65000, RouterID: "10.255.0.1", LocalAddress: "127.0.0.71", Collector: addr, Families: fams})
+	return testbgp.Options{ASN: 65000, CollectorASN: 65000, RouterID: "10.255.0.1", LocalAddress: "127.0.0.71", Collector: addr, Families: fams}
 }
 
 func (s *stack) live() []routestore.Route {

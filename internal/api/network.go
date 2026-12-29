@@ -123,7 +123,7 @@ func (s *Server) removePeers(ctx context.Context, in *struct {
 		return nil, s.failure(ctx, err)
 	}
 	if n == 0 {
-		return nil, huma.Error409Conflict("Nothing to remove. The session is up or already gone, or its routes are still being withdrawn. Try again in a minute.")
+		return nil, huma.Error409Conflict("Nothing to remove. The session is up or already gone, or its routes are not withdrawn yet. Try again in a few minutes.")
 	}
 	s.audit(ctx, "session.remove", in.Router, map[string]any{"collector": in.Collector, "id": in.ID, "sessions": n})
 	return &out[removed]{removed{n}}, nil

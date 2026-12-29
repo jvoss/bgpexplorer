@@ -4106,6 +4106,10 @@ components:
           description: Times the session has gone down
           format: int64
           type: integer
+        held_since:
+          description: The session is down since then, and its last known routes are kept in case the router returns soon
+          format: date-time
+          type: string
         id:
           type: string
         live_copies:

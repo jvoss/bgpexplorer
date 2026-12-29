@@ -112,7 +112,7 @@ func (s *Server) removeReported(ctx context.Context, in *struct {
 		return nil, s.failure(ctx, err)
 	}
 	if n == 0 {
-		return nil, huma.Error409Conflict("Nothing to remove. The routers still report this VRF, or its routes are still being withdrawn. Try again in a minute.")
+		return nil, huma.Error409Conflict("Nothing to remove. The routers still report this VRF, or its routes are not withdrawn yet. Try again in a few minutes.")
 	}
 	s.audit(ctx, "reported-vrf.remove", in.Name, map[string]any{"sessions": n})
 	return &out[removed]{removed{n}}, nil

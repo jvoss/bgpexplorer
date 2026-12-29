@@ -118,12 +118,12 @@ func (s *Store) OpenToGuests(ctx context.Context, name string, open bool, by str
 
 // RemoveReported forgets a VRF on every router that does not report it any more,
 // and returns how many sessions went with it. Like in RemovePeers, one whose
-// routes are still being withdrawn stays. When no router is left, it is closed to
+// routes are kept or still being withdrawn stays. When no router is left, it is closed to
 // guests: another VRF may get the name later.
 func (s *Store) RemoveReported(ctx context.Context, name, by string) (int, error) {
 	var gone []Copy
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `DELETE FROM peers p WHERE NOT up AND (router_name, vrf_rd) IN (SELECT router_name, vrf_rd FROM `+reported+` WHERE lower(name) = lower($1) AND NOT up)
+		rows, err := tx.Query(ctx, `DELETE FROM peers p WHERE NOT up AND (router_name, vrf_rd) IN (SELECT router_name, vrf_rd FROM `+reported+` WHERE lower(name) = lower($1) AND NOT up) AND NOT `+kept+`
 			AND NOT EXISTS (SELECT 1 FROM sweeps w WHERE w.collector = p.collector AND w.peer_id = p.id) RETURNING collector, id`, name)
 		if err != nil {
 			return wrap("remove VRF", err)

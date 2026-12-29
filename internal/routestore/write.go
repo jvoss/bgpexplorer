@@ -1,6 +1,7 @@
 package routestore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,7 +90,7 @@ func row(collector string, r *pb.Route, p *pb.Peer, a *pb.Attributes) []any {
 	}
 	e := r.GetEvpn()
 	return []any{
-		r.GetSeq(), flag(r.GetWithdrawn()), p.GetSessionId(), collector, p.GetSource(), p.GetRouter(), p.GetRouterName(),
+		r.GetSeq(), flag(r.GetWithdrawn()), cmp.Or(p.GetTableId(), p.GetSessionId()), collector, p.GetSource(), p.GetRouter(), p.GetRouterName(),
 		p.GetId(), p.GetAddress(), p.GetAsn(), p.GetDistinguisher(), p.GetRib(), r.GetFamily(), addr,
 		uint8(r.GetPrefixLen()), //nolint:gosec // 0..128
 		r.GetNlri(), r.GetRd(), r.GetPathId(),
