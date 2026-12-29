@@ -106,6 +106,14 @@ func (s *Server) config(ctx context.Context, id string) (*pb.Config, error) {
 	if s.hold != nil {
 		_, _ = fmt.Fprintln(h, "hold", *s.hold)
 	}
+	renew, err := s.meta.Renewals(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range renew {
+		_, _ = fmt.Fprintln(h, "renew", r.PeerID, r.TableID)
+		c.Renew = append(c.Renew, r.PeerID)
+	}
 	for i := range ns {
 		n := &ns[i]
 		_, _ = fmt.Fprintln(h, "neighbor", n.ID, n.UpdatedAt.UnixMicro())

@@ -192,6 +192,7 @@ grow with the tables. The most useful ones:
 | `bgpx_sessions` | Router sessions by state |
 | `bgpx_routes`, `bgpx_destinations` | Table sizes by family |
 | `bgpx_ingest_lag_seconds` | How far the server is behind the collectors |
+| `bgpx_table_mismatches_total` | Tables that went on after a short session drop and turned out not to match what the collector has. It should stay at 0. The next drop sends such a table again |
 | `bgpx_history_bytes`, `bgpx_history_oldest_timestamp_seconds` | Space and reach of the time machine |
 | `bgpx_open_anomalies` | Open anomalies by severity |
 | `bgpx_alert_deliveries_total` | Alerts sent and failed |

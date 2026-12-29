@@ -91,3 +91,33 @@ func covering(of string) string {
 	return `SELECT collector, id, speaker != collector OR (NOT up AND live_copies > 0) AS covered FROM peer_views
 		WHERE view IN (SELECT p.view FROM peers p JOIN ` + of + ` ON p.collector = ` + of + `.collector AND p.id = ` + of + `.peer_id)`
 }
+
+// Unchecked returns peers whose present session goes on with an earlier table,
+// and whose table nobody has counted since. It leaves out those of which routes
+// are still being withdrawn.
+func (s *Store) Unchecked(ctx context.Context, limit int) ([]Peer, error) {
+	// Collectors say every 30 seconds how large their tables are.
+	return collect[Peer](ctx, s, "SELECT "+peerColumns+` FROM peer_views p WHERE up AND synced AND since < now() - interval '1 minute'
+		AND current_table != session_id AND checked_session IS DISTINCT FROM session_id
+		AND NOT EXISTS (SELECT 1 FROM missing_routes m WHERE m.collector = p.collector AND m.peer_id = p.id)
+		AND NOT EXISTS (SELECT 1 FROM sweeps w WHERE w.collector = p.collector AND w.peer_id = p.id) ORDER BY since LIMIT $1`, limit)
+}
+
+// TableChecked notes that the table of a session was counted, and with renew
+// that the next session must not go on with it.
+func (s *Store) TableChecked(ctx context.Context, p *Peer, renew bool) error {
+	_, err := s.pool.Exec(ctx, "UPDATE peers SET checked_session = session_id, renew = renew OR $4 WHERE collector = $1 AND id = $2 AND session_id = $3",
+		p.Collector, p.ID, p.SessionID, renew)
+	return wrap("record check of a table", err)
+}
+
+// Renewal is a table that must not go on in another session.
+type Renewal struct {
+	PeerID  string `db:"id"`
+	TableID int64  `db:"table_id"`
+}
+
+// Renewals lists those of a collector.
+func (s *Store) Renewals(ctx context.Context, collector string) ([]Renewal, error) {
+	return collect[Renewal](ctx, s, "SELECT id, table_id FROM peers WHERE collector = $1 AND renew AND table_session = session_id ORDER BY id", collector)
+}

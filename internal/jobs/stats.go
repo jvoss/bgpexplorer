@@ -17,6 +17,7 @@ import (
 type Stats struct {
 	leader, vrfs, roas, historyBytes, historyEvents, historyOldest prometheus.Gauge
 	routes, destinations, sessions, collectors, connected, open    *prometheus.GaugeVec
+	mismatches                                                     prometheus.Counter
 }
 
 // NewStats registers the gauges.
@@ -31,7 +32,11 @@ func NewStats(reg prometheus.Registerer) *Stats {
 		reg.MustRegister(g)
 		return g
 	}
+	mismatches := prometheus.NewCounter(prometheus.CounterOpts{Namespace: "bgpx", Name: "table_mismatches_total",
+		Help: "Tables that went on after a short break and did not have the routes that the collector has."})
+	reg.MustRegister(mismatches)
 	return &Stats{
+		mismatches:    mismatches,
 		leader:        one("leader", "1 in the replica that runs the periodic jobs. Only that one reports the network."),
 		vrfs:          one("vrfs", "VRFs in the catalog."),
 		roas:          one("rpki_roas", "Route origin authorizations loaded."),
