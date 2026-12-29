@@ -112,7 +112,7 @@ type Pipeline struct {
 	lastTS  uint64
 	size    int
 	floor   uint64 // No session may start before.
-	muted   bool
+	muted   atomic.Bool
 }
 
 var (
@@ -491,18 +491,14 @@ func contentHash(r *pb.Route, a *pb.Attributes) uint64 {
 	return h
 }
 
-// Mute ships what is pending and ignores everything after it.
-func (p *Pipeline) Mute() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.flushLocked()
-	p.muted = true
-}
+// Mute ignores everything from now on. It never waits. What is pending still
+// goes with the next Flush.
+func (p *Pipeline) Mute() { p.muted.Store(true) }
 
 func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Route) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.muted {
+	if p.muted.Load() {
 		return
 	}
 	if len(p.batch.GetRoutes())+len(routes) > maxBatchRoutes || p.size > maxBatchBytes {
@@ -540,7 +536,7 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 func (p *Pipeline) control(c *pb.Control) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.muted {
+	if p.muted.Load() {
 		return
 	}
 	c.Seq = p.tick()

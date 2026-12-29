@@ -187,23 +187,27 @@ func (c *Collector) Run(ctx context.Context) error {
 		defer close(flushed)
 		c.pipeline.Run(stopFlush)
 	}()
+	// Sessions end only after the pipeline is mute. A restart of the collector
+	// says nothing about the network, and must not be recorded as a mass
+	// withdrawal. The server drops what does not come back.
+	sessions, end := context.WithCancel(context.WithoutCancel(ctx))
+	defer end()
 	muted := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		defer close(muted)
-		// A restart of the collector says nothing about the network. Muting
-		// the pipeline first keeps session teardown from being recorded as a
-		// mass withdrawal; the server drops what does not come back.
-		// Closing the spool first frees a writer that waits for space while it
-		// holds the pipeline's lock.
-		c.spool.Close()
 		c.pipeline.Mute()
+		end()
+		// This frees a writer that waits for space while it holds the
+		// pipeline's lock, which Flush needs. It can take long on a slow disk.
+		c.spool.Close()
+		c.pipeline.Flush()
 	})
 	if c.speaker != nil {
-		g.Go(func() error { return c.serve(ctx, "BGP", c.speaker.Listen, c.speaker.Serve) })
+		g.Go(func() error { return c.serve(sessions, "BGP", c.speaker.Listen, c.speaker.Serve) })
 	}
 	if c.station != nil {
 		g.Go(func() error {
-			return c.serve(ctx, "BMP", func(ctx context.Context) error { return c.station.Listen(ctx, c.bmpListen...) }, c.station.Serve)
+			return c.serve(sessions, "BMP", func(ctx context.Context) error { return c.station.Listen(ctx, c.bmpListen...) }, c.station.Serve)
 		})
 	}
 	g.Go(func() error { return c.uplink.Run(ctx) })
