@@ -28,7 +28,8 @@ func (s *Store) PeerKept(ctx context.Context, p *Peer, at time.Time, reason stri
 // TableLost records that the routes of a session are not kept any longer.
 // Whoever calls it queues a sweep first.
 func (s *Store) TableLost(ctx context.Context, p *Peer) error {
-	_, err := s.pool.Exec(ctx, "UPDATE peers SET held_since = NULL, leftover = false WHERE collector = $1 AND id = $2 AND session_id = $3 AND "+kept, p.Collector, p.ID, p.SessionID)
+	// The sweep sets the time once more when it is done.
+	_, err := s.pool.Exec(ctx, "UPDATE peers SET held_since = NULL, withdrawn_at = now(), leftover = false WHERE collector = $1 AND id = $2 AND session_id = $3 AND "+kept, p.Collector, p.ID, p.SessionID)
 	return wrap("record lost table", err)
 }
 
