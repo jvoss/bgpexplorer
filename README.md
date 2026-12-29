@@ -227,4 +227,4 @@ until the server has stored them, so an outage of the server loses nothing.
 ## Contributing and license
 
 Reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says
-how to start. bgpexplorer is open source under the [Apache License 2.0](LICENSE).
+how to start. BGP Explorer is open source under the [Apache License 2.0](LICENSE).
