@@ -15,6 +15,7 @@ ALTER TABLE peers
     -- The session during which the routes of its table were last counted.
     ADD COLUMN checked_session bigint;
 CREATE INDEX peers_renew ON peers (collector) WHERE renew;
+CREATE INDEX peers_held ON peers (collector, id) WHERE held_since IS NOT NULL;
 
 DROP VIEW peer_views;
 CREATE VIEW peer_views AS

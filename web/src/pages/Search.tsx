@@ -13,7 +13,7 @@ import { HELP } from "../lib/terms";
 import { Filters } from "../ui/Filters";
 import { PathCell } from "../ui/PathCell";
 import { RoutePanel, WIDE } from "../ui/RoutePanel";
-import { Changed, RouteLink } from "../ui/route";
+import { Changed, LastKnown, RouteLink } from "../ui/route";
 import { Choice, type Column, ColumnMenu, Empty, Load, Table } from "../ui/base";
 import { Icon } from "../ui/Icon";
 import { TableTag } from "../ui/TableTag";
@@ -197,7 +197,15 @@ function List<T extends Listed>({
 
 const destinationId = (d: Destination) => `${d.family}|${d.rd ?? ""}|${d.nlri}`;
 const destinationColumns = (at?: string, router?: string, choose?: (d: Destination) => void): Column<Destination>[] => [
-  { head: "Destination", cell: (d) => <RouteLink route={d} at={at} /> },
+  {
+    head: "Destination",
+    cell: (d) => (
+      <>
+        <RouteLink route={d} at={at} />
+        <LastKnown of={d} />
+      </>
+    ),
+  },
   { head: "Routing table", cell: (d) => <TableTag of={d} /> },
   {
     head: "AS path",
@@ -221,7 +229,15 @@ const destinationColumns = (at?: string, router?: string, choose?: (d: Destinati
 const DESTINATIONS = ["Destinations", destinationColumns] as const;
 
 const pathColumns = (at?: string): Column<ListedRoute>[] => [
-  { head: "Destination", cell: (r) => <RouteLink route={r} at={at} /> },
+  {
+    head: "Destination",
+    cell: (r) => (
+      <>
+        <RouteLink route={r} at={at} />
+        <LastKnown of={r} />
+      </>
+    ),
+  },
   { head: "Routing table", cell: (r) => <TableTag of={r} /> },
   { head: "AS path", cell: (r) => <PathCell path={r.as_path} /> },
   { head: "Next hop", cell: (r) => <span className="addr">{r.next_hop}</span> },

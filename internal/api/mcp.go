@@ -169,11 +169,12 @@ type briefPath struct {
 	Routers          int               `json:"routers,omitempty"`
 	Used             bool              `json:"used,omitempty"`
 	Reason           string            `json:"why_not,omitempty"`
+	LastKnown        *time.Time        `json:"last_known_since,omitempty"` // Its session is down since then.
 }
 
 func brief(r *routestore.Route) briefPath {
 	return briefPath{Destination: r.NLRI, RD: r.RD, ASPath: r.ASPath, NextHop: r.NextHop, From: r.PeerAddr, LocalPref: r.LocalPref, MED: r.MED, Communities: r.Communities,
-		LargeCommunities: r.LargeCommunities, Meanings: r.Meanings, RouteTargets: r.RouteTargets, Labels: r.Labels, ChangedAt: r.ChangedAt.UTC().Format(time.RFC3339)}
+		LargeCommunities: r.LargeCommunities, Meanings: r.Meanings, RouteTargets: r.RouteTargets, Labels: r.Labels, ChangedAt: r.ChangedAt.UTC().Format(time.RFC3339), LastKnown: r.LastKnownSince}
 }
 
 func (a *agent) lookupRoute(ctx context.Context, in *mcpDestination) (any, error) {

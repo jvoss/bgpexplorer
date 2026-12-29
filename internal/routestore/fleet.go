@@ -23,12 +23,16 @@ type DestinationSummary struct {
 	OriginASNs []uint32   `ch:"origins" json:"origin_asns"`
 	RTs        []string   `ch:"rts" json:"route_targets"`
 	// Targets are those that can put it into a VRF, not only the first ones.
-	Targets     []string  `ch:"vpn_rts" json:"-"`
-	Global      bool      `ch:"in_global" json:"global" doc:"Whether some router has it in the global table"`
-	PeerRDs     []string  `ch:"peer_rds" json:"peer_rds" doc:"Distinguishers of VRFs that routers report over BMP and that have it, at most three"`
-	Reported    []string  `ch:"reported" json:"-"` // Router and distinguisher of some of these VRFs.
-	NextHopList []string  `ch:"hops" json:"next_hops" doc:"The first next hops, at most three"`
-	ChangedAt   time.Time `ch:"last_change" json:"changed_at"`
+	Targets  []string `ch:"vpn_rts" json:"-"`
+	Global   bool     `ch:"in_global" json:"global" doc:"Whether some router has it in the global table"`
+	PeerRDs  []string `ch:"peer_rds" json:"peer_rds" doc:"Distinguishers of VRFs that routers report over BMP and that have it, at most three"`
+	Reported []string `ch:"reported" json:"-"` // Router and distinguisher of some of these VRFs.
+	// Away has collector and peer of some of the views, if none but those of the
+	// filter has the destination.
+	Away           []string   `ch:"away" json:"-"`
+	LastKnownSince *time.Time `ch:"-" json:"last_known_since,omitempty" doc:"The sessions with all routers that have it are down, the last one since then. This is what was last known"`
+	NextHopList    []string   `ch:"hops" json:"next_hops" doc:"The first next hops, at most three"`
+	ChangedAt      time.Time  `ch:"last_change" json:"changed_at"`
 }
 
 // ownTable tells the VRFs that routers report from each other and from the
@@ -63,7 +67,12 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 	if err != nil {
 		return nil, "", err
 	}
-	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at, peer_rd, rib, source, "+pathColumns)
+	own, away := "", "emptyArrayString()"
+	if len(f.Away) > 0 {
+		own = ", collector, peer_id"
+		away = "if(countIf(" + among(q, f.Away) + ") = count(), groupUniqArray(1000)(concat(toString(collector), '\n', toString(peer_id))), emptyArrayString())"
+	}
+	wide, err := s.state(ctx, q, f, groupKey+", router_name, next_hop, as_path, origin_as, route_targets, changed_at, peer_rd, rib, source, "+pathColumns+own)
 	if err != nil {
 		return nil, "", err
 	}
@@ -79,10 +88,10 @@ func (s *Store) Destinations(ctx context.Context, f *Filter, after string, limit
 		countIf(rd = '' AND peer_rd = '') > 0 AS in_global,
 		arraySort(groupUniqArrayIf(3)(peer_rd, peer_rd != '')) AS peer_rds,
 		groupUniqArrayIf(1000)(concat(toString(router_name), '\n', toString(peer_rd)), peer_rd != '') AS reported, arraySort(groupUniqArrayIf(3)(next_hop, next_hop != '')) AS hops,
-		uniqExactIf(%[4]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used
+		uniqExactIf(%[4]s, rib = 'loc-rib' OR (source = 'bgp' AND NOT decides AND offers = 1)) AS used, %[5]s AS away
 		FROM (SELECT *, max(rib = 'loc-rib') OVER (PARTITION BY %[1]s, router_name) AS decides,
 			uniqExactIf((%[4]s, next_hop), source = 'bgp') OVER (PARTITION BY %[1]s, router_name) AS offers FROM (%[2]s) WHERE (%[1]s) IN (%[3]s))
-		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, pick, pathHash)
+		GROUP BY %[1]s ORDER BY %[1]s`, groupKey, wide, pick, pathHash, away)
 	rows, err := fetch[DestinationSummary](ctx, s, sql, q)
 	if err != nil {
 		return nil, "", err

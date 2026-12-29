@@ -125,3 +125,21 @@ type Renewal struct {
 func (s *Store) Renewals(ctx context.Context, collector string) ([]Renewal, error) {
 	return collect[Renewal](ctx, s, "SELECT id, table_id FROM peers WHERE collector = $1 AND renew AND table_session = session_id ORDER BY id", collector)
 }
+
+// Kept is a session that is down while its routes stay.
+type Kept struct {
+	Copy
+	Since time.Time `db:"since"`
+}
+
+// KeptAt lists them, now or at a time in the past. Of the past it also names
+// sessions whose routes went at once.
+func (s *Store) KeptAt(ctx context.Context, at time.Time) ([]Kept, error) {
+	if at.IsZero() {
+		return collect[Kept](ctx, s, "SELECT collector, id, held_since AS since FROM peers WHERE held_since IS NOT NULL AND "+kept)
+	}
+	// Routes are kept for an hour at most.
+	return collect[Kept](ctx, s, `SELECT collector, peer_id AS id, ts AS since FROM (
+		SELECT DISTINCT ON (collector, peer_id) collector, peer_id, ts, up FROM peer_events
+		WHERE ts <= $1 AND ts > $1 - interval '2 hours' ORDER BY collector, peer_id, ts DESC) e WHERE NOT up`, at)
+}

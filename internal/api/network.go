@@ -36,8 +36,10 @@ func (s *Server) registerNetwork(api huma.API) {
 // PeerInfo is a peer with its live route counts.
 type PeerInfo struct {
 	metastore.Peer
-	Routes  map[string]uint64 `json:"routes" doc:"Live routes by address family"`
-	Counted *Counted          `json:"counted,omitempty" doc:"What the router last counted itself, if it sends statistics over BMP. Only with router"`
+	Routes map[string]uint64 `json:"routes" doc:"Live routes by address family"`
+	// HeldUntil belongs to HeldSince.
+	HeldUntil *time.Time `json:"held_until,omitempty" doc:"When its last known routes are withdrawn unless it is back"`
+	Counted   *Counted   `json:"counted,omitempty" doc:"What the router last counted itself, if it sends statistics over BMP. Only with router"`
 }
 
 // Counted is what a router counted itself about one session.
@@ -69,6 +71,10 @@ func (s *Server) peers(ctx context.Context, in *struct {
 	index := map[[2]string]int{}
 	for i := range ps {
 		infos[i] = PeerInfo{Peer: ps[i], Routes: map[string]uint64{}}
+		if since := ps[i].HeldSince; since != nil {
+			until := since.Add(s.cfg.HoldRoutes)
+			infos[i].HeldUntil = &until
+		}
 		index[[2]string{ps[i].Collector, ps[i].ID}] = i
 	}
 	for _, c := range counts {

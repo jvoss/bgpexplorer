@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, client, type Peer, type PeerEvent, query } from "../../lib/api";
 import { familyName, RIBS } from "../../lib/bgp";
-import { count, plural, stamp } from "../../lib/format";
+import { count, plural, since, stamp } from "../../lib/format";
 import { useServerPages } from "../../lib/rows";
 import { useCan } from "../../lib/session";
 import { useSettled } from "../../lib/settled";
@@ -104,6 +104,12 @@ function SessionTable({ of, rows, onRemove }: { of: string; rows: Peer[]; onRemo
               <>
                 <Status tone="critical">Down</Status>
                 {p.down_reason !== undefined && <div className="hint">{p.down_reason}</div>}
+                {p.held_since !== undefined && p.held_until !== undefined && (
+                  <div className="hint">
+                    Down since {since(p.held_since)}. Its routes stay until {since(p.held_until)}, in case it comes
+                    back.
+                  </div>
+                )}
               </>
             ),
         },

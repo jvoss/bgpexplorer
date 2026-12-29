@@ -5,7 +5,7 @@ import { call, client, query, type Route, type Summary, type View } from "../lib
 import { useState } from "react";
 import { useASLabels } from "../lib/asnames";
 import { BASIS, follow } from "../lib/bgp";
-import { ago } from "../lib/format";
+import { ago, since, stamp } from "../lib/format";
 import { timed } from "../lib/live";
 import { useAccess } from "../lib/session";
 import { fields } from "../lib/versions";
@@ -108,7 +108,7 @@ export function Inspector({
                 <Copy text={() => showBGP(v, at)}>Copy text</Copy>
               </>
             ) : (
-              <Decision view={v} now={current} whole={whole} onSelect={onSelect} />
+              <Decision view={v} past={at !== undefined} now={current} whole={whole} onSelect={onSelect} />
             )}
           </>
         )}
@@ -148,14 +148,30 @@ function Since({ then, now }: { then: Route | undefined; now: Route | undefined 
   );
 }
 
+function Down({ since: at, past }: { since: string | undefined; past: boolean }) {
+  return (
+    <Notice tone="warning">
+      {past ? (
+        `The session with this router was down at this time.${at === undefined ? "" : " These are its last known routes."}`
+      ) : at === undefined ? (
+        "The session with this router is down. This is the last known state."
+      ) : (
+        <span title={stamp(at)}>Last known, session down since {since(at)}</span>
+      )}
+    </Notice>
+  );
+}
+
 interface DecisionProps {
   view: View;
+  /** Whether the page shows a moment in the past. */
+  past: boolean;
   now: View | undefined;
   whole: boolean;
   onSelect: ((router: string) => void) | undefined;
 }
 
-function Decision({ view, now, whole, onSelect }: DecisionProps) {
+function Decision({ view, past, now, whole, onSelect }: DecisionProps) {
   const { full } = useAccess();
   const route = view.selected[0];
   const as = useASLabels([view.exit.neighbor_as ?? 0]);
@@ -164,7 +180,7 @@ function Decision({ view, now, whole, onSelect }: DecisionProps) {
   const received = view.candidates.length > 1 || view.candidates.some((c) => c.route.source === "bmp");
   return (
     <>
-      {!view.up && <Notice tone="warning">The session with this router is down. This is the last known state.</Notice>}
+      {!view.up && <Down since={route?.last_known_since} past={past} />}
       {now !== undefined && <Since then={route} now={now.selected[0]} />}
       {full && route !== undefined && (
         <Link

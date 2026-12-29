@@ -94,3 +94,31 @@ func TestRowsBelongToTheirTable(t *testing.T) {
 		assert.Equal(t, peerA.GetSessionId(), r.SessionID)
 	}
 }
+
+// Destinations names the views of a destination only if all of them are away.
+func TestDestinationsOfAwayViews(t *testing.T) {
+	s := testdb.Routes(t)
+	at := time.Now().Add(-time.Hour)
+	f := &testdb.Feed{T: t, Store: s}
+	for id, nlris := range map[string][]string{"p1": {"20.1.0.0/16", "20.2.0.0/16"}, "p2": {"20.1.0.0/16", "20.3.0.0/16"}} {
+		f.Peer = &pb.Peer{Id: id, RouterName: id, SessionId: 1}
+		for _, n := range nlris {
+			f.Announce(at, "ipv4-unicast", "", n)
+		}
+	}
+	look := func(f *routestore.Filter) map[string]int {
+		ds, _, err := s.Destinations(t.Context(), f, "", 10)
+		require.NoError(t, err)
+		out := map[string]int{}
+		for i := range ds {
+			out[ds[i].NLRI] = len(ds[i].Away)
+		}
+		return out
+	}
+	p1, p2 := routestore.View{Collector: "col-1", PeerID: "p1"}, routestore.View{Collector: "col-1", PeerID: "p2"}
+	for _, when := range []time.Time{{}, time.Now().Add(-time.Minute)} {
+		assert.Equal(t, map[string]int{"20.1.0.0/16": 0, "20.2.0.0/16": 0, "20.3.0.0/16": 0}, look(&routestore.Filter{At: when}))
+		assert.Equal(t, map[string]int{"20.1.0.0/16": 0, "20.2.0.0/16": 1, "20.3.0.0/16": 0}, look(&routestore.Filter{At: when, Away: []routestore.View{p1}}))
+		assert.Equal(t, map[string]int{"20.1.0.0/16": 2, "20.2.0.0/16": 1, "20.3.0.0/16": 1}, look(&routestore.Filter{At: when, Away: []routestore.View{p1, p2}}))
+	}
+}

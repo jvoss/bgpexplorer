@@ -31,6 +31,12 @@ export function day(t: string | number | Date): string {
 
 export const stamp = (t: string | number | Date): string => `${day(t)} ${clock(t)} UTC`;
 
+/** When something began that may still go on: the time, and the day if that was not today. */
+export function since(t: string, now = Date.now()): string {
+  const time = clock(t).slice(0, 5);
+  return day(t) === day(now) ? time : `${day(t)} ${time}`;
+}
+
 export function ago(t: string | number | Date, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - new Date(t).getTime()) / 1000));
   return `${lasting(s * 1000)} ago`;
