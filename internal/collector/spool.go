@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ type Spool struct {
 	dir     string
 	limit   int64
 	metrics *Metrics
+	loss    func()
 
 	mu      sync.Mutex
 	entries []spoolEntry
@@ -221,6 +223,16 @@ func (s *Spool) isClosed() bool {
 	return s.closed
 }
 
+// OnLoss sets what is called when a batch that waited cannot be read any more.
+func (s *Spool) OnLoss(f func()) { s.loss = f }
+
+// has says whether a batch still waits.
+func (s *Spool) has(id BatchID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.entries, func(e spoolEntry) bool { return e.id == id })
+}
+
 // Next returns the first batch after the given one, waiting for it to exist.
 func (s *Spool) Next(ctx context.Context, after BatchID) (*pb.Batch, error) {
 	for {
@@ -241,6 +253,9 @@ func (s *Spool) Next(ctx context.Context, after BatchID) (*pb.Batch, error) {
 				_ = os.Rename(s.path(id), s.path(id)+".damaged")
 			}
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errDamaged) {
+				if s.loss != nil && s.has(id) { // It is not one that was stored meanwhile.
+					s.loss()
+				}
 				after = id
 				continue
 			}

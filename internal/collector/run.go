@@ -77,6 +77,7 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 		log.Warn("the clock is behind what this collector recorded before; check its time synchronization", "by", time.Duration(boot-now).String()) //nolint:gosec // years at most
 		c.pipeline.StartAt(boot)
 	}
+	c.spool.OnLoss(c.pipeline.Doubt)
 	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
 		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location, OwnSettings: c.file.alone()},
