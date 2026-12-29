@@ -70,7 +70,7 @@ func TestPipelineKeepsOnlyChanges(t *testing.T) {
 		assert.Greater(t, rs[i].GetSeq(), rs[i-1].GetSeq())
 	}
 	p.Mute()
-	p.PeerDown(pr, "teardown")
+	p.PeerDown(pr, "teardown", speaker.Gone)
 	_ = p.Update(pr, a, nlri("10.1.0.0/24"))
 	p.Flush()
 	assert.Len(t, s.routes(), 4, "nothing is recorded after muting")
@@ -396,7 +396,7 @@ func TestLateEndOfAnOldSession(t *testing.T) {
 	require.NoError(t, p.Update(now, attrs(1), nlri("10.0.0.0/24")))
 	require.Error(t, p.Update(old, attrs(2), nlri("10.0.0.0/24")), "the old connection has nothing to say")
 	p.EndOfRib(old, "ipv4-unicast")
-	p.PeerDown(old, "hold timer expired")
+	p.PeerDown(old, "hold timer expired", speaker.Gone)
 	require.NoError(t, p.Update(now, attrs(1), nlri("10.0.0.0/24")))
 	p.Flush()
 	assert.Len(t, s.routes(), 1, "the new session kept its state")
@@ -434,7 +434,7 @@ func TestTextFromRouters(t *testing.T) {
 		pr := &pb.Peer{Id: "p", Router: "10.0.0.1", RouterName: in, SessionId: 1}
 		p.PeerUp(pr)
 		assert.Equal(t, want, pr.GetRouterName())
-		p.PeerDown(pr, in)
+		p.PeerDown(pr, in, speaker.Gone)
 	}
 	for _, b := range s.batches {
 		_, err := proto.Marshal(b)
@@ -477,8 +477,8 @@ func TestRouterLimit(t *testing.T) {
 		require.NoError(t, add(strconv.Itoa(i), 0, 10))
 	}
 	require.ErrorIs(t, add("4", 0, 1), speaker.ErrMaxPrefixes)
-	p.PeerDown(&pb.Peer{Id: "4", Router: "r", SessionId: 1}, "")
-	p.PeerDown(&pb.Peer{Id: "0", Router: "r", SessionId: 1}, "")
+	p.PeerDown(&pb.Peer{Id: "4", Router: "r", SessionId: 1}, "", speaker.Gone)
+	p.PeerDown(&pb.Peer{Id: "0", Router: "r", SessionId: 1}, "", speaker.Gone)
 	assert.NoError(t, add("5", 0, 5), "there is room again")
 }
 
@@ -535,7 +535,7 @@ func TestSizesOfTablesAreReported(t *testing.T) {
 		return out
 	}
 	assert.Equal(t, map[string]uint64{"p1 ": 0, "p1 ipv4-unicast": 1, "p2 ": 0}, report())
-	p.PeerDown(pr, "gone")
+	p.PeerDown(pr, "gone", speaker.Gone)
 	assert.Equal(t, map[string]uint64{"p2 ": 0}, report())
 }
 

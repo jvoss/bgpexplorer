@@ -182,6 +182,7 @@ func TestReloadAndShutdown(t *testing.T) {
 	require.NoError(t, s.Reload([]speaker.Neighbor{neighbor(t, "127.0.0.15/32")}))
 	testbgp.Eventually(t, "session closed", func() bool { return len(rec.Reasons()) == 1 })
 	assert.Equal(t, "neighbor configuration changed", rec.Reasons()[0])
+	assert.Equal(t, speaker.Gone, rec.Ends()[0])
 }
 
 func TestMaxPrefixes(t *testing.T) {
@@ -194,6 +195,7 @@ func TestMaxPrefixes(t *testing.T) {
 	}
 	testbgp.Eventually(t, "session closed", func() bool { return len(rec.Reasons()) > 0 })
 	assert.Contains(t, rec.Reasons()[0], "maximum number of prefixes")
+	assert.Equal(t, speaker.Gone, rec.Ends()[0])
 }
 
 // raw is a hand-driven peer for cases a well-behaved daemon will not produce.
@@ -248,6 +250,30 @@ func (r raw) notification() *bgp.BGPNotification {
 func open(as uint16, hold uint16, id string, caps ...bgp.ParameterCapabilityInterface) *bgp.BGPMessage {
 	return testbgp.Must(bgp.NewBGPOpenMessage(as, hold, netip.MustParseAddr(id),
 		[]bgp.OptionParameterInterface{bgp.NewOptionParameterCapability(caps)}))
+}
+
+// The router says that the session is over, not that its routes are gone.
+func TestNobodyKnowsWhatBecameOfTheRoutes(t *testing.T) {
+	bye := func(code uint8) func(raw) {
+		return func(r raw) { r.send(bgp.NewBGPNotificationMessage(bgp.BGP_ERROR_CEASE, code, nil)) }
+	}
+	for name, end := range map[string]func(raw){
+		"closed":        func(r raw) { _ = r.c.Close() },
+		"shut down":     bye(bgp.BGP_ERROR_SUB_ADMINISTRATIVE_SHUTDOWN),
+		"removed there": bye(bgp.BGP_ERROR_SUB_PEER_DECONFIGURED),
+		"hold time":     func(raw) {},
+		"nonsense":      func(r raw) { r.send(open(asn, 90, "10.0.0.1")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &testbgp.Recorder{}
+			r := dial(t, start(t, rec, neighbor(t, "127.0.0.43/32")), "127.0.0.43")
+			r.establish(3)
+			testbgp.Eventually(t, "session", func() bool { return len(rec.Ups()) == 1 })
+			end(r)
+			testbgp.Eventually(t, "its end", func() bool { return len(rec.Ends()) == 1 })
+			assert.Equal(t, speaker.Broken, rec.Ends()[0], rec.Reasons()[0])
+		})
+	}
 }
 
 func TestOpenIsRefused(t *testing.T) {
@@ -515,6 +541,7 @@ func TestAFaultCostsOneSession(t *testing.T) {
 	bad.send(bgp.NewBGPUpdateMessage(nil, nil, nil))
 	testbgp.Eventually(t, "one ends", func() bool { return len(rec.Reasons()) == 1 })
 	assert.Contains(t, rec.Reasons()[0], "internal error")
+	assert.Equal(t, speaker.Broken, rec.Ends()[0])
 }
 
 // A reload, which every new connection to the server brings, must not make the

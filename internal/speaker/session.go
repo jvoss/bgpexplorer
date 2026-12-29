@@ -54,6 +54,7 @@ type session struct {
 	hold      time.Duration
 	began     time.Time
 	overLimit bool
+	unwanted  atomic.Bool // The settings do not have it any more.
 	malformed uint
 	opt       bgp.MarshallingOption
 	peer      *pb.Peer
@@ -115,12 +116,15 @@ func (s *session) run() {
 	s.overLimit = errors.Is(err, ErrMaxPrefixes)
 	s.fail(err)
 
-	reason := err.Error()
+	reason, end := err.Error(), Broken
+	if s.overLimit || s.unwanted.Load() {
+		end = Gone
+	}
 	if v, ok := s.stopReason.Load().(string); ok {
 		reason = v
 	}
 	s.log.Warn("session closed", "reason", reason)
-	s.handler.PeerDown(s.peer, reason)
+	s.handler.PeerDown(s.peer, reason, end)
 }
 
 // fail tells the peer why the session is ending, when there is a reason the

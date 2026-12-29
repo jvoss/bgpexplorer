@@ -251,7 +251,7 @@ func (p *Pipeline) Describe(source, router string, about speaker.About) {
 }
 
 // PeerDown discards a peer's state. The server withdraws its routes.
-func (p *Pipeline) PeerDown(peer *pb.Peer, reason string) {
+func (p *Pipeline) PeerDown(peer *pb.Peer, reason string, _ speaker.End) {
 	p.ribsMu.Lock()
 	rib := p.ribs[peer.GetId()]
 	if rib == nil || rib.session != peer.GetSessionId() {

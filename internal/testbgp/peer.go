@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
 
 // Peer is a real GoBGP daemon running in the test process.
@@ -125,6 +126,7 @@ type Recorder struct {
 
 	ups, downs []*pb.Peer
 	reasons    []string
+	ends       []speaker.End
 	routes     []Recorded
 	eors       []string
 	counts     []Counted
@@ -144,11 +146,12 @@ func (r *Recorder) PeerUp(p *pb.Peer) {
 }
 
 // PeerDown implements speaker.Handler.
-func (r *Recorder) PeerDown(p *pb.Peer, reason string) {
+func (r *Recorder) PeerDown(p *pb.Peer, reason string, end speaker.End) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.downs = append(r.downs, p)
 	r.reasons = append(r.reasons, reason)
+	r.ends = append(r.ends, end)
 }
 
 // Update implements speaker.Handler.
@@ -197,6 +200,13 @@ func (r *Recorder) Reasons() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.reasons...)
+}
+
+// Ends returns what is known about the routes of the peers that went down.
+func (r *Recorder) Ends() []speaker.End {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]speaker.End(nil), r.ends...)
 }
 
 // EORs returns the families whose End-of-RIB arrived.

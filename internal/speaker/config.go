@@ -115,12 +115,23 @@ func (n *Neighbor) about() *About {
 	return &About{Location: n.Location, Addresses: addressStrings(n.Addresses)}
 }
 
+// End says what is known about the routes of a session that ended.
+type End uint8
+
+const (
+	// Broken means that nobody knows. The router may be back soon with the same
+	// routes. That is also so when it said goodbye: a restart does.
+	Broken End = iota
+	// Gone means that the routes are gone, or not wanted any more.
+	Gone
+)
+
 // Handler receives session and route activity. Calls for one peer are
 // sequential; calls for different peers run concurrently. Blocking in a call
 // applies backpressure to that peer's TCP session.
 type Handler interface {
 	PeerUp(peer *pb.Peer)
-	PeerDown(peer *pb.Peer, reason string)
+	PeerDown(peer *pb.Peer, reason string, end End)
 	Update(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Route) error
 	EndOfRib(peer *pb.Peer, family string)
 }

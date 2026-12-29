@@ -14,6 +14,7 @@ import (
 
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
+	"github.com/jvoss/bgpexplorer/internal/speaker"
 )
 
 // deliver changes a route ten times a second, while each batch takes a while to
@@ -109,7 +110,7 @@ func TestAChangeAfterAQuietTimeGoesAtOnce(t *testing.T) {
 		assert.Equal(t, int64(1), sent(3*time.Second), "the next ones collect")
 		assert.Equal(t, int64(2), sent(2*time.Second))
 		require.NoError(t, p.Update(pr, attrs(1), nlri("10.0.2.0/24")))
-		p.PeerDown(pr, "hold timer expired")
+		p.PeerDown(pr, "hold timer expired", speaker.Gone)
 		assert.Equal(t, int64(3), sent(0), "a session that ends does not wait")
 		close(stop)
 		<-done
