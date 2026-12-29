@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -77,6 +78,46 @@ func TestKeeper(t *testing.T) {
 	after, err := s.Summary(ctx, summary.Sizes, new([]routestore.FamilyCount))
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+
+// Every insert makes files in the database, which costs the same for one row as
+// for a thousand.
+func TestOneRoundWritesOnce(t *testing.T) {
+	dsn, ctx := testdb.RoutesDSN(t), t.Context()
+	s, err := routestore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+	require.NoError(t, s.Migrate(ctx, routestore.Retention{Days: 30, DailySnapshots: 7, StatsDays: 60}))
+	opts, err := clickhouse.ParseDSN(dsn)
+	require.NoError(t, err)
+	conn, err := clickhouse.Open(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	k := &summary.Keeper{Routes: s,
+		Views: func(context.Context) ([]routestore.View, error) { return nil, nil },
+		Own:   func(context.Context) ([]routestore.ASNs, error) { return nil, nil }}
+	require.NoError(t, k.Run(ctx, time.Now()))
+	read[[]routestore.FamilyCount](t, s, summary.Sizes)
+	require.NoError(t, conn.Exec(ctx, "SYSTEM FLUSH LOGS"))
+	var inserts uint64
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count() FROM system.query_log WHERE type = 'QueryFinish' AND current_database = $1
+		AND query_kind = 'Insert' AND query LIKE 'INSERT INTO summaries%'`, opts.Auth.Database).Scan(&inserts))
+	assert.LessOrEqual(t, inserts, uint64(2), "a slow machine may need a second one")
+	assert.Positive(t, inserts)
+}
+
+// What is due together is saved together.
+func TestQuickSummariesAreDueTogether(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, x := range []struct{ done, took, want time.Duration }{
+		{time.Second, 50 * time.Millisecond, time.Minute},
+		{9 * time.Second, 2 * time.Second, time.Minute},
+		{50 * time.Second, 50 * time.Millisecond, 2 * time.Minute},
+		{5 * time.Second, 5 * time.Second, 2 * time.Minute},
+	} {
+		assert.Equal(t, at.Add(x.want), summary.Next(at.Add(x.done), x.took, 5*time.Minute), x)
+	}
 }
 
 func TestPauseFollowsTheCost(t *testing.T) {

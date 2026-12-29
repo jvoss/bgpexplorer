@@ -102,8 +102,9 @@ in again has to start anew, so that it sends whole tables and not only changes.
 
 - **No page waits for a read of the whole live table.** With 100 million routes one
   takes many seconds. A job prepares totals and rankings one after the other
-  (`internal/summary`): every 15 seconds while that is quick, and less often the
-  longer it takes. Pages say when they were counted.
+  (`internal/summary`): every minute while that is quick, and less often the
+  longer it takes. What is ready together is saved with one insert. Pages say when
+  they were counted.
 - **Looking up routes never uses a summary.** Search, a prefix, a router and
   history read the routes themselves, by key where they can.
 - Collectors report the sizes of their tables, so nobody counts them. Detection

@@ -3,6 +3,7 @@ package routestore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,24 +25,41 @@ func unhurried(ctx context.Context, s clickhouse.Settings) clickhouse.Settings {
 	return s
 }
 
-// SaveSummary stores an answer that took a read of the whole live table.
-func (s *Store) SaveSummary(ctx context.Context, name string, at time.Time, v any) error {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return fmt.Errorf("write summary: %w", err)
+// Summary is an answer that took a read of the whole live table.
+type Summary struct {
+	Name  string
+	At    time.Time
+	Value any
+}
+
+// SaveSummaries stores answers with one insert: each insert makes files, however
+// little is in it. One that cannot be written does not keep the others out.
+func (s *Store) SaveSummaries(ctx context.Context, all ...Summary) error {
+	if len(all) == 0 {
+		return nil
 	}
 	batch, err := s.conn.PrepareBatch(ctx, "INSERT INTO summaries (name, at, body)")
 	if err != nil {
-		return fmt.Errorf("write summary: %w", err)
+		return fmt.Errorf("write summaries: %w", err)
 	}
 	defer func() { _ = batch.Abort() }()
-	if err := batch.Append(name, at, string(body)); err != nil {
-		return fmt.Errorf("write summary: %w", err)
+	var errs []error
+	for _, one := range all {
+		body, err := json.Marshal(one.Value)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("write summary %s: %w", one.Name, err))
+			continue
+		}
+		if err := batch.Append(one.Name, one.At, string(body)); err != nil {
+			return fmt.Errorf("write summary %s: %w", one.Name, err)
+		}
 	}
-	if err := batch.Send(); err != nil {
-		return fmt.Errorf("write summary: %w", err)
+	if batch.Rows() > 0 {
+		if err := batch.Send(); err != nil {
+			errs = append(errs, fmt.Errorf("write summaries: %w", err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Summary reads the newest answer of a name into v, and says when it was made.
