@@ -104,6 +104,7 @@ func (r *Runner) work(ctx context.Context) {
 	every("choose speakers", 5*time.Second, r.Speakers)
 	every("sweep stale routes", time.Minute, r.SweepStale)
 	every("withdraw routes", 2*time.Second, r.Withdraw)
+	every("check tables", time.Minute, r.VerifyTables)
 	every("detect anomalies", 30*time.Second, r.Detector.Run)
 	every("run monitors", time.Minute, r.Monitors.Run)
 	g.Go(func() error { obs.Keep(ctx, r.Log, "live feed", r.Monitors.Follow); return nil })

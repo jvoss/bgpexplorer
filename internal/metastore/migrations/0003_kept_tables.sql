@@ -11,7 +11,10 @@ ALTER TABLE peers
     -- When the server withdrew the routes of a session that ended.
     ADD COLUMN withdrawn_at  timestamptz,
     -- Whether the next session has to start a new table.
-    ADD COLUMN renew         boolean NOT NULL DEFAULT false;
+    ADD COLUMN renew         boolean NOT NULL DEFAULT false,
+    -- The session during which the routes of its table were last counted.
+    ADD COLUMN checked_session bigint;
+CREATE INDEX peers_renew ON peers (collector) WHERE renew;
 
 DROP VIEW peer_views;
 CREATE VIEW peer_views AS

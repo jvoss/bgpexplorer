@@ -23,6 +23,7 @@ import (
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/ingest"
 	"github.com/jvoss/bgpexplorer/internal/jobs"
+	"github.com/jvoss/bgpexplorer/internal/metastore"
 	"github.com/jvoss/bgpexplorer/internal/pki"
 	"github.com/jvoss/bgpexplorer/internal/routestore"
 	"github.com/jvoss/bgpexplorer/internal/testbgp"
@@ -413,4 +414,38 @@ func TestOlderServerDuringADrop(t *testing.T) {
 			assert.Len(t, s.live(), size(), "no route is missing in the end")
 		})
 	}
+}
+
+// A table that turns out to be wrong lasts until the next drop, no longer.
+func TestWrongTableIsReplaced(t *testing.T) {
+	s := newStackOn(t, testdb.Meta(t), keeps(time.Minute))
+	addr, _ := s.fromFile("edge-1", s.addr, t.TempDir())
+	w := s.wan(addr)
+	again := func() {
+		t.Helper()
+		session := s.peer().SessionID
+		w.drop()
+		testbgp.Eventually(t, "down", func() bool { return !s.peer().Up })
+		w.Connect(w.to)
+		testbgp.Eventually(t, "back", func() bool { x := s.peer(); return x.Up && x.Synced && x.SessionID > session })
+	}
+	again()
+	l := s.live()
+	lost := l[slices.IndexFunc(l, func(r routestore.Route) bool { return r.NLRI == prefix(5).String() })]
+	p := &pb.Peer{Id: lost.PeerID, SessionId: lost.SessionID}
+	require.NoError(t, s.routes.Insert(t.Context(), "edge-1", &pb.Batch{BootId: 1, Seq: 1, Peers: []*pb.Peer{p}, Routes: []*pb.Route{{
+		Seq: lost.Seq + 1, Withdrawn: true, Family: lost.Family, Rd: lost.RD, Nlri: lost.NLRI, PathId: lost.PathID, Addr: lost.PrefixAddr.Unmap().AsSlice(), PrefixLen: uint32(lost.PrefixLen)}}}, nil))
+	require.Len(t, s.live(), size()-1)
+	again()
+	assert.Len(t, s.live(), size()-1, "nobody has noticed")
+	require.NoError(t, s.meta.TableChecked(t.Context(), &metastore.Peer{Collector: "edge-1", ID: lost.PeerID, SessionID: s.peer().SessionID}, true))
+	time.Sleep(time.Second)
+	s.srv.Stop() // It learns of it with the next connection, or within a minute.
+	s.listen(s.addr)
+	testbgp.Eventually(t, "connected", func() bool { return s.known("edge-1").Connected })
+	time.Sleep(3 * time.Second)
+	table := s.peer().TableID
+	again()
+	assert.NotEqual(t, table, s.peer().TableID)
+	testbgp.Eventually(t, "it is whole again", func() bool { return len(s.live()) == size() })
 }
