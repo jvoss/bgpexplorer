@@ -79,7 +79,20 @@ without spoiling what is newer. Work that must not miss late changes, such as
 detection, goes by the time of arrival. A collector whose clock is ahead of the
 server is refused, and its clock never goes back.
 
-**Lost sessions** withdraw their routes through a queue (`sweeps`). A job takes
+**Short breaks** store only what differs. When a session ends, its collector keeps
+what it knows of the routes for `BGPX_HOLD_ROUTES_MINUTES`, and says so. The server
+leaves the routes where they are and shows the session as down. If the router is
+back in time, the new session goes on with the same table: every route names the
+session that began it (`table_id`). The collector sends what changed and, once the
+router has sent all of an address family, the fingerprints of routes that did not
+come back (`missing_routes`). Only the collector decides whether a table goes on,
+and says it in the same ordered stream as the routes. It starts a new one after it
+restarted or lost changes, and if an older server got them in between. A few minutes
+after each return, a job compares the number of stored routes with what the
+collector has. If they differ, `bgpx_table_mismatches_total` counts it and the next
+session starts a new table.
+
+**Lost sessions** withdraw their routes when that time is over, through a queue (`sweeps`). A job takes
 many at once, because each pass reads the whole live table. Such a withdrawal keeps
 the attributes and the session, which tells it from one that the router sent. Alert
 rules skip it. Once the router's new table is complete, a second withdrawal without
@@ -108,6 +121,7 @@ in again has to start anew, so that it sends whole tables and not only changes.
   they were counted.
 - **Looking up routes never uses a summary.** Search, a prefix, a router and
   history read the routes themselves, by key where they can.
+- A session that drops and returns costs a few rows and not its whole table twice.
 - Collectors report the sizes of their tables, so nobody counts them. Detection
   that runs twice a minute reads by key too.
 - Lists are paged, searched and sorted on the server where they can grow without
@@ -129,6 +143,7 @@ in again has to start anew, so that it sends whole tables and not only changes.
 
 | Failure | What happens |
 | --- | --- |
+| A session drops for a moment | Its routes stay, for five minutes unless you change it. Only what is different afterwards is stored |
 | A router floods, flaps or sends nonsense | Its session is limited or closed. Others go on |
 | The server is away | Collectors go on and keep changes on disk. Nothing is lost. Once `spool.max_bytes` is reached, their sessions wait and are set up again later |
 | ClickHouse is away or hangs | The server stays up, says so on every page, and answers what does not need routes. Collectors wait |
