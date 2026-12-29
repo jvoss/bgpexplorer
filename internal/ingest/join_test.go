@@ -3,6 +3,7 @@ package ingest_test
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -243,6 +244,74 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
 		})
 		stop()
 		testbgp.Eventually(t, "it is gone", func() bool { return !s.known("kind-1").Connected })
+	}
+}
+
+// An older server withdraws the routes of a session that ended, whatever the
+// collector says. One that kept a table must then send it as a whole.
+func TestOlderServerAfterANewerOne(t *testing.T) {
+	keep := func(s *ingest.Server) { s.HoldRoutes(5 * time.Minute) }
+	run := map[string]func(s *stack) string{
+		"joined": func(s *stack) string {
+			dir := t.TempDir()
+			s.letIn(dir, local("fra-1", freePort(t)))
+			s.joiner(dir, "")
+			// It stores its settings, and starts again with them.
+			var stored time.Time
+			testbgp.Eventually(s.t, "it has its settings", func() bool {
+				f, err := os.Stat(filepath.Join(dir, "managed.pb"))
+				if err == nil {
+					stored = f.ModTime()
+				}
+				return err == nil
+			})
+			testbgp.Eventually(s.t, "it started again", func() bool { return s.known("fra-1").BootID > stored.UnixNano() })
+			return "fra-1"
+		},
+		"from a file": func(s *stack) string {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "c.yaml")
+			require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, `
+id: edge-1
+server: {address: %q, ca: %q, cert: %q, key: %q}
+spool: {dir: %q}
+bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:%d"]}
+`, s.addr, s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), dir, freePort(t)), 0o600))
+			cfg, err := collector.LoadConfig(path)
+			require.NoError(t, err)
+			s.runs(cfg)
+			return "edge-1"
+		},
+	}
+	for name, start := range run {
+		t.Run(name, func(t *testing.T) {
+			s := newStack(t)
+			id := start(s)
+			in := func() (boot int64) {
+				testbgp.Eventually(t, "it is in", func() bool {
+					x := s.known(id)
+					boot = x.BootID
+					return x.Connected && x.ConfigState == "applied"
+				})
+				return boot
+			}
+			serve := func(set ...func(*ingest.Server)) {
+				s.srv.Stop()
+				testbgp.Eventually(t, "it is away", func() bool { return !s.known(id).Connected })
+				s.set = set
+				s.listen(s.addr)
+			}
+			first := in()
+			serve()
+			assert.Equal(t, first, in(), "it never kept anything")
+			serve(keep)
+			assert.Equal(t, first, in())
+			serve()
+			testbgp.Eventually(t, "it starts again", func() bool { return s.known(id).BootID > first })
+			second := in()
+			serve()
+			assert.Equal(t, second, in(), "once")
+		})
 	}
 }
 

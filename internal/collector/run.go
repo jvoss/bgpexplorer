@@ -40,6 +40,7 @@ type Collector struct {
 	unsaved   error             // Why the server's part is not on disk.
 	unbound   map[string]string // Ports that could not be opened yet, and why.
 	restart   chan struct{}
+	keeps     bool // A server asked it to keep tables.
 	bmpListen []string
 }
 

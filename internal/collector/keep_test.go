@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/jvoss/bgpexplorer/internal/collector"
 	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
@@ -553,4 +556,28 @@ func TestSizeOfATableThatReturns(t *testing.T) {
 		k.complete(pr)
 		assert.Equal(t, uint64(3), size())
 	})
+}
+
+// A collector that starts while the server is away does not know whether the
+// server can still take over kept tables.
+func TestTheWaitIsNotRemembered(t *testing.T) {
+	dir := t.TempDir()
+	c, err := load(t, dir, `
+id: edge-1
+server: {address: "127.0.0.1:1", insecure: true}
+spool: {dir: DIR}
+bmp: {listen: "127.0.0.1:0"}
+`)
+	require.NoError(t, err)
+	col, err := collector.New(t.Context(), c, quiet)
+	require.NoError(t, err)
+	wait := uint32(300)
+	assert.Empty(t, col.Manage(&pb.Config{Revision: "r1", HoldRoutes: &wait, Renew: []string{"p1"}}).GetProblem())
+	b, err := os.ReadFile(filepath.Join(dir, "managed.pb"))
+	require.NoError(t, err)
+	got := &pb.Config{}
+	require.NoError(t, proto.Unmarshal(b, got))
+	assert.Equal(t, "r1", got.GetRevision())
+	assert.Nil(t, got.HoldRoutes)
+	assert.Empty(t, got.GetRenew())
 }
