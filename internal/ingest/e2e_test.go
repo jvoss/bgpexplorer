@@ -429,6 +429,32 @@ func answer(st pb.CollectorService_StreamClient) (*pb.StreamResponse, error) {
 	}
 }
 
+func TestCollectorsLearnHowLongToKeepRoutes(t *testing.T) {
+	s, revisions := newStack(t), map[string]bool{}
+	ask := func(set ...func(*ingest.Server)) *pb.Config {
+		s.set = set
+		s.srv.Stop()
+		s.listen("127.0.0.1:0")
+		st := s.dial("edge-1")
+		require.NoError(t, st.Send(hello("edge-1")))
+		for {
+			r, err := st.Recv()
+			require.NoError(t, err)
+			if c := r.GetConfig(); c != nil {
+				revisions[c.GetRevision()] = true
+				return c
+			}
+		}
+	}
+	keep := func(d time.Duration) func(*ingest.Server) { return func(s *ingest.Server) { s.HoldRoutes(d) } }
+	assert.Equal(t, uint32(300), *ask(keep(5 * time.Minute)).HoldRoutes)
+	c := ask(keep(0))
+	require.NotNil(t, c.HoldRoutes, "a server that knows of it always says so")
+	assert.Zero(t, *c.HoldRoutes)
+	assert.Nil(t, ask().HoldRoutes)
+	assert.Len(t, revisions, 3)
+}
+
 func TestInvalidBatchDoesNotWedgeTheStream(t *testing.T) {
 	s := newStack(t)
 	st := s.dial("edge-1")

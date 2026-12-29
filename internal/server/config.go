@@ -47,6 +47,7 @@ type Config struct {
 	IngestCert     string
 	IngestKey      string
 	IngestInsecure bool
+	HoldRoutes     time.Duration // How long routes stay after a session has ended.
 
 	MetricsListen     string
 	RPKISource        string
@@ -252,6 +253,7 @@ func LoadConfig(get func(string) string) (*Config, error) {
 		IngestCert:     r.str("INGEST_CERT", ""),
 		IngestKey:      r.str("INGEST_KEY", ""),
 		IngestInsecure: r.flag("INGEST_ALLOW_INSECURE"),
+		HoldRoutes:     time.Duration(r.number("HOLD_ROUTES_MINUTES", 5, 0, 60)) * time.Minute,
 
 		MetricsListen:     r.str("METRICS_LISTEN", defaultMetrics),
 		RPKISource:        r.str("RPKI_SOURCE", ""),

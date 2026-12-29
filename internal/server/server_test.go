@@ -51,6 +51,21 @@ func TestConfig(t *testing.T) {
 	assert.ErrorContains(t, err, "at least one role")
 }
 
+func TestHowLongRoutesAreKept(t *testing.T) {
+	base := map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://x", "BGPX_POSTGRES_DSN": "postgres://x", "BGPX_ROLES": "api"}
+	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "0": 0, "60": time.Hour} {
+		base["BGPX_HOLD_ROUTES_MINUTES"] = text
+		c, err := server.LoadConfig(env(base))
+		require.NoError(t, err, text)
+		assert.Equal(t, want, c.HoldRoutes, text)
+	}
+	for _, text := range []string{"-1", "61", "soon"} {
+		base["BGPX_HOLD_ROUTES_MINUTES"] = text
+		_, err := server.LoadConfig(env(base))
+		assert.ErrorContains(t, err, "HOLD_ROUTES_MINUTES", text)
+	}
+}
+
 func TestPasswordSetting(t *testing.T) {
 	base := map[string]string{"BGPX_CLICKHOUSE_DSN": "clickhouse://x", "BGPX_POSTGRES_DSN": "postgres://x", "BGPX_ROLES": "api"}
 	c, err := server.LoadConfig(env(base))

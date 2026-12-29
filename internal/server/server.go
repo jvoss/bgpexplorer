@@ -188,6 +188,7 @@ func Run(ctx context.Context, c *Config, log *slog.Logger) error {
 		g.Go(func() error { obs.Keep(ctx, log, "change publisher", pub.Run); return nil })
 		in := ingest.New(routes, meta, pub, c.IngestInsecure, reg, log)
 		in.Manage(hub, box)
+		in.HoldRoutes(c.HoldRoutes)
 		g.Go(func() error { obs.Keep(ctx, log, "server key", in.Identify); return nil })
 		g.Go(func() error { return serveIngest(ctx, c, in, log) })
 	}
