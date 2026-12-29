@@ -153,6 +153,7 @@ func (s *Speaker) Reload(neighbors []Neighbor) error {
 	for addr, sess := range s.sessions {
 		n, ok := match(neighbors, addr)
 		if !ok || !sameNeighbor(n, sess.neighbor) {
+			sess.unwanted.Store(true)
 			sess.shutdown("neighbor configuration changed")
 			continue
 		}
@@ -431,7 +432,7 @@ func (s *Speaker) guard(sess *session) {
 			s.log.Error("session failed unexpectedly", "peer", sess.addr, "panic", p, "stack", string(debug.Stack()))
 			_ = sess.conn.Close()
 			if sess.established.Load() {
-				s.handler.PeerDown(sess.peer, "internal error in the collector")
+				s.handler.PeerDown(sess.peer, "internal error in the collector", Broken)
 			}
 		}
 	}()

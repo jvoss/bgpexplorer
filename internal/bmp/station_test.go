@@ -258,6 +258,7 @@ func TestWhyASessionWentDown(t *testing.T) {
 		send(t, c, monitoring(t, ph, u, nil), gobmp.NewBMPPeerDownNotification(*ph, x.reason, x.pdu, x.data))
 		testbgp.Eventually(t, "peer down", func() bool { return len(rec.Reasons()) == i+1 })
 		assert.Equal(t, x.want, rec.Reasons()[i])
+		assert.Equal(t, speaker.Gone, rec.Ends()[i], "the router dropped those routes")
 	}
 }
 
@@ -347,6 +348,24 @@ func TestLocRIBAndSessionLoss(t *testing.T) {
 	assert.Equal(t, "adj-out-post", rec.All()[2].Peer.GetRib())
 	require.NoError(t, c.Close())
 	testbgp.Eventually(t, "views go down with the session", func() bool { return len(rec.Reasons()) == 3 })
+	assert.Equal(t, []speaker.End{speaker.Broken, speaker.Broken, speaker.Broken}, rec.Ends())
+}
+
+func TestWhatEndsAView(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	st := start(t, rec, lo("r"))
+	c := dial(t, st)
+	u, _ := update(0)
+	ph := gobmp.NewBMPPeerHeader(gobmp.BMP_PEER_TYPE_GLOBAL, 0, 0, ip("192.0.2.1"), 65001, ip("10.0.0.1"), 0)
+	up := gobmp.NewBMPPeerUpNotification(*ph, ip("192.0.2.9"), 179, 1000, open("10.0.0.9", 0), open("10.0.0.1", 0))
+	send(t, c, up, monitoring(t, ph, u, nil), up)
+	testbgp.Eventually(t, "the neighbor starts again", func() bool { return len(rec.Ends()) == 1 })
+	assert.Equal(t, speaker.Gone, rec.Ends()[0])
+	send(t, c, monitoring(t, ph, u, nil))
+	testbgp.Eventually(t, "the view is back", func() bool { return len(rec.Ups()) == 2 })
+	require.NoError(t, st.SetRouters(nil))
+	testbgp.Eventually(t, "the router is removed", func() bool { return len(rec.Ends()) == 2 })
+	assert.Equal(t, speaker.Gone, rec.Ends()[1])
 }
 
 // nonsense is framed correctly, so the station can skip it.

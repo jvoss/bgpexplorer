@@ -149,6 +149,7 @@ func (s *Station) SetRouters(routers []Router) error {
 	for conn, m := range s.conns {
 		r, ok := s.match(m.router)
 		if !ok || r.Prefix != m.entry.Prefix || r.Name != m.entry.Name || r.Password != m.entry.Password {
+			m.unwanted.Store(true)
 			_ = conn.Close()
 			continue
 		}
@@ -289,14 +290,15 @@ type rib struct {
 
 // monitor is the state of one BMP session.
 type monitor struct {
-	handler speaker.Handler
-	log     *slog.Logger
-	router  netip.Addr
-	name    string
-	named   bool
-	runs    string // The software, as the router describes it.
-	entry   Router
-	about   atomic.Pointer[speaker.About]
+	handler  speaker.Handler
+	log      *slog.Logger
+	router   netip.Addr
+	name     string
+	named    bool
+	runs     string // The software, as the router describes it.
+	entry    Router
+	about    atomic.Pointer[speaker.About]
+	unwanted atomic.Bool // The settings do not have it any more.
 	// up holds the parameters learned from Peer Up, which apply to every RIB
 	// view of that peer. A view becomes a peer when its first route arrives.
 	up   map[ribKey]*rib
@@ -338,8 +340,12 @@ func (m *monitor) run(conn net.Conn, patience, idle time.Duration) {
 	} else {
 		m.log.Warn("BMP session failed", "error", err)
 	}
+	end := speaker.Broken
+	if m.unwanted.Load() {
+		end = speaker.Gone
+	}
 	for k := range m.ribs {
-		m.down(k, "BMP session closed")
+		m.down(k, "BMP session closed", end)
 	}
 }
 
@@ -449,7 +455,7 @@ func (m *monitor) peerMessage(typ uint8, ph *gobmp.BMPPeerHeader, body []byte) e
 		}
 		for k := range m.ribs {
 			if k.addr == key.addr && k.dist == key.dist {
-				m.down(k, reason)
+				m.down(k, reason, speaker.Gone)
 			}
 		}
 	case gobmp.BMP_MSG_ROUTE_MONITORING:
@@ -461,9 +467,9 @@ func (m *monitor) peerMessage(typ uint8, ph *gobmp.BMPPeerHeader, body []byte) e
 	return nil
 }
 
-func (m *monitor) down(k ribKey, reason string) {
+func (m *monitor) down(k ribKey, reason string, end speaker.End) {
 	if r := m.ribs[k]; r != nil {
-		m.handler.PeerDown(r.peer, reason)
+		m.handler.PeerDown(r.peer, reason, end)
 		delete(m.ribs, k)
 	}
 }
@@ -517,7 +523,7 @@ func (m *monitor) peerUp(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	// A Peer Up for a peer that is already up means its session restarted.
 	for k := range m.ribs {
 		if k.addr == key.addr && k.dist == key.dist && k.rib == key.rib {
-			m.down(k, "peer session restarted")
+			m.down(k, "peer session restarted", speaker.Gone)
 		}
 	}
 	m.up[key] = r
@@ -649,7 +655,7 @@ func (m *monitor) routes(key ribKey, ph *gobmp.BMPPeerHeader, body []byte) error
 	}
 	if err := m.handler.Update(r.peer, u.Attributes, u.Routes); err != nil {
 		m.log.Error("peer dropped", "peer", key.addr, "error", err)
-		m.down(key, err.Error())
+		m.down(key, err.Error(), speaker.Gone)
 		if len(m.refused) >= maxViews {
 			return errors.New("too many tables of the router are too large")
 		}
