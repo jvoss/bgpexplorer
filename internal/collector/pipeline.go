@@ -31,9 +31,10 @@ const (
 	maxBatchBytes = MaxMessageSize / 4
 	flushInterval = 500 * time.Millisecond
 	// A write costs the database much the same for one change as for thousands.
-	// While more than fewWaiting batches are not stored yet, changes collect for
-	// up to maxCollect, or storage that needs longer than flushInterval for a
-	// batch would fall behind more and more.
+	// So the first change after a quiet time goes at once, and those that follow
+	// collect. While more than fewWaiting batches are not stored yet they collect
+	// for longer, or slow storage would fall behind more and more.
+	collect    = 5 * time.Second
 	fewWaiting = 1
 	maxCollect = 10 * time.Second
 	// routerTables is how many times max_prefixes one router may send in all
@@ -170,11 +171,13 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 				reported = now
 				p.ReportSizes()
 			}
-			if p.sink.Pending() > fewWaiting && now.Sub(flushed) < maxCollect {
-				continue
+			wait := collect
+			if p.sink.Pending() > fewWaiting {
+				wait = maxCollect
 			}
-			flushed = now
-			p.Flush()
+			if now.Sub(flushed) >= wait && p.flush() {
+				flushed = now
+			}
 		}
 	}
 }
@@ -206,10 +209,13 @@ func (s *ribState) tables(id string) []*pb.TableSize {
 }
 
 // Flush ships whatever is pending.
-func (p *Pipeline) Flush() {
+func (p *Pipeline) Flush() { p.flush() }
+
+// flush says whether anything was pending.
+func (p *Pipeline) flush() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.flushLocked()
+	return p.flushLocked()
 }
 
 // PeerUp starts a fresh view of a peer.
@@ -561,9 +567,9 @@ func (p *Pipeline) reset() {
 	p.attrs = map[uint64]uint32{}
 }
 
-func (p *Pipeline) flushLocked() {
+func (p *Pipeline) flushLocked() bool {
 	if len(p.batch.GetRoutes()) == 0 && len(p.batch.GetControls()) == 0 {
-		return
+		return false
 	}
 	if err := p.sink.Put(p.batch); err != nil {
 		// Losing a batch silently would leave the database wrong for as long
@@ -573,4 +579,5 @@ func (p *Pipeline) flushLocked() {
 			"bytes", proto.Size(p.batch))
 	}
 	p.reset()
+	return true
 }
