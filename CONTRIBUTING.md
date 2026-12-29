@@ -52,7 +52,7 @@ A schema file that was part of a release never changes. Add the next one.
 
 ## License
 
-bgpexplorer is under the [Apache License 2.0](LICENSE). What you contribute is
+BGP Explorer is under the [Apache License 2.0](LICENSE). What you contribute is
 under the same license, as section 5 of it says. You keep your copyright, and there
 is nothing else to sign.
 

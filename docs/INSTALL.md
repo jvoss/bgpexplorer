@@ -1,6 +1,6 @@
 # Installing
 
-bgpexplorer is one server, at least one collector, PostgreSQL 17 and ClickHouse
+BGP Explorer is one server, at least one collector, PostgreSQL 17 and ClickHouse
 25.8 or later. Three ways to run them:
 
 | | For |
