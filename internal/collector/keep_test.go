@@ -533,6 +533,84 @@ func TestKeptTablesAreBounded(t *testing.T) {
 	})
 }
 
+// The same holds for sessions that replace each other without an end.
+func TestReplacedTablesAreBounded(t *testing.T) {
+	keeping(t, 10, func(k *keeper) {
+		for i := range 10 {
+			k.table(k.up(), i*10, i*10+10, 1)
+		}
+		k.ReportSizes()
+		all := k.sink.all()
+		cs := all[len(all)-1].GetControls()
+		var n uint64
+		for _, x := range cs[len(cs)-1].GetTableSizes().GetSizes() {
+			n += x.GetRoutes()
+		}
+		assert.LessOrEqual(t, n, uint64(50))
+	})
+}
+
+// The server compares a report with the routes that are older than it. One that
+// arrives during the count must not be older.
+func TestReportsCountAllBeforeThem(t *testing.T) {
+	s := &broken{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	up := func(id string) *pb.Peer {
+		pr := &pb.Peer{Id: id, Router: "10.0.0.1", SessionId: uint64(time.Now().UnixNano()), Families: []string{"ipv4-unicast"}}
+		p.PeerUp(pr)
+		return pr
+	}
+	for i := range 3000 {
+		up(fmt.Sprint("idle", i))
+	}
+	busy := up("busy")
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = p.Update(busy, attrs(1), nlri(fmt.Sprintf("10.%d.%d.%d/32", i>>16&255, i>>8&255, i&255)))
+				time.Sleep(20 * time.Microsecond)
+			}
+		}
+	}()
+	for range 50 {
+		p.ReportSizes()
+	}
+	close(stop)
+	<-done
+	p.Flush()
+	var times []uint64
+	for _, b := range s.all() {
+		for _, r := range b.GetRoutes() {
+			times = append(times, r.GetSeq())
+		}
+	}
+	short := 0
+	for _, b := range s.all() {
+		for _, c := range b.GetControls() {
+			for _, x := range c.GetTableSizes().GetSizes() {
+				if x.GetPeerId() != "busy" || x.GetFamily() == "" {
+					continue
+				}
+				before := uint64(0)
+				for _, at := range times {
+					if at <= c.GetSeq() {
+						before++
+					}
+				}
+				if x.GetRoutes() < before {
+					short++
+				}
+			}
+		}
+	}
+	assert.Zero(t, short, "reports that lack a route which is older")
+}
+
 // People see the size of a table, which must not shrink while it returns.
 func TestSizeOfATableThatReturns(t *testing.T) {
 	keeping(t, 0, func(k *keeper) {

@@ -120,15 +120,24 @@ func TestMissingRoutesWait(t *testing.T) {
 		require.NoError(t, s.QueueMissing(ctx, "c1", "p1", 9, keys), "a batch can come twice")
 	}
 	require.NoError(t, s.QueueMissing(ctx, "c1", "p1", 8, []uint64{3}))
-	ms, err := s.Missing(ctx, 10)
+	ms, err := s.Missing(ctx, 10, 100)
 	require.NoError(t, err)
 	require.Len(t, ms, 2)
 	assert.Equal(t, keys, ms[0].Keys)
 	assert.Equal(t, int64(9), ms[0].Seq)
 	assert.False(t, ms[0].Covered)
 	require.NoError(t, s.MissingDone(ctx, ms[:1]))
-	ms, err = s.Missing(ctx, 10)
+	ms, err = s.Missing(ctx, 10, 100)
 	require.NoError(t, err)
 	require.Len(t, ms, 1)
 	assert.Equal(t, []uint64{3}, ms[0].Keys)
+
+	for i := range 4 {
+		require.NoError(t, s.QueueMissing(ctx, "c1", "p1", int64(10+i), []uint64{1, 2, 3}))
+	}
+	for _, x := range []struct{ lists, keys, want int }{{2, 100, 2}, {10, 1, 1}, {10, 4, 2}, {10, 5, 3}, {10, 100, 5}} {
+		ms, err = s.Missing(ctx, x.lists, x.keys)
+		require.NoError(t, err)
+		assert.Len(t, ms, x.want, "%+v", x)
+	}
 }

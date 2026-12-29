@@ -122,6 +122,9 @@ type Pipeline struct {
 	totals map[string]*totals // By source and router.
 	kept   map[string]*ribState
 	renew  map[string]bool
+	lost   map[string]*pb.Peer // Whose tables were given up, since the server last said that it knows what that is.
+
+	givenUp atomic.Pointer[func()]
 
 	hold   atomic.Int64
 	doubts atomic.Uint64
@@ -146,7 +149,7 @@ var (
 func NewPipeline(sink Sink, bootID uint64, maxPrefixes int, m *Metrics, log *slog.Logger) *Pipeline {
 	p := &Pipeline{
 		sink: sink, log: log, bootID: bootID, maxPrefixes: maxPrefixes, metrics: m, flapLimit: DefaultFlapLimit, heldPeriod: heldPeriod,
-		ribs: map[string]*ribState{}, totals: map[string]*totals{}, kept: map[string]*ribState{},
+		ribs: map[string]*ribState{}, totals: map[string]*totals{}, kept: map[string]*ribState{}, lost: map[string]*pb.Peer{},
 	}
 	p.reset()
 	return p
@@ -206,9 +209,10 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 }
 
 // ReportSizes tells the server how large every table is, so that it does not
-// have to count them.
+// have to count them. The report has the time before the count: every route that
+// is older is in it, and the server can tell which ones may not be.
 func (p *Pipeline) ReportSizes() {
-	all := &pb.TableSizes{}
+	all, at := &pb.TableSizes{}, p.now()
 	p.ribsMu.RLock()
 	for id, rib := range p.ribs {
 		all.Sizes = append(all.Sizes, rib.tables(id)...)
@@ -217,7 +221,7 @@ func (p *Pipeline) ReportSizes() {
 		}
 	}
 	p.ribsMu.RUnlock()
-	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: all}})
+	p.control(&pb.Control{Seq: at, Body: &pb.Control_TableSizes{TableSizes: all}})
 }
 
 func (s *ribState) tables(id string) []*pb.TableSize {
@@ -415,7 +419,7 @@ func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
 		rib.mu.Unlock()
 	}
 	// The size first: a table that is complete must not look empty.
-	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
+	p.control(&pb.Control{Seq: p.now(), Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
 	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
 }
 
@@ -623,14 +627,23 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	p.batch.Routes = append(p.batch.Routes, routes...)
 }
 
-// control sends a control and returns its time.
+// now returns a time that is newer than all before.
+func (p *Pipeline) now() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tick()
+}
+
+// control sends a control and returns its time, which is now if it has none.
 func (p *Pipeline) control(c *pb.Control) uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.muted.Load() {
 		return 0
 	}
-	c.Seq = p.tick()
+	if c.GetSeq() == 0 {
+		c.Seq = p.tick()
+	}
 	p.batch.Controls = append(p.batch.Controls, c)
 	// Routes apply before controls, so nothing may follow a control.
 	p.flushLocked()
