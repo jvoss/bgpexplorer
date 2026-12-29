@@ -54,8 +54,9 @@ func (s *Store) QueueMissing(ctx context.Context, collector, peer string, seq in
 	return wrap("queue missing routes", err)
 }
 
-// Missing returns the oldest of them.
-func (s *Store) Missing(ctx context.Context, limit int) ([]MissingRoutes, error) {
+// Missing returns the oldest of them: at most so many lists, and no more after
+// they have that many routes together.
+func (s *Store) Missing(ctx context.Context, lists, routes int) ([]MissingRoutes, error) {
 	rows, err := collect[struct {
 		ID        int64   `db:"id"`
 		Collector string  `db:"collector"`
@@ -63,8 +64,10 @@ func (s *Store) Missing(ctx context.Context, limit int) ([]MissingRoutes, error)
 		Seq       int64   `db:"seq"`
 		Keys      []int64 `db:"keys"`
 		Covered   bool    `db:"covered"`
-	}](ctx, s, `WITH m AS (SELECT * FROM missing_routes ORDER BY id LIMIT $1), v AS (`+covering("m")+`)
-		SELECT m.*, coalesce(v.covered, false) AS covered FROM m LEFT JOIN v ON v.collector = m.collector AND v.id = m.peer_id ORDER BY m.id`, limit)
+	}](ctx, s, `WITH m AS (SELECT id, collector, peer_id, seq, keys FROM (
+			SELECT *, sum(size) OVER (ORDER BY id) - size AS before FROM (SELECT * FROM missing_routes ORDER BY id LIMIT $1) AS f
+		  ) AS f WHERE before < $2), v AS (`+covering("m")+`)
+		SELECT m.*, coalesce(v.covered, false) AS covered FROM m LEFT JOIN v ON v.collector = m.collector AND v.id = m.peer_id ORDER BY m.id`, lists, routes)
 	out := make([]MissingRoutes, len(rows))
 	for i := range rows {
 		r := &rows[i]

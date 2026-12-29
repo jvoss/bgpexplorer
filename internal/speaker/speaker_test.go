@@ -541,7 +541,7 @@ func TestAFaultCostsOneSession(t *testing.T) {
 	bad.send(bgp.NewBGPUpdateMessage(nil, nil, nil))
 	testbgp.Eventually(t, "one ends", func() bool { return len(rec.Reasons()) == 1 })
 	assert.Contains(t, rec.Reasons()[0], "internal error")
-	assert.Equal(t, speaker.Broken, rec.Ends()[0])
+	assert.Equal(t, speaker.Gone, rec.Ends()[0], "nobody knows whether all of its changes went out")
 }
 
 // A reload, which every new connection to the server brings, must not make the

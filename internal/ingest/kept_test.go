@@ -369,27 +369,34 @@ func plainBatch(b *pb.Batch) {
 	}
 }
 
+// behindOlder has a collector that is connected through a server which can
+// become an older one.
+func behindOlder(t *testing.T) (*stack, *wan, *older) {
+	t.Helper()
+	s := newStackOn(t, testdb.Meta(t), keeps(time.Minute))
+	client, err := pki.ClientTLS(s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), "")
+	require.NoError(t, err)
+	conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(credentials.NewTLS(client)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	server, err := pki.ServerTLS(s.file("ca.crt"), s.file("server.crt"), s.file("server.key"))
+	require.NoError(t, err)
+	o, lc := &older{to: conn}, net.ListenConfig{}
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(server)))
+	pb.RegisterCollectorServiceServer(g, o)
+	go func() { _ = g.Serve(l) }()
+	t.Cleanup(g.Stop)
+
+	addr, _ := s.fromFile("edge-1", l.Addr().String(), t.TempDir())
+	return s, s.wan(addr), o
+}
+
 func TestOlderServerDuringADrop(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		t.Run(fmt.Sprint("router returned before ", back), func(t *testing.T) {
-			s := newStackOn(t, testdb.Meta(t), keeps(time.Minute))
-			client, err := pki.ClientTLS(s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), "")
-			require.NoError(t, err)
-			conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(credentials.NewTLS(client)))
-			require.NoError(t, err)
-			defer func() { _ = conn.Close() }()
-			server, err := pki.ServerTLS(s.file("ca.crt"), s.file("server.crt"), s.file("server.key"))
-			require.NoError(t, err)
-			o, lc := &older{to: conn}, net.ListenConfig{}
-			l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			g := grpc.NewServer(grpc.Creds(credentials.NewTLS(server)))
-			pb.RegisterCollectorServiceServer(g, o)
-			go func() { _ = g.Serve(l) }()
-			defer g.Stop()
-
-			addr, _ := s.fromFile("edge-1", l.Addr().String(), t.TempDir())
-			w := s.wan(addr)
+			s, w, o := behindOlder(t)
 			boot := s.known("edge-1").BootID
 			o.cut.Store(true)
 			testbgp.Eventually(t, "the server is away", func() bool { return !s.known("edge-1").Connected })
@@ -414,6 +421,23 @@ func TestOlderServerDuringADrop(t *testing.T) {
 			assert.Len(t, s.live(), size(), "no route is missing in the end")
 		})
 	}
+}
+
+// An older server does not know that somebody has yet to decide about the routes
+// of a table that is kept. If the router never returns, nobody else would.
+func TestOlderServerAfterADrop(t *testing.T) {
+	s, w, o := behindOlder(t)
+	boot := s.known("edge-1").BootID
+	w.drop()
+	testbgp.Eventually(t, "down", func() bool { return !s.peer().Up })
+	time.Sleep(time.Second)
+	require.Len(t, s.live(), size(), "they are kept")
+	o.old.Store(true)
+	o.cut.Store(true)
+	testbgp.Eventually(t, "the server is away", func() bool { return !s.known("edge-1").Connected })
+	o.cut.Store(false)
+	testbgp.Eventually(t, "it starts anew", func() bool { return s.known("edge-1").BootID > boot })
+	testbgp.Eventually(t, "they are gone", func() bool { return len(s.live()) == 0 })
 }
 
 // A table that turns out to be wrong lasts until the next drop, no longer.

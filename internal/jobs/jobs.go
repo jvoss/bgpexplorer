@@ -188,8 +188,12 @@ func (r *Runner) SweepStale(ctx context.Context, now time.Time) error {
 // maxSweeps is how many sessions are cleaned up in one statement.
 const maxSweeps = 2000
 
-// maxMissing is how many lists of missing routes are withdrawn in one statement.
-const maxMissing = 10
+// One statement withdraws so many lists of missing routes, and not many more
+// routes than that. It reads the whole live table, however short the lists are.
+const (
+	maxMissing       = maxSweeps
+	maxMissingRoutes = 1_000_000
+)
 
 // Withdraw withdraws the routes of sessions that have ended, and those of
 // collectors that were revoked or removed.
@@ -207,7 +211,13 @@ func (r *Runner) Withdraw(ctx context.Context, _ time.Time) error {
 			return err
 		}
 	}
-	return errors.Join(r.sweep(ctx), r.withdrawMissing(ctx))
+	for {
+		more, err := r.withdrawMissing(ctx)
+		// Sessions that ended do not wait until all lists are done.
+		if err := errors.Join(r.sweep(ctx), err); err != nil || !more {
+			return err
+		}
+	}
 }
 
 func (r *Runner) sweep(ctx context.Context) error {
@@ -243,30 +253,27 @@ func (r *Runner) sweep(ctx context.Context) error {
 	}
 }
 
-// withdrawMissing withdraws the routes of kept tables that did not return.
-func (r *Runner) withdrawMissing(ctx context.Context) error {
-	for {
-		ms, err := r.Meta.Missing(ctx, maxMissing)
-		if err != nil || len(ms) == 0 {
-			return err
-		}
-		var some, covered []routestore.Missing
-		for i := range ms {
-			m := &ms[i]
-			x := routestore.Missing{Collector: m.Collector, PeerID: m.PeerID, Seq: uint64(m.Seq), Keys: m.Keys} //nolint:gosec // after 1970
-			if m.Covered {
-				covered = append(covered, x)
-			} else {
-				some = append(some, x)
-			}
-		}
-		if err := errors.Join(r.Routes.Missing(ctx, some, false), r.Routes.Missing(ctx, covered, true)); err != nil {
-			return err
-		}
-		if err := r.Meta.MissingDone(ctx, ms); err != nil || len(ms) < maxMissing {
-			return err
+// withdrawMissing withdraws routes of kept tables that did not return, and says
+// whether there may be more.
+func (r *Runner) withdrawMissing(ctx context.Context) (bool, error) {
+	ms, err := r.Meta.Missing(ctx, maxMissing, maxMissingRoutes)
+	if err != nil || len(ms) == 0 {
+		return false, err
+	}
+	var some, covered []routestore.Missing
+	for i := range ms {
+		m := &ms[i]
+		x := routestore.Missing{Collector: m.Collector, PeerID: m.PeerID, Seq: uint64(m.Seq), Keys: m.Keys} //nolint:gosec // after 1970
+		if m.Covered {
+			covered = append(covered, x)
+		} else {
+			some = append(some, x)
 		}
 	}
+	if err := errors.Join(r.Routes.Missing(ctx, some, false), r.Routes.Missing(ctx, covered, true)); err != nil {
+		return false, err
+	}
+	return true, r.Meta.MissingDone(ctx, ms)
 }
 
 func earlier(a, b time.Time) time.Time {

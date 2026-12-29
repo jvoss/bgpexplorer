@@ -20,11 +20,15 @@ const (
 	// counts as complete.
 	completeAfter = 5 * time.Minute
 	maxMissing    = 100_000
+	maxLost       = 100_000 // Sessions to remember while the server is away.
 )
 
 // Hold sets for how long the table of a session that ended is kept. Zero keeps
 // none, and gives up those that are kept now.
 func (p *Pipeline) Hold(d time.Duration) { p.hold.Store(int64(d)) }
+
+// Understood is called when the server says that it knows about kept tables.
+func (p *Pipeline) Understood() { p.forgetLost() }
 
 // Renew names peers whose next session starts a new table, because the server
 // does not trust the present one.
@@ -65,7 +69,7 @@ func (p *Pipeline) keep(s *ribState, now time.Time) bool {
 	if n == 0 || !p.fit(s) || p.waited(s, now) {
 		return false
 	}
-	if limit := routerTables * int64(p.maxPrefixes); limit > 0 && s.total.kept.Load()+n > limit {
+	if !p.room(s, n) {
 		return false
 	}
 	if s.firstDrop.IsZero() {
@@ -75,6 +79,12 @@ func (p *Pipeline) keep(s *ribState, now time.Time) bool {
 	s.total.kept.Add(n)
 	p.kept[s.peer.GetId()] = s
 	return true
+}
+
+// room says whether that many routes more may be remembered for the router.
+func (p *Pipeline) room(s *ribState, n int64) bool {
+	limit := routerTables * int64(p.maxPrefixes)
+	return limit <= 0 || s.total.kept.Load()+n <= limit
 }
 
 // unkeep takes a table back, or returns nil. The caller has ribsMu.
@@ -95,6 +105,9 @@ func (p *Pipeline) resume(s, before *ribState, renew bool, now time.Time) bool {
 	}
 	before.mu.Lock()
 	defer before.mu.Unlock()
+	if !p.room(before, int64(len(before.old)+len(before.routes))) {
+		return false // Sessions that replace each other never settle it.
+	}
 	s.table, s.doubts, s.firstDrop = before.table, before.doubts, before.firstDrop
 	if s.firstDrop.IsZero() { // Nobody noticed the end.
 		s.firstDrop = now
@@ -169,8 +182,41 @@ func (p *Pipeline) expire(now time.Time) {
 		}
 		s.mu.Unlock()
 	}
+	p.handOver()
+}
+
+// GiveUp has the server withdraw every kept table in a way that older ones
+// understand as well, and calls then when it is told. The caller has set the
+// wait to zero. It does not wait itself, because the spool may be full.
+func (p *Pipeline) GiveUp(then func()) { p.givenUp.Store(&then) }
+
+// handOver finishes what GiveUp began, once no table is kept any longer.
+func (p *Pipeline) handOver() {
+	then := p.givenUp.Load()
+	if then == nil || p.Kept() > 0 {
+		return
+	}
+	p.givenUp.Store(nil)
+	for _, peer := range p.forgetLost() {
+		p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: "the server does not keep its routes"}}})
+	}
+	(*then)()
+}
+
+// forgetLost returns the sessions whose table was lost since the last time.
+func (p *Pipeline) forgetLost() []*pb.Peer {
+	p.ribsMu.Lock()
+	defer p.ribsMu.Unlock()
+	lost := slices.Collect(maps.Values(p.lost))
+	p.lost = map[string]*pb.Peer{}
+	return lost
 }
 
 func (p *Pipeline) lose(s *ribState) {
+	p.ribsMu.Lock()
+	if len(p.lost) < maxLost {
+		p.lost[s.peer.GetId()] = s.peer // An older server does not understand the next line.
+	}
+	p.ribsMu.Unlock()
 	p.control(&pb.Control{Body: &pb.Control_TableLost{TableLost: &pb.TableLost{Peer: s.peer, Dropped: s.dropped.Load()}}})
 }

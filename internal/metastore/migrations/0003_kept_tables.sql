@@ -33,5 +33,6 @@ CREATE TABLE missing_routes (
     peer_id   text NOT NULL,
     seq       bigint NOT NULL,
     keys      bigint[] NOT NULL,
+    size      integer GENERATED ALWAYS AS (cardinality(keys)) STORED,
     UNIQUE (collector, peer_id, seq)
 );

@@ -248,7 +248,10 @@ func (c *Collector) hold(managed *pb.Config) {
 		// This is an older server. It withdraws every table whose session ends,
 		// and would never get back what was not sent again.
 		c.log.Warn("the server cannot take over kept routes, starting again to send all of them")
-		c.again()
+		c.pipeline.GiveUp(c.again)
+	}
+	if managed.HoldRoutes != nil {
+		c.pipeline.Understood()
 	}
 	c.keeps = c.keeps || wait > 0
 }

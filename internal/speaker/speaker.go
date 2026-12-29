@@ -432,7 +432,7 @@ func (s *Speaker) guard(sess *session) {
 			s.log.Error("session failed unexpectedly", "peer", sess.addr, "panic", p, "stack", string(debug.Stack()))
 			_ = sess.conn.Close()
 			if sess.established.Load() {
-				s.handler.PeerDown(sess.peer, "internal error in the collector", Broken)
+				s.handler.PeerDown(sess.peer, "internal error in the collector", Gone) // Its last changes may not have gone out.
 			}
 		}
 	}()
