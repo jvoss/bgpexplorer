@@ -2037,6 +2037,10 @@ components:
         global:
           description: Whether some router has it in the global table
           type: boolean
+        last_known_since:
+          description: The sessions with all routers that have it are down, the last one since then. This is what was last known
+          format: date-time
+          type: string
         next_hop_count:
           description: Distinct next hops
           format: int64
@@ -2199,6 +2203,10 @@ components:
           items:
             type: string
           type: array
+        last_known_since:
+          description: The session that it came from is down since then. This is the last known route
+          format: date-time
+          type: string
         local_pref:
           format: int32
           minimum: 0
@@ -4110,6 +4118,10 @@ components:
           description: The session is down since then, and its last known routes are kept in case the router returns soon
           format: date-time
           type: string
+        held_until:
+          description: When its last known routes are withdrawn unless it is back
+          format: date-time
+          type: string
         id:
           type: string
         live_copies:
@@ -4667,6 +4679,10 @@ components:
           items:
             type: string
           type: array
+        last_known_since:
+          description: The session that it came from is down since then. This is the last known route
+          format: date-time
+          type: string
         local_pref:
           format: int32
           minimum: 0

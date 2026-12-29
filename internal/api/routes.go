@@ -124,7 +124,7 @@ func (s *Server) searchRoutes(ctx context.Context, in *searchIn) (*out[routePage
 	if err := s.once(ctx, f, in.At, in.Copies); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	rs, next, err := s.routes.Routes(ctx, f, in.Cursor, in.Limit)
+	rs, next, err := s.marked(ctx, f, in.Cursor, in.Limit)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -278,7 +278,7 @@ func (s *Server) lookup(ctx context.Context, in *lookupIn) (*out[list[Destinatio
 	if err := s.once(ctx, f, in.At, false); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	rs, _, err := s.routes.Routes(ctx, f, "", maxPaths)
+	rs, _, err := s.marked(ctx, f, "", maxPaths)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -333,7 +333,7 @@ func (s *Server) detail(ctx context.Context, in *detailIn) (*out[Destination], e
 	if err := s.once(ctx, f, in.At, false); err != nil {
 		return nil, s.failure(ctx, err)
 	}
-	rs, _, err := s.routes.Routes(ctx, f, "", maxPaths)
+	rs, _, err := s.marked(ctx, f, "", maxPaths)
 	if err != nil {
 		return nil, s.failure(ctx, err)
 	}
@@ -604,7 +604,7 @@ func (s *Server) views(ctx context.Context, in *ViewsInput) (*perspective.Result
 		return nil, nil, s.failure(ctx, err)
 	}
 	const enough = 200000 // Covering routes times views, for a few thousand routers.
-	rs, more, err := s.routes.Routes(ctx, f, "", enough)
+	rs, more, err := s.marked(ctx, f, "", enough)
 	if err != nil {
 		return nil, nil, s.failure(ctx, err)
 	}
@@ -662,10 +662,16 @@ func (s *Server) searchDestinations(ctx context.Context, in *destinationsIn) (*o
 	if err := s.once(ctx, f, in.At, in.Copies); err != nil {
 		return nil, s.failure(ctx, err)
 	}
+	a, err := s.away(ctx, in.At)
+	if err != nil {
+		return nil, s.failure(ctx, err)
+	}
+	f.Away = a.views()
 	ds, next, err := s.routes.Destinations(ctx, f, in.Cursor, in.Limit)
 	if err != nil {
 		return nil, s.fail(ctx, err)
 	}
+	a.markAll(ds)
 	ls, err := s.listDestinations(ctx, ds)
 	if err != nil {
 		return nil, err

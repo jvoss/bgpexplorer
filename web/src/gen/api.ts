@@ -3252,6 +3252,11 @@ export interface components {
             /** @description Whether some router has it in the global table */
             global: boolean;
             /**
+             * Format: date-time
+             * @description The sessions with all routers that have it are down, the last one since then. This is what was last known
+             */
+            last_known_since?: string;
+            /**
              * Format: int64
              * @description Distinct next hops
              */
@@ -3327,6 +3332,11 @@ export interface components {
             /** @description MPLS labels, or VNIs when encapsulation is an overlay */
             labels: number[];
             large_communities: string[];
+            /**
+             * Format: date-time
+             * @description The session that it came from is down since then. This is the last known route
+             */
+            last_known_since?: string;
             /** Format: int32 */
             local_pref?: number;
             mac?: string;
@@ -4238,6 +4248,11 @@ export interface components {
              * @description The session is down since then, and its last known routes are kept in case the router returns soon
              */
             held_since?: string;
+            /**
+             * Format: date-time
+             * @description When its last known routes are withdrawn unless it is back
+             */
+            held_until?: string;
             id: string;
             /**
              * Format: int64
@@ -4497,6 +4512,11 @@ export interface components {
             /** @description MPLS labels, or VNIs when encapsulation is an overlay */
             labels: number[];
             large_communities: string[];
+            /**
+             * Format: date-time
+             * @description The session that it came from is down since then. This is the last known route
+             */
+            last_known_since?: string;
             /** Format: int32 */
             local_pref?: number;
             mac?: string;

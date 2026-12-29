@@ -63,6 +63,8 @@ type Config struct {
 	ServerAddressGuessed bool
 	// Proxy may be nil.
 	Proxy *sso.Proxy
+	// HoldRoutes is for how long routes stay after their session has ended.
+	HoldRoutes time.Duration
 }
 
 const (

@@ -20,6 +20,8 @@ type Route struct {
 	Withdrawn uint8     `ch:"withdrawn" json:"-"`
 	ChangedAt time.Time `ch:"changed_at" json:"changed_at" doc:"When the route last changed"`
 	SessionID uint64    `ch:"session_id" json:"-"`
+	// LastKnownSince comes from the sessions, which are not stored here.
+	LastKnownSince *time.Time `ch:"-" json:"last_known_since,omitempty" doc:"The session that it came from is down since then. This is the last known route"`
 
 	Collector  string `ch:"collector" json:"collector"`
 	Source     string `ch:"source" json:"source" enum:"bgp,bmp"`

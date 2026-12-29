@@ -271,6 +271,22 @@ of the collector. Otherwise it names itself as the next hop.
 Over BMP, a router can leave out such a next hop. Then pages say that it does not
 report one.
 
+## When a session drops
+
+You see at once that the session is down. Its routes stay for five minutes, marked
+as the last known ones, because most sessions are back by then with the same routes.
+So a restart of a router or its BGP daemon does not fill the history, and sets off
+no alert about routes. Alerts about the session are sent at once.
+
+When the router is back and has sent its table, the history shows only what is
+different. If it stays away, its routes are withdrawn, as of the moment when the
+session ended. That happens at once when a router reports over BMP that a neighbor
+of its own went down, or when a session is closed or removed in BGP Explorer.
+
+`BGPX_HOLD_ROUTES_MINUTES` on the server changes the time for all collectors. With 0,
+routes go as soon as their session ends. A router that does not send End-of-RIB after
+its table has its old routes sorted out five minutes after its return.
+
 ## Sessions that are gone for good
 
 A session or table that you took off a router stays in the list as down, because

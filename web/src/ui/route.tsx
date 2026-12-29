@@ -5,11 +5,11 @@ import { type ASName, call, client, type Route } from "../lib/api";
 import { brief, useASLabels, useASName } from "../lib/asnames";
 import { evpnType, familyName, ORIGINS, RIBS, routeName, viewName } from "../lib/bgp";
 import { useCommunity } from "../lib/communities";
-import { ago, isRecent, plural, stamp } from "../lib/format";
+import { ago, isRecent, plural, since, stamp } from "../lib/format";
 import { useOwners } from "../lib/owners";
 import { term } from "../lib/scope";
 import { useAccess } from "../lib/session";
-import { Table } from "./base";
+import { Status, Table } from "./base";
 import { Icon } from "./Icon";
 import { Addr, Owner } from "./NetBox";
 
@@ -28,6 +28,19 @@ export function RouteLink({ route, at }: { route: Pick<Route, "family" | "nlri" 
     >
       {routeName(route.nlri)}
     </Link>
+  );
+}
+
+/** For a route of a session that is down. */
+export function LastKnown({ of }: { of: { last_known_since?: string } }) {
+  const at = of.last_known_since;
+  if (at === undefined) return null;
+  return (
+    <div className="hint">
+      <Status tone="warning" title={stamp(at)}>
+        Last known, session down since {since(at)}
+      </Status>
+    </div>
   );
 }
 

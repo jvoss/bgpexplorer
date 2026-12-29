@@ -61,6 +61,10 @@ type Filter struct {
 	// Skip leaves out views that another collector already covers.
 	Skip []View
 
+	// Away are views whose session is down. Destinations says of which
+	// destinations nothing else is known.
+	Away []View
+
 	// Scope confines the query, whatever the other fields say. Nil does not.
 	Scope *Scope
 

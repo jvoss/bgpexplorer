@@ -110,6 +110,7 @@ func (r *Result) Fleet() Fleet {
 				n = len(f.Paths)
 				paths[k] = n
 				f.Paths = append(f.Paths, PathUse{Route: v.Selected[j], Exits: []int{}})
+				f.Paths[n].Route.LastKnownSince = nil // That is about one router.
 			}
 			if !counted[n] {
 				counted[n] = true
