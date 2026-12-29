@@ -210,6 +210,7 @@ func (c *Collector) Reload(file *Config) error {
 func (c *Collector) Manage(managed *pb.Config) *pb.ConfigStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.hold(managed)
 	if !c.file.alone() && anew(c.managed.GetSettings(), managed.GetSettings()) {
 		next, _ := merge(c.file, managed)
 		if err := next.validate(); err != nil {
@@ -236,6 +237,20 @@ func (c *Collector) Manage(managed *pb.Config) *pb.ConfigStatus {
 	}
 	c.log.Info("configuration from the server applied", "revision", managed.GetRevision(), "neighbors", len(managed.GetNeighbors()))
 	return c.status()
+}
+
+// hold takes over for how long to keep the tables of sessions that ended.
+func (c *Collector) hold(managed *pb.Config) {
+	wait := time.Duration(managed.GetHoldRoutes()) * time.Second
+	c.pipeline.Hold(wait)
+	c.pipeline.Renew(managed.GetRenew())
+	if managed.HoldRoutes == nil && c.keeps {
+		// This is an older server. It withdraws every table whose session ends,
+		// and would never get back what was not sent again.
+		c.log.Warn("the server cannot take over kept routes, starting again to send all of them")
+		c.again()
+	}
+	c.keeps = c.keeps || wait > 0
 }
 
 // status says which configuration is in use and what is wrong with it. The
@@ -301,7 +316,9 @@ func (c *Collector) apply(cfg *Config) error {
 
 // remember keeps the server's part for the next start. It holds passwords.
 func (c *Collector) remember(managed *pb.Config) error {
-	b, err := proto.Marshal(managed)
+	plain, _ := proto.Clone(managed).(*pb.Config)
+	plain.HoldRoutes, plain.Renew = nil, nil // The next server may not know of them.
+	b, err := proto.Marshal(plain)
 	if err != nil {
 		return fmt.Errorf("encode configuration: %w", err)
 	}
