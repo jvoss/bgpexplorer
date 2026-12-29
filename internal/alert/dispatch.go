@@ -375,8 +375,9 @@ func (d *Dispatcher) nextRoutes(ctx context.Context, r *metastore.AlertRule, now
 	return append(events, away...), metastore.Cursor{CursorAt: next.At, CursorID: next.Seq, CursorKey: next.Key}, more, err
 }
 
-// awayAfter is for how long a session may be down before rules about routes say
-// so. Until then, nobody needs to know: it may be back with the same routes.
+// awayAfter is for how long a session has to be down before rules about routes
+// say so. Until then, nobody needs to know: it may be back with the same routes.
+// It takes longer when its collector keeps the routes for longer.
 var awayAfter = 5 * time.Minute
 
 // Gone is what a rule tells of a router that stays away.
@@ -393,12 +394,12 @@ func (d *Dispatcher) away(ctx context.Context, r *metastore.AlertRule, f *routes
 	if !matches(r.Selector.Events, "withdraw") {
 		return nil, nil
 	}
-	as, err := d.meta.Away(ctx, after.Add(-awayAfter), until.Add(-awayAfter))
+	as, err := d.meta.Away(ctx, after, until, awayAfter)
 	if err != nil {
 		return nil, err
 	}
 	var views []routestore.View
-	since, at := until, map[string]time.Time{}
+	since, at, due := until, map[string]time.Time{}, map[string]time.Time{}
 	for _, a := range as {
 		if !matches(r.Selector.Routers, a.Router) {
 			continue
@@ -410,6 +411,9 @@ func (d *Dispatcher) away(ctx context.Context, r *metastore.AlertRule, f *routes
 		if x, ok := at[a.Router]; !ok || a.At.Before(x) {
 			at[a.Router] = a.At
 		}
+		if a.Due.After(due[a.Router]) {
+			due[a.Router] = a.Due
+		}
 	}
 	left, err := d.routes.LeftBy(ctx, f, views, since.Add(-routestore.ClockSlack))
 	if err != nil {
@@ -418,16 +422,16 @@ func (d *Dispatcher) away(ctx context.Context, r *metastore.AlertRule, f *routes
 	var events []Event
 	for _, l := range left {
 		g := &Gone{RouterName: l.Router, Since: at[l.Router], Routes: l.Routes, Some: l.Some}
-		events = append(events, Event{ID: fmt.Sprintf("away-%d-%s-%d", r.ID, l.Router, g.Since.UnixMicro()), Type: "route.away", Time: g.Since.Add(awayAfter),
-			Title: awayTitle(g), Rule: r.Name, Status: StatusEvent, Severity: "warning", Data: g, About: "away|" + l.Router})
+		events = append(events, Event{ID: fmt.Sprintf("away-%d-%s-%d", r.ID, l.Router, g.Since.UnixMicro()), Type: "route.away", Time: due[l.Router],
+			Title: awayTitle(g, due[l.Router].Sub(g.Since)), Rule: r.Name, Status: StatusEvent, Severity: "warning", Data: g, About: "away|" + l.Router})
 	}
 	return events, nil
 }
 
-func awayTitle(g *Gone) string {
-	long := fmt.Sprintf("%.0f minutes", awayAfter.Minutes())
-	if awayAfter < time.Minute {
-		long = fmt.Sprintf("%.0f seconds", awayAfter.Seconds())
+func awayTitle(g *Gone, away time.Duration) string {
+	long := fmt.Sprintf("%.0f minutes", away.Minutes())
+	if away < 90*time.Second {
+		long = fmt.Sprintf("%.0f seconds", away.Seconds())
 	}
 	what := fmt.Sprintf("%d routes that match", g.Routes)
 	if g.Routes == 1 {

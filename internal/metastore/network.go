@@ -524,15 +524,21 @@ type Away struct {
 	At        time.Time `db:"at"`
 	// Since is when the server first heard, of late, that it ended.
 	Since time.Time `db:"since"`
+	// Due is when it was away long enough and its routes were withdrawn.
+	Due time.Time `db:"due"`
 }
 
-// Away lists the sessions that are down, and of which the server heard so after
-// one time and up to another.
-func (s *Store) Away(ctx context.Context, after, until time.Time) ([]Away, error) {
-	return collect[Away](ctx, s, `SELECT p.collector, p.id AS peer_id, p.router_name, e.stored_at AS at,
-		  least(e.stored_at, (SELECT min(stored_at) FROM peer_events x WHERE x.collector = p.collector AND x.peer_id = p.id AND NOT x.up AND x.stored_at > now() - interval '2 days')) AS since
+// Away lists the sessions that are down and became due after one time and up to
+// another. They are due after some wait, but not while their routes are kept or
+// still being withdrawn.
+func (s *Store) Away(ctx context.Context, after, until time.Time, wait time.Duration) ([]Away, error) {
+	return collect[Away](ctx, s, `SELECT * FROM (SELECT p.collector, p.id AS peer_id, p.router_name, e.stored_at AS at,
+		  least(e.stored_at, (SELECT min(stored_at) FROM peer_events x WHERE x.collector = p.collector AND x.peer_id = p.id AND NOT x.up AND x.stored_at > now() - interval '2 days')) AS since,
+		  greatest(e.stored_at + $3::interval, p.withdrawn_at) AS due
 		FROM peers p JOIN LATERAL (SELECT stored_at FROM peer_events e WHERE e.collector = p.collector AND e.peer_id = p.id AND NOT e.up ORDER BY ts DESC LIMIT 1) e ON true
-		WHERE NOT p.up AND e.stored_at > $1 AND e.stored_at <= $2 ORDER BY p.collector, p.id`, after, until)
+		WHERE NOT p.up AND e.stored_at <= $2::timestamptz - $3::interval AND NOT `+kept+`
+		  AND NOT EXISTS (SELECT 1 FROM sweeps w WHERE w.collector = p.collector AND w.peer_id = p.id AND w.family = '')) x
+		WHERE due > $1 AND due <= $2 ORDER BY collector, peer_id`, after, until, wait)
 }
 
 // FirstTables returns when the tables of peers were complete for the first
@@ -617,6 +623,9 @@ func (s *Store) SweepsDone(ctx context.Context, ws []Sweep) error {
 	for i := range ws {
 		w := &ws[i]
 		b.Queue("DELETE FROM sweeps WHERE collector = $1 AND peer_id = $2 AND family = $3 AND before = $4 AND seq = $5", w.Collector, w.PeerID, w.Family, w.Before, w.Seq)
+		if w.Family == "" {
+			b.Queue("UPDATE peers SET withdrawn_at = now() WHERE collector = $1 AND id = $2 AND NOT up", w.Collector, w.PeerID)
+		}
 	}
 	return wrap("finish sweeps", s.pool.SendBatch(ctx, b).Close())
 }

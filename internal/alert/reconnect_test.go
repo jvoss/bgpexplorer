@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -34,7 +35,7 @@ func newRouter(t *testing.T, s metastore.Selector) *router {
 
 func (r *router) up() {
 	now := time.Now()
-	r.peer = metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{"ipv4-unicast"}, Since: now, SessionID: now.UnixNano()}
+	r.peer = metastore.Peer{Collector: "col-1", ID: "p1", RouterName: "rr1", Families: []string{"ipv4-unicast"}, Since: now, SessionID: now.UnixNano(), TableID: now.UnixNano()}
 	require.NoError(r.t, r.meta.PeerUp(r.t.Context(), &r.peer))
 	r.feed.Peer = &pb.Peer{Id: "p1", RouterName: "rr1", SessionId: uint64(now.UnixNano())}
 }
@@ -44,13 +45,32 @@ func (r *router) sweep(family string, before int64, ifLeft bool) {
 }
 
 func (r *router) complete() {
-	r.sweep("ipv4-unicast", r.peer.SessionID, true)
+	r.sweep("ipv4-unicast", r.peer.TableID, true)
 	require.NoError(r.t, r.meta.PeerSynced(r.t.Context(), "col-1", "p1", r.peer.SessionID, time.Now()))
 }
 
 func (r *router) down() {
 	r.sweep("", r.peer.SessionID+1, false)
 	require.NoError(r.t, r.meta.PeerDown(r.t.Context(), &r.peer, time.Now(), "lost"))
+}
+
+// kept ends the session while the collector keeps its routes.
+func (r *router) kept() {
+	require.NoError(r.t, r.meta.PeerKept(r.t.Context(), &r.peer, time.Now(), "lost"))
+}
+
+// lost gives up the routes that were kept.
+func (r *router) lost() {
+	r.sweep("", r.peer.TableID+1, false)
+	require.NoError(r.t, r.meta.TableLost(r.t.Context(), &r.peer))
+}
+
+// back goes on with the table of the last session.
+func (r *router) back() {
+	now := time.Now()
+	r.peer.Since, r.peer.SessionID = now, now.UnixNano()
+	require.NoError(r.t, r.meta.PeerUp(r.t.Context(), &r.peer))
+	r.feed.Peer = &pb.Peer{Id: "p1", RouterName: "rr1", SessionId: uint64(now.UnixNano()), TableId: uint64(r.peer.TableID)}
 }
 
 func (r *router) announce(nlri string, opts ...testdb.Option) {
@@ -193,4 +213,59 @@ func TestRouterStaysAway(t *testing.T) {
 	r.complete()
 	time.Sleep(3 * time.Second)
 	assert.Empty(t, r.told())
+}
+
+// While the routes of a lost session are kept, only the session is news.
+func TestRoutesAreKept(t *testing.T) {
+	alert.Away(t, 2*time.Second)
+	r := newRouter(t, metastore.Selector{Query: "origin:65002", Events: []string{"withdraw"}})
+	rules, err := r.meta.AlertRules(t.Context())
+	require.NoError(t, err)
+	r.rule("sessions", "session", *rules[0].DestinationID, metastore.Selector{Events: []string{"down"}})
+	r.up()
+	for _, p := range []string{"20.1.0.0/16", "20.2.0.0/16", "20.3.0.0/16"} {
+		r.announce(p)
+	}
+	r.complete()
+	assert.Empty(t, r.told())
+	r.kept()
+	time.Sleep(3 * time.Second) // Session events are read once they are settled.
+	first := r.told()
+	require.Len(t, first, 1)
+	assert.Contains(t, first[0], "rr1")
+	assert.NotContains(t, first[0], "20.1")
+	assert.Empty(t, r.told(), "the usual time is over, the routes are still here")
+	r.back()
+	r.complete()
+	key := xxhash.Sum64String("ipv4-unicast||20.2.0.0/16\x00\x00\x00\x00")
+	require.NoError(t, r.meta.QueueMissing(t.Context(), "col-1", "p1", time.Now().UnixNano(), []uint64{key}))
+	assert.Equal(t, []string{"rr1 withdrew 20.2.0.0/16"}, r.told(), "it did not come back")
+
+	r.kept()
+	time.Sleep(4 * time.Second)
+	assert.Len(t, r.told(), 1)
+	assert.Empty(t, r.told())
+	r.lost()
+	said := r.told()
+	require.Len(t, said, 1)
+	assert.Regexp(t, `^rr1 has been away for ([5-9]|1\d) seconds\. 2 routes that match went with it: 20\.1\.0\.0/16, 20\.3\.0\.0/16$`, said[0])
+	assert.Empty(t, r.told(), "once is enough")
+}
+
+// The withdrawal may take longer than the rules wait. They must not look before.
+func TestLostRoutesAreWithdrawnLate(t *testing.T) {
+	alert.Away(t, time.Second)
+	r := newRouter(t, metastore.Selector{Query: "origin:65002", Events: []string{"withdraw"}})
+	r.up()
+	r.announce("20.1.0.0/16")
+	r.complete()
+	assert.Empty(t, r.told())
+	r.kept()
+	assert.Empty(t, r.told())
+	r.lost()
+	for range 2 {
+		time.Sleep(2 * time.Second)
+		require.NoError(t, r.d.Run(t.Context(), time.Now().Add(3*time.Second)))
+	}
+	require.Len(t, r.told(), 1)
 }
