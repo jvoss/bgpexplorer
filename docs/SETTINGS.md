@@ -35,6 +35,7 @@ settings. Secrets are not shown there.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
+| `BGPX_HOLD_ROUTES_MINUTES` | `5` | How long the last known routes of a router stay after its session has ended, 60 at most. If it returns in time, only what differs is stored. 0 withdraws them at once |
 | `BGPX_RETENTION_DAYS` | `90` | How far back the time machine goes |
 | `BGPX_SNAPSHOT_DAILY_DAYS` | `7` | How long daily snapshots are kept before they thin out to weekly ones. More makes old times faster to open and takes more space |
 | `BGPX_HISTORY_MAX_GB` | `0` | Drop the oldest days when history grows beyond this. 0 means no limit |

@@ -59,6 +59,7 @@ type Server struct {
 	insecure bool
 	hub      *live.Hub
 	box      *alert.Box
+	hold     *uint32 // Seconds.
 	beat     time.Duration
 	register time.Duration
 	identity atomic.Pointer[pki.Identity]

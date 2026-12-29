@@ -37,6 +37,10 @@ message Config {
   repeated Neighbor neighbors = 2;
   repeated Place places = 3;
   Settings settings = 4; // Only for a collector that joined with its own key.
+  // For how many seconds to keep the table of a session that ended. A server that
+  // cannot take over kept tables leaves it out, unlike one that wants none.
+  optional uint32 hold_routes = 5;
+  repeated string renew = 6; // IDs of peers whose next session starts a new table.
 }
 
 // What a collector does, as set on the server. If its own file sets BGP or BMP,
@@ -117,6 +121,9 @@ message Peer {
   string vrf_name = 15;           // What the router calls the VRF behind distinguisher.
   string description = 16;        // What the router's configuration says about the neighbor.
   string software = 17;           // What the router says it runs (BMP sysDescr).
+  // The session that began the table which this one goes on with. 0 means that
+  // it began its own.
+  uint64 table_id = 18;
 }
 
 message Route {
@@ -177,6 +184,8 @@ message Control {
     EndOfRib end_of_rib = 3;
     RouterInfo router_info = 5;
     TableSizes table_sizes = 6;
+    Missing missing = 7;
+    TableLost table_lost = 8;
   }
   uint64 seq = 4;
 }
@@ -188,6 +197,22 @@ message PeerUp {
 message PeerDown {
   Peer peer = 1;
   string reason = 2;
+  // The router may be back soon. Its routes stay until the collector says more.
+  bool kept = 3;
+}
+
+// Routes of a kept table that the router did not announce again. The keys are
+// xxHash64 of family, RD and NLRI with "|" in between, and the path ID in four
+// octets.
+message Missing {
+  Peer peer = 1;
+  repeated fixed64 keys = 2;
+}
+
+// The router did not come back in time for its kept table.
+message TableLost {
+  Peer peer = 1;
+  uint64 dropped = 2; // When its last session ended, in Unix nanoseconds.
 }
 
 // What is known about a router changed, while its sessions stay up.

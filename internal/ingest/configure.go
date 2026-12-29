@@ -28,6 +28,13 @@ const (
 // when that changed, box holds the passwords.
 func (s *Server) Manage(hub *live.Hub, box *alert.Box) { s.hub, s.box = hub, box }
 
+// HoldRoutes sets for how long collectors keep the routes of a session that
+// ended. Zero withdraws them at once.
+func (s *Server) HoldRoutes(d time.Duration) {
+	n := uint32(d / time.Second) //nolint:gosec // an hour at most
+	s.hold = &n
+}
+
 // configure keeps one collector's configuration up to date while it is
 // connected, and says so to denied when the collector may no longer be.
 func (s *Server) configure(ctx context.Context, id, key string, log *slog.Logger, send func(*pb.StreamResponse) error, denied chan<- struct{}) {
@@ -95,7 +102,10 @@ func (s *Server) config(ctx context.Context, id string) (*pb.Config, error) {
 	// The revision comes from when entries changed, not from what they say, so
 	// that it reveals nothing about passwords.
 	h := sha256.New()
-	c := &pb.Config{}
+	c := &pb.Config{HoldRoutes: s.hold}
+	if s.hold != nil {
+		_, _ = fmt.Fprintln(h, "hold", *s.hold)
+	}
 	for i := range ns {
 		n := &ns[i]
 		_, _ = fmt.Fprintln(h, "neighbor", n.ID, n.UpdatedAt.UnixMicro())
