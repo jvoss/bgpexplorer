@@ -65,15 +65,26 @@ type Sink interface {
 type ribState struct {
 	mu      sync.Mutex
 	session uint64
+	began   time.Time
 	closed  bool
 	routes  map[uint64]uint64
-	total   *atomic.Int64 // Routes in all tables of the router.
+	total   *totals
+
+	// What is left of the table that this one goes on with. The router has not
+	// announced these routes again yet. See keep.go.
+	table      uint64 // The session that began it.
+	old        map[uint64]uint64
+	doubts     uint64        // How many there were when it began.
+	firstDrop  time.Time     // Since then it was not complete. Zero if it is.
+	dropped    atomic.Uint64 // The end of the session, as the server knows it.
+	keptRoutes int64
 
 	// Apart from the rest, because a session that waits for a full spool keeps mu.
-	sizesMu sync.Mutex
-	sizes   map[string]uint64 // Routes by family.
-	arrived map[string]bool   // Families whose table is complete.
-	counted []*pb.RouterCount // By the router, since the last report.
+	sizesMu  sync.Mutex
+	sizes    map[string]uint64 // Routes by family.
+	oldSizes map[string]uint64 // The same for old.
+	arrived  map[string]bool   // Families whose table is complete.
+	counted  []*pb.RouterCount // By the router, since the last report.
 
 	// A route that changes all the time would fill history by itself. After
 	// flapLimit changes in a minute only its latest state is recorded, every
@@ -83,6 +94,12 @@ type ribState struct {
 	held     map[uint64]heldRoute
 	released time.Time
 	peer     *pb.Peer
+}
+
+// totals are the routes in all tables of a router.
+type totals struct {
+	live atomic.Int64
+	kept atomic.Int64 // Of sessions that ended.
 }
 
 type heldRoute struct {
@@ -102,7 +119,12 @@ type Pipeline struct {
 
 	ribsMu sync.RWMutex
 	ribs   map[string]*ribState
-	totals map[string]*atomic.Int64 // By source and router.
+	totals map[string]*totals // By source and router.
+	kept   map[string]*ribState
+	renew  map[string]bool
+
+	hold   atomic.Int64
+	doubts atomic.Uint64
 
 	mu      sync.Mutex
 	batch   *pb.Batch
@@ -124,7 +146,7 @@ var (
 func NewPipeline(sink Sink, bootID uint64, maxPrefixes int, m *Metrics, log *slog.Logger) *Pipeline {
 	p := &Pipeline{
 		sink: sink, log: log, bootID: bootID, maxPrefixes: maxPrefixes, metrics: m, flapLimit: DefaultFlapLimit, heldPeriod: heldPeriod,
-		ribs: map[string]*ribState{}, totals: map[string]*atomic.Int64{},
+		ribs: map[string]*ribState{}, totals: map[string]*totals{}, kept: map[string]*ribState{},
 	}
 	p.reset()
 	return p
@@ -167,6 +189,7 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 			return
 		case now := <-t.C:
 			p.release(now)
+			p.expire(now)
 			if now.Sub(reported) >= sizesEvery {
 				reported = now
 				p.ReportSizes()
@@ -203,9 +226,27 @@ func (s *ribState) tables(id string) []*pb.TableSize {
 	out := make([]*pb.TableSize, 0, 1+len(s.sizes))
 	out = append(out, &pb.TableSize{PeerId: id})
 	for family, n := range s.sizes {
-		out = append(out, &pb.TableSize{PeerId: id, Family: family, Routes: n})
+		out = append(out, &pb.TableSize{PeerId: id, Family: family, Routes: n + s.oldSizes[family]})
+	}
+	for family, n := range s.oldSizes {
+		if s.sizes[family] == 0 && n > 0 {
+			out = append(out, &pb.TableSize{PeerId: id, Family: family, Routes: n})
+		}
 	}
 	return out
+}
+
+// routeCount returns how many routes the server has of the table.
+func (s *ribState) routeCount() (n uint64) {
+	s.sizesMu.Lock()
+	defer s.sizesMu.Unlock()
+	for _, x := range s.sizes {
+		n += x
+	}
+	for _, x := range s.oldSizes {
+		n += x
+	}
+	return n
 }
 
 // Flush ships whatever is pending.
@@ -218,7 +259,8 @@ func (p *Pipeline) flush() bool {
 	return p.flushLocked()
 }
 
-// PeerUp starts a fresh view of a peer.
+// PeerUp starts a view of a peer. It is a fresh one, unless the table of the
+// session before was kept.
 func (p *Pipeline) PeerUp(peer *pb.Peer) {
 	peer.RouterName = cmp.Or(clean(peer.GetRouterName()), peer.GetRouter())
 	if peer.GetSessionId() < p.floor {
@@ -230,16 +272,29 @@ func (p *Pipeline) PeerUp(peer *pb.Peer) {
 	router := peer.GetSource() + "|" + peer.GetRouter()
 	total := p.totals[router]
 	if total == nil {
-		total = &atomic.Int64{}
+		total = &totals{}
 		p.totals[router] = total
 	}
-	old := p.ribs[peer.GetId()]
-	p.ribs[peer.GetId()] = &ribState{routes: map[uint64]uint64{}, sizes: map[string]uint64{}, arrived: map[string]bool{}, total: total, session: peer.GetSessionId(), peer: peer, released: time.Now()}
+	now := time.Now()
+	old, kept, renew := p.ribs[peer.GetId()], p.unkeep(peer.GetId()), p.renew[peer.GetId()]
+	delete(p.renew, peer.GetId())
+	rib := &ribState{
+		routes: map[uint64]uint64{}, sizes: map[string]uint64{}, arrived: map[string]bool{}, total: total, peer: peer,
+		session: peer.GetSessionId(), table: peer.GetSessionId(), began: now, released: now, doubts: p.doubts.Load(),
+	}
+	rib.mu.Lock()
+	p.ribs[peer.GetId()] = rib
 	p.ribsMu.Unlock()
 	p.metrics.peers.Inc()
 	if old != nil { // Its connection has not noticed yet that it is dead.
 		p.discard(old)
+		p.Flush() // Its last changes may be lost, and then its table cannot go on.
+		p.resume(rib, old, renew, now)
+	} else if kept != nil && !p.resume(rib, kept, renew, now) {
+		p.lose(kept)
 	}
+	peer.TableId = rib.table
+	rib.mu.Unlock()
 	p.control(&pb.Control{Body: &pb.Control_PeerUp{PeerUp: &pb.PeerUp{Peer: peer}}})
 }
 
@@ -250,18 +305,23 @@ func (p *Pipeline) Describe(source, router string, about speaker.About) {
 	}}})
 }
 
-// PeerDown discards a peer's state. The server withdraws its routes.
-func (p *Pipeline) PeerDown(peer *pb.Peer, reason string, _ speaker.End) {
-	p.ribsMu.Lock()
-	rib := p.ribs[peer.GetId()]
-	if rib == nil || rib.session != peer.GetSessionId() {
-		p.ribsMu.Unlock()
+// PeerDown ends a session. The server withdraws its routes, unless they are kept
+// because the router may be back soon.
+func (p *Pipeline) PeerDown(peer *pb.Peer, reason string, end speaker.End) {
+	rib := p.rib(peer)
+	if rib == nil {
 		return // A newer session has taken over.
 	}
-	delete(p.ribs, peer.GetId())
-	p.ribsMu.Unlock()
 	p.discard(rib)
-	p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: clean(reason)}}})
+	p.ribsMu.Lock()
+	if p.ribs[peer.GetId()] != rib {
+		p.ribsMu.Unlock()
+		return // The same, just now.
+	}
+	delete(p.ribs, peer.GetId())
+	kept := end == speaker.Broken && p.keep(rib, time.Now())
+	p.ribsMu.Unlock()
+	rib.dropped.Store(p.control(&pb.Control{Body: &pb.Control_PeerDown{PeerDown: &pb.PeerDown{Peer: peer, Reason: clean(reason), Kept: kept}}}))
 }
 
 // Counts notes what a router counted for one of its tables, next to what is
@@ -318,9 +378,12 @@ func (s *ribState) takeCounts() []*pb.RouterCount {
 func (p *Pipeline) discard(rib *ribState) {
 	rib.mu.Lock()
 	defer rib.mu.Unlock()
+	if rib.closed {
+		return
+	}
 	rib.closed = true
 	p.metrics.routes.Sub(float64(len(rib.routes)))
-	rib.total.Add(-int64(len(rib.routes)))
+	rib.total.live.Add(-int64(len(rib.routes)))
 	p.metrics.peers.Dec()
 }
 
@@ -342,7 +405,15 @@ func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
 	}
 	rib.sizesMu.Lock()
 	rib.arrived[family] = true
+	complete := len(peer.GetFamilies()) > 0 && !slices.ContainsFunc(peer.GetFamilies(), func(f string) bool { return !rib.arrived[f] })
 	rib.sizesMu.Unlock()
+	if complete {
+		rib.mu.Lock()
+		if !rib.closed {
+			p.settle(rib)
+		}
+		rib.mu.Unlock()
+	}
 	// The size first: a table that is complete must not look empty.
 	p.control(&pb.Control{Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
 	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
@@ -383,7 +454,7 @@ func (p *Pipeline) Update(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	}
 	after := len(rib.routes)
 	p.metrics.routes.Add(float64(after - before))
-	total := rib.total.Add(int64(after - before))
+	total := rib.total.live.Add(int64(after - before))
 	p.metrics.received.Add(float64(len(routes)))
 	if len(changed) > 0 {
 		p.metrics.changed.Add(float64(len(changed)))
@@ -403,12 +474,20 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 	old, known := s.routes[key]
 	if r.GetWithdrawn() {
 		if !known {
-			return false
+			_, known = s.reclaim(key, r.GetFamily())
+			return known
 		}
 		delete(s.routes, key)
 		s.count(r.GetFamily(), false)
 	} else {
 		content := contentHash(r, attrs)
+		if !known {
+			if kept, ok := s.reclaim(key, r.GetFamily()); ok {
+				s.routes[key] = content
+				s.count(r.GetFamily(), true)
+				return kept != content
+			}
+		}
 		if known && old == content {
 			return false
 		}
@@ -424,6 +503,17 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 		s.recent[key]++
 	}
 	return true
+}
+
+// reclaim takes a route out of what is left of the kept table.
+func (s *ribState) reclaim(key uint64, family string) (content uint64, ok bool) {
+	if content, ok = s.old[key]; ok {
+		delete(s.old, key)
+		s.sizesMu.Lock()
+		s.oldSizes[family]--
+		s.sizesMu.Unlock()
+	}
+	return content, ok
 }
 
 func (s *ribState) count(family string, more bool) {
@@ -465,7 +555,7 @@ func (p *Pipeline) releaseRib(rib *ribState, now time.Time) {
 	}
 	rib.held = nil
 	p.metrics.routes.Add(float64(len(rib.routes) - before))
-	rib.total.Add(int64(len(rib.routes) - before))
+	rib.total.live.Add(int64(len(rib.routes) - before))
 }
 
 func routeKey(r *pb.Route) uint64 {
@@ -533,16 +623,18 @@ func (p *Pipeline) append(peer *pb.Peer, attrs *pb.Attributes, routes []*pb.Rout
 	p.batch.Routes = append(p.batch.Routes, routes...)
 }
 
-func (p *Pipeline) control(c *pb.Control) {
+// control sends a control and returns its time.
+func (p *Pipeline) control(c *pb.Control) uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.muted.Load() {
-		return
+		return 0
 	}
 	c.Seq = p.tick()
 	p.batch.Controls = append(p.batch.Controls, c)
 	// Routes apply before controls, so nothing may follow a control.
 	p.flushLocked()
+	return c.GetSeq()
 }
 
 // tick returns the current time in nanoseconds, forced to increase. It counts
@@ -570,6 +662,7 @@ func (p *Pipeline) flushLocked() bool {
 	if err := p.sink.Put(p.batch); err != nil {
 		// Losing a batch silently would leave the database wrong for as long
 		// as those routes stay stable, so this must be loud.
+		p.Doubt()
 		p.metrics.lost.Add(float64(len(p.batch.GetRoutes())))
 		p.log.Error("batch lost: could not write to spool", "error", err, "routes", len(p.batch.GetRoutes()),
 			"bytes", proto.Size(p.batch))

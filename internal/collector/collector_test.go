@@ -113,12 +113,15 @@ func TestSpoolSurvivesRestartAndDamage(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README"), nil, 0o600))
 
 	s = openSpool(t, dir, 1<<20)
+	losses := 0
+	s.OnLoss(func() { losses++ })
 	require.NoError(t, s.Put(batch(2, 1)))
 	assert.Equal(t, 4, s.Pending())
 	var id collector.BatchID
 	b, err := s.Next(t.Context(), id)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(4), b.GetSeq(), "damaged and missing files are skipped")
+	assert.Equal(t, 2, losses, "whoever keeps tables has to know")
 	s.Ack(collector.NewBatchID(1, 4))
 	assert.Equal(t, 1, s.Pending())
 	b, err = s.Next(t.Context(), id)
@@ -132,6 +135,20 @@ func TestSpoolSurvivesRestartAndDamage(t *testing.T) {
 	damaged, err := filepath.Glob(filepath.Join(dir, "*.damaged"))
 	require.NoError(t, err)
 	assert.Len(t, damaged, 2)
+
+	require.NoError(t, s.Put(batch(2, 2)))
+	waiting, err := filepath.Glob(filepath.Join(dir, "*-*"))
+	require.NoError(t, err)
+	for _, f := range waiting {
+		if !strings.HasSuffix(f, ".damaged") {
+			require.NoError(t, os.Remove(f))
+		}
+	}
+	require.NoError(t, s.Put(batch(2, 3)))
+	b, err = s.Next(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), b.GetSeq())
+	assert.Equal(t, 3, losses, "one that vanished counts as well")
 }
 
 func TestSpoolPushesBack(t *testing.T) {
