@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Sends full tables from simulated routers through a collector and a server into
 # the databases of scripts/devdb, then times typical queries. With copies, the
-# live table is multiplied first: 1000000 2 50 makes 100 million routes, and
-# needs some 4 GB of disk and memory. It fails when a page that shows totals is
-# slow, because nobody may ever wait for a look at the whole table.
+# live table is multiplied: 1000000 2 50 makes 100 million routes, and needs some
+# 4 GB of disk and memory. It fails when routers that are away for a moment have
+# their routes stored again, and when a page that shows totals is slow, because
+# nobody may ever wait for a look at the whole table.
 # usage: scripts/loadtest [routes per router] [routers] [copies]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,6 +20,7 @@ finish() {
 }
 ch() { docker exec bgpx-test-clickhouse clickhouse-client -u bgpx --password test -q "$1"; }
 pg() { docker exec bgpx-test-postgres psql -q -U bgpx -c "$1" 2>/dev/null; }
+simulate() { "$dir/bgpx-sim" -load "$routes" -routers "$routers" -bgp 127.0.0.1:10279 >>"$dir/sim.log" 2>&1 & pids+=($!); }
 trap finish EXIT
 go build -o "$dir/" ./cmd/...
 ch "DROP DATABASE IF EXISTS loadtest"; ch "CREATE DATABASE loadtest"
@@ -50,7 +52,7 @@ sleep 2
 "$dir/bgpx-collector" -config "$dir/collector.yaml" >"$dir/collector.log" 2>&1 & pids+=($!)
 sleep 2
 want=$((routes * routers)) start=$SECONDS got=0
-"$dir/bgpx-sim" -load "$routes" -routers "$routers" -bgp 127.0.0.1:10279 >"$dir/sim.log" 2>&1 & pids+=($!)
+simulate
 while [ "$got" -lt "$want" ]; do
   [ $((SECONDS - start)) -lt 900 ] || { tail "$dir"/*.log; exit 1; }
   sleep 1
@@ -59,6 +61,21 @@ done
 echo "stored $got routes in $((SECONDS - start)) s"
 ps -o rss=,args= -p "$(IFS=,; echo "${pids[*]}")" | awk '{printf "%d MB %s\n", $1/1024, $2}' | sed "s#$dir/##"
 ch "SELECT table, formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE active AND database='loadtest' GROUP BY table ORDER BY sum(bytes_on_disk) DESC LIMIT 3"
+# All routers go without a word and are back with the same routes. That may not
+# store them once more.
+had=$(ch "SELECT count() FROM loadtest.route_events") start=$SECONDS
+kill -9 "${pids[2]}"; unset 'pids[2]'
+sleep 50
+[ "$(ch "SELECT count() FROM loadtest.rib FINAL WHERE NOT withdrawn")" -ge "$want" ] || { echo "Routes went away with the sessions."; exit 1; }
+simulate
+until [ "$(docker exec bgpx-test-postgres psql -At -U bgpx -d loadtest -c "SELECT count(*) FROM peers WHERE up AND synced AND since > now() - interval '15 minutes' AND flaps > 0")" = "$routers" ]; do
+  [ $((SECONDS - start)) -lt 900 ] || { tail "$dir"/*.log; exit 1; }
+  sleep 1
+done
+sleep 10
+new=$(($(ch "SELECT count() FROM loadtest.route_events") - had))
+echo "the routers were away for 50 s and complete again after $((SECONDS - start - 10)) s, $new rows were new"
+[ "$new" -le $((want / 100)) ] || { echo "That is more than one in a hundred."; exit 1; }
 api=http://127.0.0.1:28080/api/v1
 curl -sf -c "$dir/jar" -H 'Content-Type: application/json' -d "{\"username\":\"load\",\"password\":\"$password\"}" $api/auth/login >/dev/null
 if [ "$copies" -gt 1 ]; then

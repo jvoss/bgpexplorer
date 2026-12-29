@@ -13,14 +13,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/jvoss/bgpexplorer/internal/bgpdecode"
 	"github.com/jvoss/bgpexplorer/internal/bmp"
+	"github.com/jvoss/bgpexplorer/internal/collector"
+	pb "github.com/jvoss/bgpexplorer/internal/gen/collectorv1"
 	"github.com/jvoss/bgpexplorer/internal/speaker"
 	"github.com/jvoss/bgpexplorer/internal/testbgp"
 )
@@ -108,6 +113,7 @@ router bgp 65000 vrf RED
   import vpn
  exit-address-family
  address-family l2vpn evpn
+  rd 10.255.0.1:50
   advertise ipv4 unicast
   advertise ipv6 unicast
  exit-address-family
@@ -136,7 +142,11 @@ func docker(t *testing.T, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestFRR(t *testing.T) {
+// frr starts a router that connects to a station and to a speaker, which tell
+// all they hear to h. It returns the container and its two addresses, of the
+// router and of this side.
+func frr(t *testing.T, h speaker.Handler) (id string, router netip.Addr, here string) {
+	t.Helper()
 	quiet := slog.New(slog.NewTextHandler(logs(t), nil))
 	// FRR refuses an IPv6 family on a link without an IPv6 address.
 	network := "bgpx-interop-" + strconv.Itoa(os.Getpid())
@@ -144,7 +154,7 @@ func TestFRR(t *testing.T) {
 	t.Cleanup(func() {
 		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "network", "rm", network).Run()
 	})
-	id := docker(t, "run", "-d", "--rm", "--network", network, "--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0",
+	id = docker(t, "run", "-d", "--rm", "--init", "--network", network, "--cap-add", "NET_ADMIN", "--cap-add", "SYS_ADMIN", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0",
 		"--entrypoint", "sleep", image, "600")
 	t.Cleanup(func() { _ = exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "rm", "-f", id).Run() })
 	addr := netip.MustParseAddr(docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", id))
@@ -152,9 +162,8 @@ func TestFRR(t *testing.T) {
 	addr6 := netip.MustParseAddr(docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}", id))
 	gw6 := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPv6Gateway}}{{end}}", id)
 
-	rec := &testbgp.Recorder{}
 	ctx, cancel := context.WithCancel(t.Context())
-	station := bmp.New([]bmp.Router{{Name: "frr1", Prefix: netip.PrefixFrom(addr, 32)}}, rec, quiet)
+	station := bmp.New([]bmp.Router{{Name: "frr1", Prefix: netip.PrefixFrom(addr, 32)}}, h, quiet)
 	require.NoError(t, station.Listen(ctx, gw+":0"))
 	stationDone := make(chan struct{})
 	go func() { defer close(stationDone); _ = station.Serve(ctx) }()
@@ -175,11 +184,24 @@ func TestFRR(t *testing.T) {
 		fams = append(fams, f)
 	}
 	s := speaker.New(speaker.Config{ASN: 65000, RouterID: netip.MustParseAddr("10.255.0.250"), Neighbors: []speaker.Neighbor{{
-		Name: "frr1", Prefix: netip.PrefixFrom(addr6, 128), ASN: 65000, Password: "interop-secret", Families: fams, Connect: true, Port: 179}}}, rec, quiet)
+		Name: "frr1", Prefix: netip.PrefixFrom(addr6, 128), ASN: 65000, Password: "interop-secret", Families: fams, Connect: true, Port: 179}}}, h, quiet)
 	require.NoError(t, s.Listen(ctx))
 	speakerDone := make(chan struct{})
 	go func() { defer close(speakerDone); _ = s.Serve(ctx) }()
 	t.Cleanup(func() { cancel(); <-stationDone; <-speakerDone })
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "exec", id, "vtysh", "-c", "show bgp summary",
+				"-c", "show bgp all", "-c", "show bmp", "-c", "show evpn vni", "-c", "show running-config").CombinedOutput()
+			t.Logf("router state: %s", out)
+		}
+	})
+	return id, addr6, gw6
+}
+
+func TestFRR(t *testing.T) {
+	rec := &testbgp.Recorder{}
+	id, addr6, gw6 := frr(t, rec)
 
 	find := func(source, family, nlri string) *testbgp.Recorded {
 		for _, r := range rec.All() {
@@ -189,13 +211,6 @@ func TestFRR(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := exec.CommandContext(context.WithoutCancel(t.Context()), "docker", "exec", id, "vtysh", "-c", "show bgp summary",
-				"-c", "show bgp all", "-c", "show bmp", "-c", "show evpn vni", "-c", "show running-config").CombinedOutput()
-			t.Logf("router state: %s", out)
-		}
-	})
 	want := []struct{ source, family, nlri string }{
 		{"bgp", "ipv4-unicast", "203.0.113.0/24"},
 		{"bgp", "ipv6-unicast", "2001:db8:1::/48"},
@@ -254,6 +269,90 @@ func TestFRR(t *testing.T) {
 
 	docker(t, "exec", id, "vtysh", "-c", "configure terminal", "-c", "router bgp 65000", "-c", "address-family ipv4 unicast", "-c", "no network 203.0.113.0/24")
 	testbgp.Eventually(t, "withdrawal", func() bool { _, ok := rec.Find("ipv4-unicast", "", "203.0.113.0/24", true); return ok })
+}
+
+// sink collects what a collector would send.
+type sink struct {
+	mu       sync.Mutex
+	routes   int
+	controls []*pb.Control
+}
+
+func (s *sink) Put(b *pb.Batch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes += len(b.GetRoutes())
+	s.controls = append(s.controls, b.GetControls()...)
+	return nil
+}
+
+func (*sink) Pending() int { return 0 }
+
+func (s *sink) read(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
+}
+
+// However FRRouting ends, what it sends when it is back is not news.
+func TestFRRComesBack(t *testing.T) {
+	out := &sink{}
+	p := collector.NewPipeline(out, 1, 1000, collector.NewMetrics(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.Hold(time.Minute)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { p.Run(stop); close(done) }()
+	t.Cleanup(func() { close(stop); <-done })
+	id, _, _ := frr(t, p)
+
+	// quiet waits until nothing has come for some seconds, and until there are as
+	// many complete BGP sessions as said.
+	sessions := 0
+	quiet := func(what string) (routes int) {
+		t.Helper()
+		sessions++
+		last, since := -1, time.Now()
+		require.Eventually(t, func() bool { // The time between attempts grows.
+			up, complete := map[uint64]bool{}, map[uint64]int{}
+			out.read(func() {
+				for _, c := range out.controls {
+					if x := c.GetPeerUp().GetPeer(); x.GetSource() == "bgp" {
+						up[x.GetSessionId()] = true
+					}
+					if x := c.GetEndOfRib().GetPeer(); x.GetSource() == "bgp" {
+						complete[x.GetSessionId()]++
+					}
+				}
+				routes = out.routes
+			})
+			if routes != last || len(up) != sessions || len(complete) != sessions {
+				last, since = routes, time.Now()
+			}
+			return routes > 0 && time.Since(since) > 5*time.Second
+		}, time.Minute, 50*time.Millisecond, what)
+		return routes
+	}
+	before := quiet("the first table")
+	start := "/usr/lib/frr/frrinit.sh start"
+	for what, how := range map[string]string{
+		"killed":    "kill -9 $(pidof bgpd)", // watchfrr starts it again.
+		"stopped":   "/usr/lib/frr/frrinit.sh stop; sleep 1; " + start,
+		"restarted": "/usr/lib/frr/frrinit.sh restart",
+	} {
+		_ = exec.CommandContext(t.Context(), "docker", "exec", id, "sh", "-c", how).Run()
+		after := quiet(what)
+		t.Logf("%s: %d routes after the %d so far", what, after-before, before)
+		assert.Equal(t, before, after, what)
+		before = after
+	}
+	out.read(func() {
+		for _, c := range out.controls {
+			if d := c.GetPeerDown(); d.GetPeer().GetSource() == "bgp" {
+				assert.True(t, d.GetKept(), d.GetReason())
+			}
+			assert.Nil(t, c.GetTableLost())
+			assert.Nil(t, c.GetMissing())
+		}
+	})
 }
 
 type testLog struct{ t *testing.T }
