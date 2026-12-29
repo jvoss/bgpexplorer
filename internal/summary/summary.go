@@ -3,7 +3,6 @@
 package summary
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,6 +88,16 @@ func Pause(took, every time.Duration) time.Duration {
 	return max(min(max(20*took, 15*time.Second), every), 4*took)
 }
 
+// Next is when to make a summary again. Whole minutes bring those that are quick
+// together, so that one insert saves them all.
+func Next(done time.Time, took, every time.Duration) time.Time {
+	at := done.Add(Pause(took, every))
+	if whole := at.Truncate(time.Minute); whole.Before(at) {
+		return whole.Add(time.Minute)
+	}
+	return at
+}
+
 // Keeper makes summaries again and again, one at a time.
 type Keeper struct {
 	Routes *routestore.Store
@@ -105,7 +114,12 @@ type job struct {
 	make  func(context.Context) (map[string]any, error)
 }
 
-// Run makes all summaries that are due, the most overdue first.
+// Pages do not wait longer than this for what is counted already, while others
+// that take long are still being made.
+const holdBack = 10 * time.Second
+
+// Run makes all summaries that are due, the most overdue first, and saves them
+// together.
 func (k *Keeper) Run(ctx context.Context, _ time.Time) error {
 	if k.next == nil {
 		k.next = map[string]time.Time{}
@@ -113,21 +127,32 @@ func (k *Keeper) Run(ctx context.Context, _ time.Time) error {
 	ctx = routestore.Background(ctx)
 	jobs := k.jobs()
 	var errs []error
+	var made []routestore.Summary
+	save := func() {
+		if err := k.Routes.SaveSummaries(ctx, made...); err != nil {
+			errs = append(errs, err)
+		}
+		made = nil
+	}
 	for ctx.Err() == nil {
 		j := slices.MinFunc(jobs, func(a, b job) int { return k.next[a.name].Compare(k.next[b.name]) })
 		start := time.Now()
 		if k.next[j.name].After(start) {
 			break
 		}
-		made, err := j.make(ctx)
-		for _, name := range slices.Sorted(maps.Keys(made)) {
-			err = cmp.Or(err, k.Routes.SaveSummary(ctx, name, start, made[name]))
+		answers, err := j.make(ctx)
+		for _, name := range slices.Sorted(maps.Keys(answers)) {
+			made = append(made, routestore.Summary{Name: name, At: start, Value: answers[name]})
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("summary of %s: %w", j.name, err))
 		}
-		k.next[j.name] = time.Now().Add(Pause(time.Since(start), j.every))
+		k.next[j.name] = Next(time.Now(), time.Since(start), j.every)
+		if len(made) > 0 && time.Since(made[0].At) >= holdBack {
+			save()
+		}
 	}
+	save()
 	return errors.Join(errs...)
 }
 

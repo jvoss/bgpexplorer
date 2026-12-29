@@ -27,7 +27,7 @@ func TestTotalsArePreparedAndRoutesAreLive(t *testing.T) {
 		summary.Distribution(routestore.DistOriginAS, "vpnv4"): []routestore.Bucket{{Key: "13335", Count: 9}, {Key: "15169", Count: 8}},
 		summary.Hops("ipv4-unicast"):                           []routestore.HopUse{{Router: "10.0.0.1", RouterName: "old-name", NextHop: "10.9.9.9", Destinations: 4}},
 	} {
-		require.NoError(t, e.routes.SaveSummary(ctx, name, then, v))
+		require.NoError(t, e.routes.SaveSummaries(ctx, routestore.Summary{Name: name, At: then, Value: v}))
 	}
 	type counted struct {
 		At    time.Time        `json:"counted_at"`
