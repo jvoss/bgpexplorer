@@ -3,8 +3,10 @@ package collector_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osrg/gobgp/v4/pkg/packet/bgp"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,6 +296,69 @@ func TestNothingIsWrittenAfterTheEnd(t *testing.T) {
 	}
 	require.NoError(t, err)
 	assert.False(t, early, "the collector ended while it still wrote its clock")
+}
+
+// A restart says nothing about the network, however long the disk takes. If the
+// end of a session were recorded, the server would withdraw its whole table.
+func TestShutdownIsNotTheEndOfASession(t *testing.T) {
+	port := func() int {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = l.Close() }()
+		return l.Addr().(*net.TCPAddr).Port
+	}()
+	dir := t.TempDir()
+	cfg, err := load(t, dir, fmt.Sprintf(`
+id: edge-1
+server: {address: "127.0.0.1:1", insecure: true}
+spool: {dir: DIR/spool}
+bgp:
+  asn: 65000
+  router_id: 10.0.0.1
+  listen: ["127.0.0.1:%d"]
+  neighbors: [{name: rr1, address: 127.0.0.73, asn: 65000}]
+`, port))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c, err := collector.New(ctx, cfg, quiet)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	testbgp.Start(t, testbgp.Options{ASN: 65000, CollectorASN: 65000, RouterID: "10.255.0.1", LocalAddress: "127.0.0.73",
+		Collector: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, Families: []bgp.Family{bgp.RF_IPv4_UC}})
+	testbgp.Eventually(t, "a session", func() bool {
+		batches, err := filepath.Glob(filepath.Join(cfg.Spool.Dir, "*.batch"))
+		return err == nil && len(batches) > 2 // Its start, the end of its table and the sizes.
+	})
+
+	// Opening a pipe takes until somebody reads it, like a very slow disk.
+	clock := filepath.Join(cfg.Spool.Dir, "clock.tmp")
+	require.NoError(t, syscall.Mkfifo(clock, 0o600))
+	cancel()
+	time.Sleep(500 * time.Millisecond) // The session ends meanwhile.
+	_, err = os.ReadFile(clock)
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+
+	ups, downs := 0, 0
+	s := openSpool(t, cfg.Spool.Dir, 1<<30)
+	var last collector.BatchID
+	for range s.Pending() {
+		b, err := s.Next(t.Context(), last)
+		require.NoError(t, err)
+		last = collector.NewBatchID(b.GetBootId(), b.GetSeq())
+		for _, x := range b.GetControls() {
+			if x.GetPeerUp() != nil {
+				ups++
+			}
+			if x.GetPeerDown() != nil {
+				downs++
+			}
+		}
+	}
+	assert.Equal(t, 1, ups)
+	assert.Zero(t, downs)
 }
 
 func attrs(n uint64) *pb.Attributes { return &pb.Attributes{Hash: n} }
