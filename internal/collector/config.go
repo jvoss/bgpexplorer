@@ -53,6 +53,10 @@ type Config struct {
 		PassFile string `yaml:"pass_file"`
 	} `yaml:"server"`
 
+	// Settle is for how long a table must be quiet until the router's word that
+	// it is complete counts. Only tests change it.
+	Settle time.Duration `yaml:"-"`
+
 	Spool struct {
 		Dir      string `yaml:"dir"`
 		MaxBytes int64  `yaml:"max_bytes"`
@@ -119,7 +123,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read configuration: %w", err)
 	}
-	c := &Config{}
+	c := &Config{Settle: DefaultSettle}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(c); err != nil {
@@ -210,7 +214,7 @@ func (c *Config) alone() bool { return c.speaks() || c.BMP.Listen != "" }
 // everything else from the server. It returns nil if BGPX_SERVER is not set.
 func FromEnv(get func(string) string) (*Config, error) {
 	host, _ := os.Hostname()
-	c := &Config{ID: cmp.Or(get("BGPX_COLLECTOR_NAME"), NameOf(host))}
+	c := &Config{ID: cmp.Or(get("BGPX_COLLECTOR_NAME"), NameOf(host)), Settle: DefaultSettle}
 	if c.Server.Address = get("BGPX_SERVER"); c.Server.Address == "" {
 		return nil, nil //nolint:nilnil // documented
 	}

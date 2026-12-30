@@ -79,6 +79,12 @@ type ribState struct {
 	dropped    atomic.Uint64 // The end of the session, as the server knows it.
 	keptRoutes int64
 
+	// Whether the initial table still arrives, whatever the router says.
+	ended    []string  // Families with an End-of-RIB that does not count yet.
+	arrivals int       // New routes since quiet.
+	quiet    time.Time // Since then few new routes came.
+	missed   int       // Checks in a row that found the session busy. Only for expire.
+
 	// Apart from the rest, because a session that waits for a full spool keeps mu.
 	sizesMu  sync.Mutex
 	sizes    map[string]uint64 // Routes by family.
@@ -112,9 +118,11 @@ type Pipeline struct {
 	sink        Sink
 	log         *slog.Logger
 	bootID      uint64
+	expired     time.Time // When expire last ran.
 	maxPrefixes int
 	flapLimit   int
 	heldPeriod  time.Duration
+	settleAfter time.Duration
 	metrics     *Metrics
 
 	ribsMu sync.RWMutex
@@ -179,6 +187,10 @@ func clean(s string) string {
 func (p *Pipeline) SetDamping(limit int, period time.Duration) {
 	p.flapLimit, p.heldPeriod = limit, period
 }
+
+// SettleAfter sets for how long a router must have sent no new routes until its
+// End-of-RIB counts. Zero believes it at once.
+func (p *Pipeline) SettleAfter(d time.Duration) { p.settleAfter = d }
 
 // Run flushes partial batches periodically until stop closes, then once more.
 func (p *Pipeline) Run(stop <-chan struct{}) {
@@ -284,7 +296,7 @@ func (p *Pipeline) PeerUp(peer *pb.Peer) {
 	delete(p.renew, peer.GetId())
 	rib := &ribState{
 		routes: map[uint64]uint64{}, sizes: map[string]uint64{}, arrived: map[string]bool{}, total: total, peer: peer,
-		session: peer.GetSessionId(), table: peer.GetSessionId(), began: now, released: now, doubts: p.doubts.Load(),
+		session: peer.GetSessionId(), table: peer.GetSessionId(), began: now, quiet: now, released: now, doubts: p.doubts.Load(),
 	}
 	rib.mu.Lock()
 	p.ribs[peer.GetId()] = rib
@@ -401,26 +413,24 @@ func (p *Pipeline) rib(peer *pb.Peer) *ribState {
 	return nil
 }
 
-// EndOfRib marks the initial table of a family as complete.
+// EndOfRib marks the initial table of a family as complete, once it looks like it.
 func (p *Pipeline) EndOfRib(peer *pb.Peer, family string) {
 	rib := p.rib(peer)
 	if rib == nil {
 		return
 	}
-	rib.sizesMu.Lock()
-	rib.arrived[family] = true
-	complete := len(peer.GetFamilies()) > 0 && !slices.ContainsFunc(peer.GetFamilies(), func(f string) bool { return !rib.arrived[f] })
-	rib.sizesMu.Unlock()
-	if complete {
-		rib.mu.Lock()
-		if !rib.closed {
-			p.settle(rib)
-		}
-		rib.mu.Unlock()
+	rib.mu.Lock()
+	defer rib.mu.Unlock()
+	if rib.closed {
+		return
 	}
-	// The size first: a table that is complete must not look empty.
-	p.control(&pb.Control{Seq: p.now(), Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: rib.tables(peer.GetId())}}})
-	p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: peer, Family: family}}})
+	if !slices.Contains(rib.ended, family) {
+		rib.ended = append(rib.ended, family)
+	}
+	back := rib.table != rib.session && len(rib.old) == 0 && rib.whole()
+	if p.settleAfter == 0 || back {
+		p.conclude(rib)
+	}
 }
 
 // Update records route changes, dropping those that change nothing.
@@ -489,6 +499,7 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 			if kept, ok := s.reclaim(key, r.GetFamily()); ok {
 				s.routes[key] = content
 				s.count(r.GetFamily(), true)
+				s.arrivals++
 				return kept != content
 			}
 		}
@@ -498,6 +509,7 @@ func (s *ribState) apply(key uint64, r *pb.Route, attrs *pb.Attributes) bool {
 		s.routes[key] = content
 		if !known {
 			s.count(r.GetFamily(), true)
+			s.arrivals++
 		}
 	}
 	if known { // First announcements do not count, or every table transfer would.

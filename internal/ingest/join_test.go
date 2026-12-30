@@ -181,6 +181,7 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
 `)), 0o600))
 		cfg, err := collector.LoadConfig(path)
 		require.NoError(t, err)
+		cfg.Settle = 0
 		return cfg
 	}
 	dir := t.TempDir()
@@ -236,6 +237,7 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"]}
 `)), 0o600))
 		cfg, err := collector.LoadConfig(path)
 		require.NoError(t, err)
+		cfg.Settle = 0
 		_, stop := s.runs(cfg)
 		testbgp.Eventually(t, "it is in "+place, func() bool {
 			x := s.known("kind-1")
@@ -509,6 +511,7 @@ bgp: {asn: 65000, router_id: 10.0.0.254, listen: ["127.0.0.1:PORT"], neighbors: 
 `)), 0o600))
 	cfg, err := collector.LoadConfig(path)
 	require.NoError(t, err)
+	cfg.Settle = 0
 	c, err := collector.NewService(cfg, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	assert.Empty(t, c.Fingerprint())

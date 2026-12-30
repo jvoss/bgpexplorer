@@ -30,9 +30,15 @@ type broken struct {
 	mu      sync.Mutex
 	batches []*pb.Batch
 	fail    bool
+	full    time.Duration
 }
 
 func (b *broken) Put(x *pb.Batch) error {
+	b.mu.Lock()
+	full := b.full
+	b.full = 0
+	b.mu.Unlock()
+	time.Sleep(full)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.fail {
@@ -48,6 +54,13 @@ func (b *broken) refuse(yes bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.fail = yes
+}
+
+// stall makes the next batch wait.
+func (b *broken) stall(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.full = d
 }
 
 func (b *broken) all() []*pb.Batch {
@@ -658,4 +671,136 @@ bmp: {listen: "127.0.0.1:0"}
 	assert.Equal(t, "r1", got.GetRevision())
 	assert.Nil(t, got.HoldRoutes)
 	assert.Empty(t, got.GetRenew())
+}
+
+// A router that has just started says End-of-RIB as soon as it has sent what it
+// knows by then, and goes on as it learns the rest.
+func TestEarlyEndOfRIB(t *testing.T) {
+	keeping(t, 0, func(k *keeper) {
+		k.SettleAfter(collector.DefaultSettle)
+		pr := k.up()
+		k.table(pr, 0, 4000, 1)
+		k.complete(pr)
+		k.after(2 * time.Minute)
+		k.PeerDown(pr, "read header: EOF", speaker.Broken)
+		k.after(50 * time.Second)
+
+		pr = k.up()
+		k.table(pr, 0, 1000, 1)
+		time.Sleep(13 * time.Second)
+		k.complete(pr)
+		for from := 1000; from < 3990; from += 500 {
+			time.Sleep(25 * time.Second) // The longest pause that was seen.
+			k.table(pr, from, min(from+500, 3990), 1)
+		}
+		got := k.after(59 * time.Second)
+		keys, _ := got.missing()
+		assert.Empty(t, keys, "the rest may still come")
+		assert.Empty(t, got.routes)
+		assert.Len(t, got.controls, 1, "it is up, and not complete")
+
+		got = k.after(2 * time.Second)
+		keys, _ = got.missing()
+		assert.Len(t, keys, 10, "these are gone")
+		assert.Len(t, got.controls, 3, "two families are complete after that")
+		assert.Empty(t, k.after(time.Hour).controls, "only once")
+	})
+}
+
+// Routes that come and go all the time must not look like a table on its way.
+func TestChangesDoNotKeepATableOpen(t *testing.T) {
+	keeping(t, 0, func(k *keeper) {
+		k.SettleAfter(collector.DefaultSettle)
+		pr := k.up()
+		k.table(pr, 0, 5000, 1)
+		k.complete(pr)
+		for i := range 13 {
+			time.Sleep(5 * time.Second)
+			k.table(pr, 5000+i%3, 5001+i%3, uint64(i))
+		}
+		assert.Len(t, k.after(0).controls, 3)
+	})
+}
+
+// The server cleans up after five minutes itself.
+func TestATableIsNotOpenForever(t *testing.T) {
+	keeping(t, 0, func(k *keeper) {
+		k.SettleAfter(collector.DefaultSettle)
+		pr := k.up()
+		k.complete(pr)
+		for i := range 29 {
+			time.Sleep(10 * time.Second)
+			k.table(pr, i*10, i*10+10, 1)
+		}
+		assert.Len(t, k.after(9*time.Second).controls, 1)
+		assert.Len(t, k.after(2*time.Second).controls, 2)
+		k.complete(pr)
+		assert.Len(t, k.after(time.Minute).controls, 2, "a router may say it again later")
+	})
+}
+
+// Nothing is open when every route is back, so nobody needs to wait.
+func TestAWholeTableIsCompleteAtOnce(t *testing.T) {
+	keeping(t, 0, func(k *keeper) {
+		k.SettleAfter(collector.DefaultSettle)
+		pr := k.up()
+		k.table(pr, 0, 1000, 1)
+		k.complete(pr)
+		k.after(2 * time.Minute)
+		k.PeerDown(pr, "", speaker.Broken)
+		k.after(time.Minute)
+		pr = k.up()
+		k.table(pr, 0, 1000, 1)
+		k.complete(pr)
+		assert.Len(t, k.after(0).controls, 3)
+	})
+}
+
+func TestDropBeforeTheTableSettles(t *testing.T) {
+	keeping(t, 0, func(k *keeper) {
+		k.SettleAfter(collector.DefaultSettle)
+		pr := k.up()
+		k.table(pr, 0, 1000, 1)
+		k.complete(pr)
+		k.PeerDown(pr, "", speaker.Broken)
+		got := k.after(2 * time.Minute)
+		assert.Len(t, got.controls, 2, "up and down, never complete")
+		again := k.up()
+		assert.Equal(t, pr.GetTableId(), again.GetTableId())
+		k.table(again, 0, 1000, 1)
+		k.complete(again)
+		got = k.after(0)
+		assert.Empty(t, got.routes)
+		assert.Len(t, got.controls, 3)
+	})
+}
+
+// Nothing is read from a router while the spool is full. In real time, because
+// goroutines that wait for a lock do not let the clock of synctest go on.
+func TestAFullSpoolIsNoPause(t *testing.T) {
+	t.Parallel()
+	s := &broken{}
+	p := collector.NewPipeline(s, 7, 0, collector.NewMetrics(prometheus.NewRegistry()), quiet)
+	p.SettleAfter(3 * time.Second)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { p.Run(stop); close(done) }()
+	defer func() { close(stop); <-done }()
+	complete := func() bool {
+		return slices.ContainsFunc(s.all(), func(b *pb.Batch) bool {
+			return slices.ContainsFunc(b.GetControls(), func(c *pb.Control) bool { return c.GetEndOfRib() != nil })
+		})
+	}
+	pr := peer()
+	pr.Families = []string{"ipv4-unicast"}
+	p.PeerUp(pr)
+	for i := range 3000 {
+		require.NoError(t, p.Update(pr, attrs(1), numbered(i)))
+	}
+	p.EndOfRib(pr, "ipv4-unicast")
+	s.stall(5 * time.Second)
+	p.Flush()
+	require.NoError(t, p.Update(pr, attrs(1), numbered(3000)))
+	time.Sleep(1500 * time.Millisecond)
+	assert.False(t, complete(), "the router could not send for so long")
+	assert.Eventually(t, complete, 5*time.Second, 50*time.Millisecond)
 }

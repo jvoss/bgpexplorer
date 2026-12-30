@@ -85,7 +85,10 @@ leaves the routes where they are and shows the session as down. If the router is
 back in time, the new session goes on with the same table: every route names the
 session that began it (`table_id`). The collector sends what changed and, once the
 router has sent all address families, the fingerprints of routes that did not
-come back (`missing_routes`). Only the collector decides whether a table goes on,
+come back (`missing_routes`). It does not take the router's End-of-RIB at its word: a
+router that has just started says it after seconds, and then sends most of its table.
+So it counts once hardly any new route has come for a minute, or when all are back, and after
+five minutes in any case. Only the collector decides whether a table goes on,
 and says it in the same ordered stream as the routes. It starts a new one after it
 restarted or lost changes, and if an older server got them in between. A few minutes
 after each return, a job compares the number of stored routes with what the

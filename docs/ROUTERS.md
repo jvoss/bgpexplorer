@@ -285,7 +285,9 @@ of its own went down, or when a session is closed or removed in BGP Explorer.
 
 `BGPX_HOLD_ROUTES_MINUTES` on the server changes the time for all collectors. With 0,
 routes go as soon as their session ends. A router that does not send End-of-RIB after
-its table has its old routes sorted out five minutes after its return.
+its table has its old routes sorted out five minutes after its return. After
+End-of-RIB, the collector waits until no new routes have come for a minute, because a
+router that has just started often says it too early.
 
 ## Sessions that are gone for good
 

@@ -137,6 +137,7 @@ bmp:
 `, s.addr, s.file("ca.crt"), s.file("edge-1.crt"), s.file("edge-1.key"), spool, port, neighbors), 0o600))
 	cfg, err := collector.LoadConfig(path)
 	require.NoError(s.t, err)
+	cfg.Settle = 0
 	ctx, cancel := context.WithCancel(context.Background())
 	c, err := collector.New(ctx, cfg, quiet)
 	require.NoError(s.t, err)
