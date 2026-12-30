@@ -336,6 +336,7 @@ bgp:
   neighbors: [{name: rr1, address: 127.0.0.73, asn: 65000}]
 `, port))
 	require.NoError(t, err)
+	cfg.Settle = 0
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c, err := collector.New(ctx, cfg, quiet)

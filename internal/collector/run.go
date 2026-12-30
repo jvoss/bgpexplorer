@@ -80,6 +80,7 @@ func start(ctx context.Context, cfg *Config, id *pki.Identity, log *slog.Logger)
 	}
 	c.spool.OnLoss(c.pipeline.Doubt)
 	c.pipeline.SetDamping(cfg.BGP.FlapLimit, heldPeriod)
+	c.pipeline.SettleAfter(cfg.Settle)
 	c.uplink = NewUplink(cfg.Server.Address, creds,
 		&pb.Hello{CollectorId: cfg.ID, BootId: boot, Version: version.Version, Location: cfg.Location, OwnSettings: c.file.alone()},
 		c.spool, m, log)

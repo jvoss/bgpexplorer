@@ -16,11 +16,21 @@ import (
 // the stream, which is in order.
 
 const (
-	// completeAfter is when the table of a router that sends no End-of-RIB
-	// counts as complete.
+	// completeAfter is when a table counts as complete in any case. The server
+	// cleans up after as long.
 	completeAfter = 5 * time.Minute
-	maxMissing    = 100_000
-	maxLost       = 100_000 // Sessions to remember while the server is away.
+	// DefaultSettle is for how long a table must be quiet before its End-of-RIB
+	// counts. A router that has just started says it after seconds, when it has
+	// sent what it knew by then, and goes on for minutes with what it learns.
+	// Routes that are still to come would be withdrawn and stored again.
+	DefaultSettle = time.Minute
+	// A table is quiet while no more than one in so many of its routes is new.
+	quietShare = 1000
+	// maxMissed is how many checks may fail in a row. After more, something else
+	// than the router was slow.
+	maxMissed  = 4
+	maxMissing = 100_000
+	maxLost    = 100_000 // Sessions to remember while the server is away.
 )
 
 // Hold sets for how long the table of a session that ended is kept. Zero keeps
@@ -158,9 +168,48 @@ func (p *Pipeline) settle(s *ribState) {
 	}
 }
 
-// expire settles tables of routers that send no End-of-RIB, and gives up those
-// whose router did not return.
+// whole says whether every family of the session has ended, as far as the router
+// says.
+func (s *ribState) whole() bool {
+	s.sizesMu.Lock()
+	defer s.sizesMu.Unlock()
+	fams := s.peer.GetFamilies()
+	return len(fams) > 0 && !slices.ContainsFunc(fams, func(f string) bool { return !s.arrived[f] && !slices.Contains(s.ended, f) })
+}
+
+// settled says whether the table has stopped growing. The caller has its lock.
+func (p *Pipeline) settled(s *ribState, now time.Time, late bool) bool {
+	if late || s.missed > maxMissed || s.arrivals > len(s.routes)/quietShare {
+		s.arrivals, s.quiet = 0, now
+	}
+	s.missed = 0
+	return now.Sub(s.quiet) >= p.settleAfter || now.Sub(s.began) >= completeAfter
+}
+
+// conclude passes on that families are complete. The caller has the lock of the
+// table.
+func (p *Pipeline) conclude(s *ribState) {
+	whole, ended := s.whole(), s.ended
+	s.sizesMu.Lock()
+	for _, f := range ended {
+		s.arrived[f] = true
+	}
+	s.sizesMu.Unlock()
+	s.ended = nil
+	if whole {
+		p.settle(s)
+	}
+	// The size first: a table that is complete must not look empty.
+	p.control(&pb.Control{Seq: p.now(), Body: &pb.Control_TableSizes{TableSizes: &pb.TableSizes{Sizes: s.tables(s.peer.GetId())}}})
+	for _, f := range ended {
+		p.control(&pb.Control{Body: &pb.Control_EndOfRib{EndOfRib: &pb.EndOfRib{Peer: s.peer, Family: f}}})
+	}
+}
+
+// expire settles tables that have become quiet, or whose router sends no
+// End-of-RIB, and gives up those whose router did not return.
 func (p *Pipeline) expire(now time.Time) {
+	late := now.Sub(p.expired) > maxMissed*flushInterval
 	var lost []*ribState
 	p.ribsMu.Lock()
 	ribs := slices.Collect(maps.Values(p.ribs))
@@ -175,13 +224,18 @@ func (p *Pipeline) expire(now time.Time) {
 	}
 	for _, s := range ribs {
 		if !s.mu.TryLock() {
+			s.missed++
 			continue
+		}
+		if settled := p.settled(s, now, late); settled && !s.closed && len(s.ended) > 0 {
+			p.conclude(s)
 		}
 		if !s.closed && !s.firstDrop.IsZero() && now.Sub(s.began) >= completeAfter {
 			p.settle(s)
 		}
 		s.mu.Unlock()
 	}
+	p.expired = now
 	p.handOver()
 }
 
