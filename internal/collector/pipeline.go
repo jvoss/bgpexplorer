@@ -32,11 +32,14 @@ const (
 	flushInterval = 500 * time.Millisecond
 	// A write costs the database much the same for one change as for thousands.
 	// So the first change after a quiet time goes at once, and those that follow
-	// collect. While more than fewWaiting batches are not stored yet they collect
-	// for longer, or slow storage would fall behind more and more.
+	// collect: for collect, or for restShare times what storing a batch takes, so
+	// that slow storage rests most of the time. While more than fewWaiting batches
+	// are not stored yet it is backlogged at least, however quick the last one was.
 	collect    = 5 * time.Second
+	backlogged = 10 * time.Second
+	maxCollect = 15 * time.Second
+	restShare  = 10
 	fewWaiting = 1
-	maxCollect = 10 * time.Second
 	// routerTables is how many times max_prefixes one router may send in all
 	// its tables together.
 	routerTables = 4
@@ -48,7 +51,8 @@ const (
 	DefaultFlapLimit = 30
 )
 
-// sizesEvery is how often a collector reports the size of its tables.
+// sizesEvery is how often a collector reports the size of its tables. The report
+// goes with the next changes, because it sends what is pending.
 const sizesEvery = 30 * time.Second
 
 // Sink stores a finished batch. It may block to apply backpressure.
@@ -56,6 +60,8 @@ type Sink interface {
 	Put(b *pb.Batch) error
 	// Pending returns how many batches are not stored yet.
 	Pending() int
+	// Took returns how long storing a batch took lately.
+	Took() time.Duration
 }
 
 // ribState remembers what each peer currently announces, as a hash of the
@@ -205,19 +211,26 @@ func (p *Pipeline) Run(stop <-chan struct{}) {
 		case now := <-t.C:
 			p.release(now)
 			p.expire(now)
+			if now.Sub(flushed) < p.collectFor() {
+				continue
+			}
 			if now.Sub(reported) >= sizesEvery {
-				reported = now
+				reported, flushed = now, now
 				p.ReportSizes()
-			}
-			wait := collect
-			if p.sink.Pending() > fewWaiting {
-				wait = maxCollect
-			}
-			if now.Sub(flushed) >= wait && p.flush() {
+			} else if p.flush() {
 				flushed = now
 			}
 		}
 	}
+}
+
+// collectFor returns how long changes collect before they are sent.
+func (p *Pipeline) collectFor() time.Duration {
+	wait := collect
+	if p.sink.Pending() > fewWaiting {
+		wait = backlogged
+	}
+	return min(max(wait, restShare*p.sink.Took()), maxCollect)
 }
 
 // ReportSizes tells the server how large every table is, so that it does not

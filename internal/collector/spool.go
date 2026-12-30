@@ -34,6 +34,7 @@ func (b BatchID) less(o BatchID) bool {
 type spoolEntry struct {
 	id   BatchID
 	size int64
+	at   time.Time // Zero if an earlier run wrote it.
 }
 
 // Spool keeps unacknowledged batches on disk, one file each, so an outage of
@@ -49,6 +50,8 @@ type Spool struct {
 	mu      sync.Mutex
 	entries []spoolEntry
 	bytes   int64
+	acked   time.Time     // The last time.
+	took    time.Duration // What a batch took to store lately.
 	closed  bool
 	clock   uint64        // Newest time given to a change.
 	saved   uint64        // The same, as on disk.
@@ -180,7 +183,7 @@ func (s *Spool) Put(b *pb.Batch) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = append(s.entries, spoolEntry{id: id, size: size})
+	s.entries = append(s.entries, spoolEntry{id: id, size: size, at: time.Now()})
 	s.bytes += size
 	s.signal()
 	return nil
@@ -308,10 +311,31 @@ func (s *Spool) Ack(id BatchID) {
 		n++
 	}
 	if n > 0 {
+		s.measure(s.entries[n-1].at, n)
 		s.entries = append([]spoolEntry(nil), s.entries[n:]...)
 		s.metrics.acked.Add(float64(n))
 		s.signal()
 	}
+}
+
+// measure notes what storing n batches took, without the time in which the last
+// one waited for others.
+func (s *Spool) measure(put time.Time, n int) {
+	now := time.Now()
+	if !put.IsZero() {
+		if s.acked.After(put) {
+			put = s.acked
+		}
+		s.took = (s.took + now.Sub(put)/time.Duration(n)) / 2
+	}
+	s.acked = now
+}
+
+// Took returns how long the server took to store a batch lately.
+func (s *Spool) Took() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.took
 }
 
 // Close releases blocked writers.

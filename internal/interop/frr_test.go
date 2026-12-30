@@ -288,6 +288,8 @@ func (s *sink) Put(b *pb.Batch) error {
 
 func (*sink) Pending() int { return 0 }
 
+func (*sink) Took() time.Duration { return 0 }
+
 func (s *sink) read(f func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

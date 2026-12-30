@@ -50,6 +50,8 @@ func (b *broken) Put(x *pb.Batch) error {
 
 func (*broken) Pending() int { return 0 }
 
+func (*broken) Took() time.Duration { return 0 }
+
 func (b *broken) refuse(yes bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

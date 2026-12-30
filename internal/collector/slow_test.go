@@ -74,15 +74,22 @@ func deliver(t *testing.T, write, away, during time.Duration) (stored int, behin
 
 func TestSlowStorageKeepsUp(t *testing.T) {
 	_, behind, waiting := deliver(t, 2*time.Second, 0, 5*time.Minute)
-	assert.Less(t, behind, 15*time.Second)
+	assert.Less(t, behind, 20*time.Second)
 	assert.LessOrEqual(t, waiting, 5)
+}
+
+// Slow storage must not spend all its time on writes that hold almost nothing.
+func TestSlowStorageGetsFewerWrites(t *testing.T) {
+	stored, behind, _ := deliver(t, 2*time.Second, 0, 10*time.Minute)
+	assert.LessOrEqual(t, behind, 18*time.Second)
+	assert.LessOrEqual(t, stored, 45, "one every 15 seconds")
 }
 
 // Every write makes files in several tables, however fast the storage is.
 func TestSteadyChangesAreGrouped(t *testing.T) {
 	stored, behind, _ := deliver(t, 50*time.Millisecond, 0, 10*time.Minute)
 	assert.LessOrEqual(t, behind, 6*time.Second)
-	assert.Less(t, stored, 160, "changes every five seconds, and a report about sizes every 30")
+	assert.Less(t, stored, 125, "changes every five seconds, and the reports about sizes go with them")
 	assert.Greater(t, stored, 100)
 }
 
@@ -92,6 +99,8 @@ type counter struct{ routes atomic.Int64 }
 func (c *counter) Put(b *pb.Batch) error { c.routes.Add(int64(len(b.GetRoutes()))); return nil }
 
 func (*counter) Pending() int { return 0 }
+
+func (*counter) Took() time.Duration { return 0 }
 
 // Whoever watches a quiet network sees a change right away.
 func TestAChangeAfterAQuietTimeGoesAtOnce(t *testing.T) {
