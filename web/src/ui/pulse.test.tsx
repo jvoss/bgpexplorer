@@ -42,8 +42,8 @@ describe("the live indicator", () => {
   });
   test("lets a quiet network look quiet", async () => {
     await open("/settings");
-    await wait(12_000);
-    change(30);
+    await wait(32_000);
+    change(90);
     await wait(2_000);
     expect(panel()).toHaveTextContent(/3\s*changes\/s/);
     expect(bars().at(-1)).toBeCloseTo(30, 0);

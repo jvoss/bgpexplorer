@@ -18,9 +18,10 @@ so one bad router cannot flood everybody else.
 
 The first change after a quiet time is sent within half a second, and those that
 follow collect for five seconds: a write costs the database much the same for one
-change as for thousands. While earlier ones still wait to be stored, they collect
-for up to ten seconds, so slow storage keeps up, and little is left to catch up
-with after an outage. The start and end of a session never wait.
+change as for thousands, and makes files in five tables. If storing takes longer than
+half a second, they collect ten times as long as that, up to 15 seconds, so slow storage
+rests most of the time. They also collect longer while earlier ones still wait, so that
+little is left to catch up with after an outage. The start and end of a session never wait.
 
 A new collector makes a key of its own and asks to join. Until an administrator
 approves that key, the connection ends in the TLS handshake with a short answer
@@ -119,8 +120,8 @@ in again has to start anew, so that it sends whole tables and not only changes.
 
 - **No page waits for a read of the whole live table.** With 100 million routes one
   takes many seconds. A job prepares totals and rankings one after the other
-  (`internal/summary`): every minute while that is quick, and less often the
-  longer it takes. What is ready together is saved with one insert. Pages say when
+  (`internal/summary`): every minute in a small network, and from about one full table
+  on every few minutes, because each total reads all routes. What is ready together is saved with one insert. Pages say when
   they were counted.
 - **Looking up routes never uses a summary.** Search, a prefix, a router and
   history read the routes themselves, by key where they can.

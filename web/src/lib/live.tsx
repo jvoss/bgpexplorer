@@ -124,7 +124,7 @@ export class Refresher {
 
 interface Live {
   state: FeedState;
-  /** Route changes per second over the last ten seconds, in the whole network or in what guests may see. */
+  /** Route changes per second over the last half minute, in the whole network or in what guests may see. */
   rate: number;
   /** The rate as it was measured in the last minute, oldest first. Nothing is filled in. */
   minute: number[];
@@ -133,7 +133,8 @@ interface Live {
 const Context = createContext<Live>({ state: "live", rate: 0, minute: [] });
 export const useLive = (): Live => useContext(Context);
 
-const WINDOW = 10_000;
+// Slow storage gets changes every 15 seconds, and the rate must not jump with them.
+const WINDOW = 30_000;
 const EVERY = 2_000;
 /** How many measurements a minute has. */
 export const MINUTE = 60_000 / EVERY;
