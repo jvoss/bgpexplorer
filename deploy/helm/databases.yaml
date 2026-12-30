@@ -20,7 +20,7 @@ data:
         <table>query_log</table>
         <partition_by>event_date</partition_by>
         <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
-        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+        <flush_interval_milliseconds>60000</flush_interval_milliseconds>
       </query_log>
       <asynchronous_insert_log remove="1"/>
       <asynchronous_metric_log remove="1"/>
