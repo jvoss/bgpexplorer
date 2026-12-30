@@ -112,9 +112,10 @@ func TestQuickSummariesAreDueTogether(t *testing.T) {
 	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	for _, x := range []struct{ done, took, want time.Duration }{
 		{time.Second, 50 * time.Millisecond, time.Minute},
-		{9 * time.Second, 2 * time.Second, time.Minute},
+		{9 * time.Second, 40 * time.Millisecond, time.Minute},
 		{50 * time.Second, 50 * time.Millisecond, 2 * time.Minute},
-		{5 * time.Second, 5 * time.Second, 2 * time.Minute},
+		{5 * time.Second, 100 * time.Millisecond, 2 * time.Minute},
+		{5 * time.Second, 5 * time.Second, 6 * time.Minute},
 	} {
 		assert.Equal(t, at.Add(x.want), summary.Next(at.Add(x.done), x.took, 5*time.Minute), x)
 	}
@@ -122,8 +123,9 @@ func TestQuickSummariesAreDueTogether(t *testing.T) {
 
 func TestPauseFollowsTheCost(t *testing.T) {
 	for _, x := range []struct{ took, want time.Duration }{
-		{50 * time.Millisecond, 15 * time.Second},
-		{5 * time.Second, 100 * time.Second},
+		{10 * time.Millisecond, 15 * time.Second},
+		{50 * time.Millisecond, 50 * time.Second},
+		{300 * time.Millisecond, 5 * time.Minute}, // One full table.
 		{30 * time.Second, 5 * time.Minute},
 		{2 * time.Minute, 8 * time.Minute},
 	} {

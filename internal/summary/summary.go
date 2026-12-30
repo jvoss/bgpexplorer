@@ -81,11 +81,12 @@ func Read[T any](ctx context.Context, r *routestore.Store, name string, count fu
 }
 
 // Pause is how long to leave a summary alone that took some time to make. What
-// is quick, as in a small or new network, comes again soon. What is not comes
-// every so often, and in a very large network never takes more than a fifth of
-// the time.
+// is quick, as in a small or new network, comes again soon. From about one full
+// table on it comes every so often: each reads all routes, there are many, and
+// hardly anything has changed. In a very large network none takes more than a
+// fifth of the time.
 func Pause(took, every time.Duration) time.Duration {
-	return max(min(max(20*took, 15*time.Second), every), 4*took)
+	return max(min(max(1000*took, 15*time.Second), every), 4*took)
 }
 
 // Next is when to make a summary again. Whole minutes bring those that are quick
